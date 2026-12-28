@@ -215,10 +215,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         const others=next.length?next:corrected.length?corrected:fresh;
         if(repeat.length+others.length>limits.branches)
           return hold("limit","Too many possible move orders after a repetition. Keep the original readings.");
-        if(others===fresh&&fresh.length){
-          protectedCount=Math.min(protectedCount,returnTo.common);
-          shadows=frozen([]);
-        }
+        if(others===fresh&&fresh.length)protectedCount=Math.min(protectedCount,returnTo.common);
         return seen([...repeat,...others],at,"gap");
       }
       const overlap=forward.flatMap(l=>solver.overlap(end(l),frame).map(m=>extend(l,[m],at,"overlap")));
@@ -226,17 +223,40 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         const alternate=sources.flatMap(l=>solver.overlap(end(l),frame).map(m=>extend(l,[m],at,"restored")));
         if(!alternate.length||sameBoard([...overlap,...alternate]))return visible([...overlap,...alternate],"overlap");
       }
+      if(!next.length&&!fresh.length&&!corrected.length){
+        const returned=end(forward[0]!).board;
+        const delta=differences(returned,frame);
+        if(delta.length<=2&&delta.every(i=>frame[i]==="."))
+          return hold("moving","A piece is lifted after a possible repetition. Waiting for the landing.",[],Math.max(0,state.common-returnTo.common));
+        if(previous&&previous!==returned){
+          const witnessed=[...forward,...sources].flatMap(l=>landed(end(l),frame,solver)
+            .filter(m=>previous[m.to]!==frame[m.to]&&differences(m.after.board,frame).every(i=>previous[i]===frame[i]))
+            .map(m=>extend(l,[m],at,"disturbed")));
+          if(sameBoard(witnessed))return visible(witnessed,"disturbed");
+        }
+        if(previous===returned&&displacement(end(forward[0]!),frame,forward[0]!.plies,at))
+          return hold("disturbed","A piece shifted after a possible repetition. Waiting for another move.",[],Math.max(0,state.common-returnTo.common));
+      }
     }
     if(next.length)return seen(next,at,"seen");
     if(returnTo===null&&state.possibleEnd.length){
       // The physical board after a same-tag recapture can be indistinguishable
       // from two lifts. A third lift is not evidence against the captures.
-      const continuations=state.possibleEnd.flatMap(l=>solver.direct(end(l),frame).map(m=>extend(l,[m],at,"seen")));
-      if(continuations.length)return seen(continuations,at,"gap");
       const shared=end(state.possibleEnd[0]!).board;
+      const continuations=state.possibleEnd.flatMap(l=>solver.direct(end(l),frame).map(m=>extend(l,[m],at,"seen")));
+      const landedLift=active.flatMap(l=>solver.overlap(end(l),shared).flatMap(m=>solver.direct(m.after,frame)
+        .map(reply=>extend(extend(l,[m],state.possibleEnd[0]!.plies.at(-1)!.at,"overlap"),[reply],at,"seen"))));
+      if(continuations.length+landedLift.length>limits.branches)
+        return hold("limit","Too many possible exchanges and landings. Keep the original readings.");
+      if(continuations.length||landedLift.length)return seen([...landedLift,...continuations],at,"gap");
       const extra=differences(shared,frame);
       if(extra.length<=2&&extra.every(i=>frame[i]===".")||state.possibleEnd.some(l=>solver.partial(end(l),frame).length))
         return hold("moving","A piece is lifted after a possible recapture. Waiting for the landing.");
+      if(extra.some(i=>frame[i]!==".")){
+        const pairs=twoMoves(state.possibleEnd,frame,at);
+        if(!pairs)return hold("limit","Too many ways to continue the exchange. Keep the original readings.");
+        if(pairs.length)return seen(pairs,at,"gap");
+      }
       const overlap=state.possibleEnd.flatMap(l=>solver.overlap(end(l),frame).map(m=>extend(l,[m],at,"overlap")));
       if(sameBoard(overlap))return visible(overlap,"overlap");
       if(previous&&previous!==shared){
@@ -256,7 +276,12 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         .map(m=>extend(l,[m],at,"restored")));
       if(fresh.length){
         protectedCount=Math.min(protectedCount,common);
-        shadows=frozen([]);returnTo=null;
+        // A knock may reproduce a previous position, or happen just
+        // after returning to it. Keep both the new shift and a shift
+        // that has already followed the latest landing.
+        const restored=end(sources[0]!).board;
+        shadows=frozen(shadows.filter(group=>group.some(s=>s.landed||s.position.board===restored)));
+        returnTo=null;
         set({reviewFrom:null},false);
         const changed=seen(fresh,at,"restored");
         if(changed.stage==="limit")return changed;
@@ -310,11 +335,11 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     if(corrected.length)return seen(corrected,at,"corrected");
     const best=active[0]!;
     const vacant=differences(anchor.board,frame);
-    if(active.length===1&&vacant.length===2&&vacant.every(i=>frame[i]===".")&&
-        limits.plies>=2&&best.plies.length+2<=maximumPlies){
-      const trial=solver.gap(anchor,frame,2,limits);
-      if(!trial.limited&&trial.routes.length){
-        set({possibleEnd:frozen(trial.routes.map(path=>extend(best,path,at,"gap")))},false);
+    if(vacant.length===2&&vacant.every(i=>frame[i]===".")&&limits.plies>=2){
+      const pairs=twoMoves(active,frame,at);
+      if(!pairs)return hold("limit","Too many explanations for two missing pieces. Keep the original readings.");
+      if(pairs.length){
+        set({possibleEnd:pairs},false);
         return hold("moving","Two lifts could also be a capture and recapture. The estimate keeps that possibility.");
       }
     }
@@ -372,7 +397,12 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       if(active.some(l=>end(l).turn!==anchor.turn)){
         const exact=twoMoves(active,frame,at);
         if(!exact)return hold("limit","Too many possible exchanges. Keep the original readings.");
-        if(exact.length)return seen(exact,at,"gap");
+        if(exact.length){
+          // Keep the candidate trade off the confirmed score until the
+          // apparently captured piece has had a chance to land elsewhere.
+          set({possibleEnd:exact},false);
+          return hold("moving","An exchange and a lift both fit. Waiting for the next landing.");
+        }
       }
       return visible(overlapping,"overlap");
     }
@@ -522,12 +552,12 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       }
     }
     const optional=state.possibleEnd;
-    if(changed&&(returnTo===null||shadows.length)){
+    if(changed&&(returnTo===null||optional.length||shadows.length)){
       const rollback=returnTo===null?null:end(returnTo.sources[0]!);
       const resuming=rollback&&solver.direct(rollback,frame).length>0;
       const moving=current(state);
       const sources=previous===moving.board&&state.stage==="ready"?state.lines:
-        optional.length&&previous===end(optional[0]!).board&&returnTo===null?optional:[];
+        optional.length&&previous===end(optional[0]!).board?optional:[];
       // A physical disturbance belongs to the full set of histories that
       // reached this placement. Keep their turn, castling and en passant rights
       // separate while checking each observation.
@@ -560,6 +590,19 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         if(paths.size>1)return ok(seen([...paths.values()],at,"corrected"));
       }
       if(resume&&resolved&&(restoring||!literal())){
+        // If treating the nudge as a move required rewriting the
+        // original landing, its return corroborates that first landing.
+        const shifted=state.lines.every(l=>{
+          const changed=l.plies[resolved.baseline-1];
+          return changed?.origin==="corrected"&&changed.step.to===resolved.to&&
+            resolved.plies[resolved.baseline-1]?.step.to===resolved.from;
+        });
+        if(!shifted&&resolved.complete&&previous===moving.board&&state.stage==="ready"){
+          const exact=twoMoves(state.lines,frame,at);
+          if(!exact||exact.length+resume.length>limits.branches)
+            return ok(set({stage:"limit",note:"Too many ways to distinguish a repeated move from a correction. Keep the original readings."}));
+          if(exact.length)return ok(seen([...exact,...resume.map(s=>line(s.plies))],at,"gap"));
+        }
         const changedHistory=state.lines.length!==1||state.lines[0]!.plies.some((p,i)=>p.step.uci!==resolved.plies[i]?.step.uci);
         const settled=seen(resume.map(s=>line(s.plies)),at,changedHistory?"corrected":"seen");
         if(settled.stage==="limit")return ok(settled);
@@ -581,8 +624,13 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       const continuing=inPlay.filter(group=>group[0]!.landed&&consistent(group)).sort((a,b)=>span(b)-span(a))[0];
       const movingOn=continuing?.[0];
       if(continuing&&movingOn&&!resuming&&!literal()){
-        if(previous===moving.board&&(solver.overlap(moving,frame).length||
-          (limits.plies>=2&&solver.gap(moving,frame,2,limits).routes.length)))
+        // A lift at the handover does not favour a displaced piece over
+        // an ordinary continuation that accounts for the same landing.
+        const lifting=previous&&differences(moving.board,previous).every(i=>previous[i]===".");
+        if(lifting&&(solver.overlap(moving,frame).length||
+          previous===moving.board&&limits.plies>=2&&solver.gap(moving,frame,2,limits).routes.length||
+          landed(moving,frame,solver).some(m=>previous[m.to]!==frame[m.to]&&
+            differences(m.after.board,frame).every(i=>previous[i]===frame[i]))))
           return ok(attempt(frame,at,previous,priorAt));
         const safe=Math.min(state.uncertainFrom??state.confirmed,movingOn.baseline,
           commonPrefix([state.lines[0]!,line(movingOn.plies)]));

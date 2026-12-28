@@ -229,12 +229,14 @@ test("A king triangle returns to the same pieces with the other player to move",
 });
 
 test("A queen trade settles which side moved after a repetition",()=>{
-  const {read,verify}=trial("4k3/8/8/2Q5/8/8/8/q5K1 w - - 0 1");
-  read("Kg2",{},true);read("Qf6");read("Kg1",{},true);read("Qa1+");
-  read("Kh2",{},true);
-  const options=read("Qf6");
-  assert.equal(options.lines.length,2);
-  read("Qc3",{},true);read("Qxc3");read("Kg1");verify();
+  for(const missed of [false,true]){
+    const {read,verify}=trial("4k3/8/8/2Q5/8/8/8/q5K1 w - - 0 1");
+    read("Kg2",{},true);read("Qf6");read("Kg1",{},true);read("Qa1+");
+    read("Kh2",{},true);
+    const options=read("Qf6");
+    assert.equal(options.lines.length,2);
+    read("Qc3",{},true);read("Qxc3");read("Kg1",{},missed);read("Kd7");verify();
+  }
 });
 
 test("A missed pair that visits a previous position can lead straight into another lift",()=>{
@@ -246,4 +248,68 @@ test("A missed pair that visits a previous position can lead straight into anoth
   assert.equal(v.stage,"ready");
   assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
   assert.deepEqual(score(),g.history().slice(0,v.confirmed));
+});
+
+test("An older alternate order must not consume a real landing during a later lift",()=>{
+  const {read,verify}=trial("8/1p6/p3n1kp/8/7P/4B3/5PP1/1K1R4 w - - 0 1");
+  read("Rd7");read("b5",{},true);assert.equal(read("Rd6").lines.length,2);
+  read("Kf5");read("",{h6:"."});read("Rxa6",{h6:"."});read("Ke5");verify();
+});
+
+test("A queen returning one square in a lost pair could also be a correction",()=>{
+  const {read,g,score}=trial("6k1/8/6p1/8/2q4Q/8/5PP1/6K1 w - - 0 1");
+  read("Qg5");read("Qc5",{},true);read("Qf4");read("Qd6");read("Qc1",{},true);
+  const back=read("Qc5");
+  assert.ok(back.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  assert.deepEqual(score(),g.history().slice(0,back.confirmed));
+  assert.equal(read("Qb2").stage,"ready");
+});
+
+test("A bump just after a legal repetition cannot force an automatic rewind",()=>{
+  for(const knock of [{a7:"."},{a7:".",a6:"p"},{a7:".",b7:"p"}]){
+    const {read,verify}=trial("4k3/p7/8/8/8/8/5P2/R3K3 b - - 0 1");
+    read("Kd8");read("Ra2");read("Ke7");read("Ra1",{},true);read("Ke8");
+    read("",knock);read("f4",knock);read("Kd7",knock);read("Kf2");verify();
+  }
+});
+
+test("A knock can exactly reproduce a board seen six moves earlier",()=>{
+  const {read,verify,g,score}=trial("8/3n1k2/R7/5K2/8/8/8/8 w - - 0 1");
+  for(const m of ["Re6","Nf8","Rh6","Ke7","Ra6","Nd7"])read(m);
+  const bump={e7:".",f7:"k"};
+  assert.equal(read("",bump).stage,"takeback");
+  for(const m of ["Rc6","Nf8","Rh6","Nd7"]){
+    read(m,bump);
+    assert.deepEqual(score(),g.history().slice(0,score().length));
+  }
+  read("Re6");read("Kf7");verify();
+});
+
+test("When turns differ a queen exchange may instead be the next player lifting a queen",()=>{
+  const {read,g,score}=trial("6k1/5ppp/2q1p3/8/8/8/4QP1P/R5K1 w - - 0 1");
+  read("Qe4");read("Qc7",{},true);read("Qe5");read("Qc6",{},true);
+  read("Qe4");read("Qc7");
+  const exchange=read("Qe5",{c7:"."});
+  assert.equal(exchange.confirmed,0);
+  assert.ok(exchange.possibleEnd.some(l=>l.plies.at(-1)?.step.san==="Qxe5"));
+  read("Qc8");read("Rb1");
+  const view=read();
+  assert.equal(view.stage,"ready");
+  assert.ok(view.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  assert.deepEqual(score(),g.history().slice(0,view.confirmed));
+});
+
+test("The exchange and both opening orders survive a bystander being nudged",()=>{
+  const {read,g,score}=trial("3rr1k1/p3q3/2p5/8/8/3R4/8/1N1R2NK w - - 0 1");
+  read("Nc3",{},true);read("a6",{},true);read("Nh3");read("a5");
+  read("d3d8",{},true);
+  assert.equal(read("e8d8").possibleEnd.length,2);
+  const bump={c6:".",c7:"p"};
+  read("",bump);read("d1d8",bump);read("e7d8");
+  const final=read("Nd5");
+  assert.equal(final.stage,"ready");
+  assert.equal(final.lines.length,2);
+  assert.equal(final.lines[0]?.plies.length,g.history().length);
+  assert.ok(final.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  assert.deepEqual(score(),[]);
 });
