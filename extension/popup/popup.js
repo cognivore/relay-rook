@@ -24,12 +24,12 @@ async function displayState(retry = false) {
     btn.disabled = btn.dataset.chessmen === "gm3" && !ready;
   }
   if (!ready) { chessmenStatus.textContent = "Local GM3 renderer missing or out of date."; return; }
-  if (mode !== "gm3") { chessmenStatus.textContent = "Using Chessable pieces."; return; }
+  if (mode !== "gm3") { chessmenStatus.textContent = "Using the original Chessable board."; return; }
   const [tab] = await chrome.tabs.query({active:true, currentWindow:true, url:"https://*.chessable.com/*"});
   if (!tab) { chessmenStatus.textContent = "GM3 ready for a Chessable lesson."; return; }
   try {
     if (retry) await chrome.scripting.executeScript({
-      target:{tabId:tab.id,allFrames:true}, files:["src/pieces.js"], world:"ISOLATED"
+      target:{tabId:tab.id,allFrames:true}, files:["src/boardParser.js","src/lesson.js","src/pieces.js"], world:"ISOLATED"
     });
     const state = await chrome.tabs.sendMessage(tab.id, {type:"GM3_DISPLAY", retry}, {frameId:0});
     chessmenStatus.textContent = state.active ? "GM3 active · " + state.count + " pieces" :
