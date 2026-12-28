@@ -41,11 +41,14 @@ export function relay(line:string):Parsed<Relay>{
   if(entry.event!=="notification")return ok(Object.freeze({event:"ignore" as const}));
   if(!("characteristic" in entry))return invalid("The relay notification has no characteristic.");
   if(entry.characteristic!=="fen")return ok(Object.freeze({event:"ignore" as const}));
-  if(!("data" in entry)||typeof entry.data!=="string"||!/^(?:[A-Za-z0-9+/]{48}|[A-Za-z0-9+/]{51}=)$/.test(entry.data))
-    return invalid("A live FEN notification needs 36 or 38 complete bytes in standard base64.");
-  const raw=atob(entry.data);
-  if(btoa(raw)!==entry.data)return invalid("Invalid padding in a live position report.");
-  const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
-  const f=decode(new DataView(bytes.buffer));
+  const f=packet("data" in entry?entry.data:null);
   return f.kind==="ok"?ok(Object.freeze({event:"frame" as const,frame:f.value})):f;
+}
+export function packet(data:unknown):Parsed<Frame>{
+  if(typeof data!=="string"||!/^(?:[A-Za-z0-9+/]{48}|[A-Za-z0-9+/]{51}=)$/.test(data))
+    return invalid("A live FEN notification needs 36 or 38 complete bytes in standard base64.");
+  const raw=atob(data);
+  if(btoa(raw)!==data)return invalid("Invalid padding in a live position report.");
+  const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+  return decode(new DataView(bytes.buffer));
 }
