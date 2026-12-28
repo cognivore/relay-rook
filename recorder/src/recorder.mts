@@ -110,8 +110,21 @@ export function recorder(start:Position,policy?:SearchLimits){
     }
     return null;
   }
+  // A later matching board cannot settle a gap the search did not finish.
+  // Retain an owned prefix so a revision before the break shortens the
+  // supported score too. Only an accepted human review can release it.
+  let unresolved:Line|null=null;
+  function preserveGap(view:View){
+    const n=Math.min(view.confirmed,unresolved?commonPrefix([unresolved,view.lines[0]!]):Infinity);
+    unresolved=line(view.lines[0]!.plies.slice(0,n));
+  }
+  function reviewed(change:Partial<View>){
+    unresolved=null;
+    return set(change);
+  }
   function set(change:Partial<View>,invalidate=true){
     const next={...state,...change,version:state.version+Number(invalidate)};
+    if(unresolved)next.reviewFrom=Math.min(next.reviewFrom??Infinity,commonPrefix([unresolved,next.lines[0]!]));
     const safe=contested(shadows,next.lines[0]!.plies,next.at);
     state=Object.freeze({...next,confirmed:Math.min(next.confirmed,next.reviewFrom??Infinity,next.uncertainFrom??Infinity,safe)});
     return state;
@@ -138,7 +151,7 @@ export function recorder(start:Position,policy?:SearchLimits){
   }
   // Different histories often converge on the same FEN. Search it once.
   // null denotes an exhausted budget, never evidence against a history.
-  function twoMoves(sources:readonly Line[],frame:Placement,at:number):readonly Line[]|null{
+  function inferred(sources:readonly Line[],frame:Placement,at:number,depth:2|3=2):readonly Line[]|null{
     const result:Line[]=[];
     const searched=new Map<string,readonly Route[]>();
     let remaining=limits.nodes;
@@ -146,13 +159,13 @@ export function recorder(start:Position,policy?:SearchLimits){
       const p=end(l);
       let paths=searched.get(p.fen);
       if(!paths){
-        const pair=solver.gap(p,frame,2,{...limits,nodes:remaining});
+        const pair=solver.gap(p,frame,depth,{...limits,nodes:remaining});
         if(pair.limited)return null;
         remaining-=pair.visits;
         paths=pair.routes;
         searched.set(p.fen,paths);
       }
-      if(result.length+paths.length>limits.branches||paths.length&&l.plies.length+2>maximumPlies)return null;
+      if(result.length+paths.length>limits.branches||paths.length&&l.plies.length+depth>maximumPlies)return null;
       for(const path of paths)result.push(extend(l,path,at,"gap"));
     }
     return frozen(result);
@@ -162,6 +175,7 @@ export function recorder(start:Position,policy?:SearchLimits){
     const anchor=current(state);
     const reconnecting=state.stage==="reconnect";
     const hold=(stage:Stage,note:string,candidates:readonly string[]=[],restore=0)=>{
+      if(reconnecting&&stage==="limit")preserveGap(state);
       if(evidence.at(-1)!==frame)evidence=frozen([...evidence.slice(-15),frame]);
       return set({stage,note,restore,candidates:frozen([...new Set(candidates)].slice(0,16))});
     };
@@ -230,7 +244,7 @@ export function recorder(start:Position,policy?:SearchLimits){
     }
     // Do not wait for a duplicate packet. A subsequent position can still correct the last move.
     const next=active.flatMap(l=>solver.direct(end(l),frame).map(s=>extend(l,[s],at,"seen")));
-    if(next.length&&(!returnTo||!state.possibleEnd.length))return seen(next,at,"seen");
+    if(!reconnecting&&next.length&&(!returnTo||!state.possibleEnd.length))return seen(next,at,"seen");
     const corrected:Line[]=[];
     for(const l of active){
       const last=l.plies.at(-1)?.step;
@@ -244,6 +258,26 @@ export function recorder(start:Position,policy?:SearchLimits){
         }
       }
     }
+    // After a radio break a slide, correction or rewind may instead
+    // represent a perfectly literal continuation of three half-moves.
+    // Try it before rewriting any earlier observations.
+    if(reconnecting&&!returnTo&&!state.pendingCastle&&limits.plies>=3&&
+       differences(anchor.board,frame).some(i=>frame[i]!==".")){
+      const triples=inferred(active,frame,at,3);
+      if(!triples)return hold("limit","The radio gap has too many legal continuations. Preserve the original reports.");
+      if(triples.length){
+        const pairs=inferred(active,frame,at);
+        const rewind=previousPosition(frame,active);
+        const resumed=!rewind&&active.length===1?missedRewind(active[0]!,frame,at):null;
+        const other=rewind&&rewind.common>=protectedCount?rewind.sources:
+          resumed&&resumed!=="limit"&&resumed.kind==="alternative"?resumed.lines:[];
+        const all=[...next,...pairs??[],...triples,...corrected,...other];
+        if(!pairs||all.length>limits.branches)
+          return hold("limit","Too many ways to resume after the radio gap. Preserve the recording.");
+        return seen(all,at,"gap");
+      }
+    }
+    if(next.length&&(!returnTo||!state.possibleEnd.length))return seen(next,at,"seen");
     if(returnTo&&state.possibleEnd.length){
       // A repeated placement may have a different turn or different rights.
       // Carry the forward line through the next landing before using a
@@ -251,7 +285,7 @@ export function recorder(start:Position,policy?:SearchLimits){
       const forward=state.possibleEnd;
       const sources=returnTo.sources;
       const arrivals=forward.flatMap(l=>solver.direct(end(l),frame).map(m=>extend(l,[m],at,"seen")));
-      const pairs=twoMoves(forward.filter(l=>!solver.direct(end(l),frame).length),frame,at);
+      const pairs=inferred(forward.filter(l=>!solver.direct(end(l),frame).length),frame,at);
       if(!pairs)return hold("limit","The possible repetition needs more search. Keep the original readings.");
       const repeat=[...arrivals,...pairs];
       const fresh=sources.flatMap(l=>solver.direct(end(l),frame).map(m=>extend(l,[m],at,"restored")));
@@ -318,7 +352,7 @@ export function recorder(start:Position,policy?:SearchLimits){
       if(extra.length<=2&&extra.every(i=>frame[i]===".")||state.possibleEnd.some(l=>solver.partial(end(l),frame).length))
         return hold("moving","A piece is lifted after a possible recapture. Waiting for the landing.");
       if(extra.some(i=>frame[i]!==".")){
-        const pairs=twoMoves(state.possibleEnd,frame,at);
+        const pairs=inferred(state.possibleEnd,frame,at);
         if(!pairs)return hold("limit","Too many ways to continue the exchange. Keep the original readings.");
         if(pairs.length)return seen(pairs,at,"gap");
       }
@@ -344,7 +378,7 @@ export function recorder(start:Position,policy?:SearchLimits){
         .filter(m=>active.length>1||state.possibleEnd.length||m.uci!==prior[common]?.step.uci)
         .map(m=>extend(l,[m],at,"restored")));
       if(reconnecting&&!fresh.length&&!corrected.length&&!state.possibleEnd.length&&limits.plies>=2){
-        const pairs=twoMoves(sources,frame,at);
+        const pairs=inferred(sources,frame,at);
         if(!pairs)return hold("limit","The missing reply after a takeback has too many possible orders. Keep the trace.");
         for(const pair of pairs){
           if(!active.some(l=>pair.plies.every((p,i)=>p.step.uci===l.plies[i]?.step.uci)))fresh.push(pair);
@@ -412,7 +446,7 @@ export function recorder(start:Position,policy?:SearchLimits){
     const best=active[0]!;
     const vacant=differences(anchor.board,frame);
     if(vacant.length===2&&vacant.every(i=>frame[i]===".")&&limits.plies>=2){
-      const pairs=twoMoves(active,frame,at);
+      const pairs=inferred(active,frame,at);
       if(!pairs)return hold("limit","Too many explanations for two missing pieces. Keep the original readings.");
       if(pairs.length){
         set({possibleEnd:pairs},false);
@@ -429,7 +463,7 @@ export function recorder(start:Position,policy?:SearchLimits){
     const earlier=previousPosition(frame,active);
     if(earlier){
       returnTo=earlier;
-      const pairs=twoMoves(active,frame,at);
+      const pairs=inferred(active,frame,at);
       if(!pairs)return hold("limit","Too many ways to reach a previous position. Keep the original readings.");
       set({possibleEnd:pairs},false);
       return hold("takeback","An earlier position is back. Continue from here or restore the latest position.",[],Math.max(0,state.common-earlier.common));
@@ -471,7 +505,7 @@ export function recorder(start:Position,policy?:SearchLimits){
       // A capture followed by a recapture can look like one landing and
       // an unrelated lift when earlier histories disagree about the turn.
       if(active.some(l=>end(l).turn!==anchor.turn)){
-        const exact=twoMoves(active,frame,at);
+        const exact=inferred(active,frame,at);
         if(!exact)return hold("limit","Too many possible exchanges. Keep the original readings.");
         if(exact.length){
           // Keep the candidate trade off the confirmed score until the
@@ -515,7 +549,7 @@ export function recorder(start:Position,policy?:SearchLimits){
           remaining-=earlier.visits;
           const prefix=line(plies.slice(0,-2),best.penalty);
           const hidden=earlier.routes.filter(splitAdvance).map(route=>extend(prefix,route,last.at,"gap"));
-          const replies=twoMoves(hidden,frame,at);
+          const replies=inferred(hidden,frame,at);
           if(!replies)return hold("limit","Too many replies fit the earlier pawn advance. Preserve the recording.");
           alternatives.push(...replies);
         }
@@ -707,7 +741,7 @@ export function recorder(start:Position,policy?:SearchLimits){
             resolved.plies[resolved.baseline-1]?.step.to===resolved.from;
         });
         if(!shifted&&resolved.complete&&previous===moving.board&&state.stage==="ready"){
-          const exact=twoMoves(state.lines,frame,at);
+          const exact=inferred(state.lines,frame,at);
           if(!exact||exact.length+resume.length>limits.branches)
             return ok(set({stage:"limit",note:"Too many ways to distinguish a repeated move from a correction. Keep the original readings."}));
           if(exact.length)return ok(seen([...exact,...resume.map(s=>line(s.plies))],at,"gap"));
@@ -789,7 +823,7 @@ export function recorder(start:Position,policy?:SearchLimits){
       if((plies.at(-1)?.step.after??start).board!==state.board)
         return invalid("This correction does not reach the reported board. The previous score is intact. Check the starting ply and moves.");
       evidence=frozen([]);shadows=frozen([]);returnTo=null;protectedCount=plies.length;
-      return ok(set({stage:"ready",possibleEnd:frozen<Line>([]),lines:frozen([line(plies)]),confirmed:plies.length,common:plies.length,candidates:frozen([]),
+      return ok(reviewed({stage:"ready",possibleEnd:frozen<Line>([]),lines:frozen([line(plies)]),confirmed:plies.length,common:plies.length,candidates:frozen([]),
         pendingCastle:false,uncertainFrom:null,reviewFrom:null,note:"Operator restored the score. The original reports remain in the trace.",restore:0,revisions:state.revisions+1}));
     }
     if(cmd.action==="bridge"&&state.stage==="reconnect"&&state.board)
@@ -797,7 +831,7 @@ export function recorder(start:Position,policy?:SearchLimits){
     if(cmd.action==="takeback"&&state.stage==="takeback"&&returnTo!==null){
       const {sources,common}=returnTo;
       evidence=frozen([]);shadows=frozen([]);returnTo=null;protectedCount=common;
-      return ok(set({stage:"ready",possibleEnd:frozen<Line>([]),lines:sources,confirmed:common,common,
+      return ok(reviewed({stage:"ready",possibleEnd:frozen<Line>([]),lines:sources,confirmed:common,common,
         pendingCastle:false,uncertainFrom:null,reviewFrom:null,note:"Takeback recorded. Earlier evidence remains in the trace.",restore:0,revisions:state.revisions+1}));
     }
     if(state.stage!=="ready"&&!(cmd.action==="choose"&&state.stage==="signal"))return invalid("A review needs a complete matching board. Restore the current position first.");
@@ -806,13 +840,13 @@ export function recorder(start:Position,policy?:SearchLimits){
       if(chosen){
         const plies=chosen.plies.map((v,i)=>i<state.common?v:Object.freeze({...v,origin:"selected" as const}));
         evidence=frozen([]);shadows=frozen([]);returnTo=null;protectedCount=plies.length;
-        return ok(set({reviewFrom:null,lines:frozen([line(plies)]),common:plies.length,confirmed:plies.length,pendingCastle:false,
+        return ok(reviewed({reviewFrom:null,lines:frozen([line(plies)]),common:plies.length,confirmed:plies.length,pendingCastle:false,
           note:"Recorded the manually selected continuation.",revisions:state.revisions+1}));
       }
     }
     if(cmd.action==="confirm"&&state.lines.length===1){
       shadows=frozen([]);returnTo=null;protectedCount=state.common;
-      return ok(set({reviewFrom:null,confirmed:protectedCount,pendingCastle:false,note:"Current score confirmed by the operator."}));
+      return ok(reviewed({reviewFrom:null,confirmed:protectedCount,pendingCastle:false,note:"Current score confirmed by the operator."}));
     }
     return invalid("That decision is unavailable for the current position. Keep the score and review the visible choices.");
   }

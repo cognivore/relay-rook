@@ -136,3 +136,34 @@ test("The reconnect search never exceeds an explicit cap to choose a pawn histor
     assert.deepEqual(parseScore(s),[]);
   }
 });
+
+test("A later match cannot certify the score after the reconnect budget ran out",()=>{
+  const p=pos(),s=recorder(p,{nodes:128,plies:3,branches:1});
+  read(s,p.board);s.interrupt();
+  const board=read(s,play("e4 e5"));
+  const held=take(s.resolve(board.version,{action:"bridge"}));
+  assert.equal(held.stage,"limit");
+  read(s,p.board);
+  read(s,play("Nf3"));
+  const resumed=read(s,play("Nf3"));
+  assert.equal(san(s),"1. Nf3");
+  assert.deepEqual(parseScore(s),[]);
+  assert.equal(resumed.reviewFrom,0);
+  assert.equal(s.resolve(board.version,{action:"confirm"}).kind,"invalid");
+  assert.equal(s.view(),resumed);
+  take(s.resolve(resumed.version,{action:"confirm"}));
+  assert.deepEqual(parseScore(s),["Nf3"]);
+  assert.equal(s.view().reviewFrom,null);
+});
+
+test("Both a corrected pawn and a knight trip can explain the first board after an outage",()=>{
+  const s=begin();
+  read(s,play("e3"));s.interrupt();
+  const back=read(s,play("e3 Nf6 e4 Ng8"));
+  const next=take(s.resolve(back.version,{action:"bridge"}));
+  const routes=next.lines.map(l=>l.plies.map(p=>p.step.san).join(" "));
+  assert.ok(routes.includes("e3 Nf6 e4 Ng8"));
+  assert.ok(routes.includes("e4"));
+  assert.equal(next.common,0);
+  assert.deepEqual(parseScore(s),[]);
+});
