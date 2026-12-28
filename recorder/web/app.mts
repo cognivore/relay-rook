@@ -180,9 +180,23 @@ function chooseDevice(slot:number,pro:boolean,strength:number){
   });
   el("choices").append(next);
 }
+let nativeCheck:ReturnType<typeof table>|undefined,earlyTickChecked=false;
 function ingest(msg:Message){
   if(msg.kind==="ready"){
-    if(msg.test)void selfTest();
+    if(msg.test)nativeCheck=table(defaults);
+    return;
+  }
+  if(nativeCheck){
+    if(msg.kind!=="data"&&msg.kind!=="tick")throw new Error("Expected the bundled radio test sequence.");
+    const check=requireValue(nativeCheck.offer(msg.kind==="data"?msg.frame:msg,msg.at));
+    if(msg.kind==="tick"){
+      if(msg.at===3199&&check.signal&&check.decision===null){earlyTickChecked=true;return}
+      if(!earlyTickChecked||msg.at!==3200||check.signature?.heldMs!==3000||check.decision?.result!=="1-0"||
+        check.game.lines[0]?.plies.map(p=>p.step.san).join(" ")!=="Nf3 Nc6")
+        throw new Error("The receiver did not backfill two plies and sign the timed test result.");
+      nativeCheck=undefined;
+      void selfTest();
+    }
     return;
   }
   if(msg.kind==="saved"){

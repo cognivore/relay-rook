@@ -185,6 +185,18 @@ fn main() -> Result<()> {
         ("notifyID", &w.notify),
         ("writeID", &w.write),
         ("digest", &digest),
+        (
+            "startPacket",
+            &"ASJYIzGFRERERAAAAAAAAAAAAAAAAAAAAAB3d3d3psmbagAA".to_owned(),
+        ),
+        (
+            "twoPliesPacket",
+            &"ASJYIzGARERERAAAUAAAAAAAAAAAAAAKAAB3d3d3BsmbagAA".to_owned(),
+        ),
+        (
+            "resultPacket",
+            &"ASJYAzGARERERAAAUAAAAAwAACAAAAAKAAB3d3d3BgmbagAA".to_owned(),
+        ),
     ] {
         swift.push_str(&format!("  static let {name} = \"{value}\"\n"));
         java.push_str(&format!("  static final String {name} = \"{value}\";\n"));

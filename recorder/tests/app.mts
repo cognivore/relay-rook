@@ -125,6 +125,19 @@ try{
   await local.click("#demo");await local.click("#last");
   await local.locator("#moveList").filter({hasText:"Bxf7+"}).waitFor();
   assert.doesNotMatch(await readFile("app/rook.js","utf8"),/E2E_PRIVATE_CANARY/);
+  const trial=await browser.newPage();
+  trial.on("pageerror",e=>errors.push(e.message));
+  await trial.addInitScript(()=>{
+    window.calls=[];
+    window.RookNative={postMessage(raw){window.calls.push(JSON.parse(raw))}};
+  });
+  await trial.goto(pathToFileURL(resolve("app/index.html")).href);
+  await host(trial,[{kind:"ready",test:true},
+    {kind:"data",at:100,data:"ASJYIzGFRERERAAAAAAAAAAAAAAAAAAAAAB3d3d3psmbagAA"},
+    {kind:"data",at:200,data:"ASJYIzGARERERAAAUAAAAAAAAAAAAAAKAAB3d3d3BsmbagAA"},
+    {kind:"data",at:300,data:"ASJYAzGARERERAAAUAAAAAwAACAAAAAKAAB3d3d3BgmbagAA"},
+    {kind:"tick",at:3299},{kind:"tick",at:3300}],0);
+  await trial.waitForFunction(()=>window.calls.some(c=>c.op==="tested"),undefined,{timeout:3000});
   assert.deepEqual(errors,[]);
   console.log("Standalone UI passed offline, accessibility, adapter, private archive, signing, replay and handset checks.");
 }finally{await browser.close()}
