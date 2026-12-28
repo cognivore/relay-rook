@@ -96,3 +96,55 @@ test("Replay rejects changed clocks, stale decisions, incompatible reports and a
     assert.equal(eventLine(v).kind,"invalid");
   again(s);
 });
+
+const whiteWin=shift(after("Nf3 Nc6"),{e1:".",e8:".",d5:"K",e4:"k"});
+test("Three uninterrupted seconds sign a result on a change-only feed, without an invented heartbeat",()=>{
+  for(const mode of ["casual","tournament"]as const){
+    const s=open(mode);
+    see(s,after("Nf3 Nc6"));
+    const gesture=see(s,whiteWin);
+    assert.equal(gesture.signal?.due,3030);
+    assert.equal(take(s.advance(3029.99)).decision,null);
+    assert.equal(s.view().events,3);
+    const signed=take(s.advance(3030));
+    assert.deepEqual(signed.decision,{result:"1-0",reason:"kings",through:2});
+    assert.deepEqual(signed.signature,{method:"gesture",signedAt:3030,heldMs:3000,incomplete:false});
+    assert.equal(signed.reports,3);assert.equal(signed.events,4);
+    assert.match(s.pgn(),/\[RookSignedBy "gesture"\]/);assert.ok(s.pgn().endsWith("1-0\n"));
+    assert.equal(take(s.advance(3150)),signed);again(s);
+    const early=take(parseTrace(encode(s.trace()).replace('"at":3030','"at":3029')));
+    assert.equal(replay(early).kind,"invalid");
+  }
+});
+test("A swap, removal, rejected report or connection break invalidates the previous hold",()=>{
+  const s=open();see(s,after("Nf3 Nc6"));
+  const sample=(b:Placement,at:number)=>take(s.sample(b,at,"pro36"));
+  sample(whiteWin,100);
+  sample(shift(whiteWin,{d5:"k",e4:"K"}),2900);
+  assert.equal(take(s.advance(3100)).decision,null);
+  sample(shift(whiteWin,{e4:"."}),4300);
+  assert.equal(take(s.advance(6000)).decision,null);
+  sample(whiteWin,6200);take(s.reject(9100));
+  assert.equal(take(s.advance(9900)).decision,null);
+  sample(whiteWin,10000);take(s.interrupt(12999));
+  assert.equal(take(s.advance(20000)).decision,null);
+  sample(after("Nf3 Nc6"),20100);sample(whiteWin,21000);
+  sample(shift(whiteWin,{a1:"."}),22000);
+  assert.equal(sample(whiteWin,24000).signature?.heldMs,3000);
+  again(s);
+});
+test("A custom hold or manual signing applies to the game. A tie in the score cannot suppress the result",()=>{
+  for(const ms of [1200,null] as const){
+    const s=session(settings(start,"tournament","white",ms));
+    see(s,start.board);const b=after("Nf3 Nc6 e4");
+    const v=see(s,b);assert.equal(v.game.lines.length,2);
+    const gesture=see(s,shift(b,{e1:".",e8:".",d5:"K",e4:"k"}));
+    const held=take(s.advance(gesture.at+1200));
+    if(ms===null){
+      assert.equal(held.decision,null);
+      take(s.decide(held.revision,{action:"end",declaration:{result:"1-0",reason:"kings",through:0}}));
+    }
+    assert.ok(s.view().signature?.incomplete);
+    assert.ok(s.pgn().includes('[RookScore "partial"]'));again(s);
+  }
+});

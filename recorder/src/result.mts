@@ -27,3 +27,12 @@ export function qualifier(decision:Declaration){
     default:return null;
   }
 }
+
+export type Signal=Readonly<{result:Result;white:number;black:number;since:number;due:number|null}>;
+export function hold(previous:Signal|null,board:Placement,at:number,delay:number|null):Signal|null{
+  const result=centre(board);
+  if(!result)return null;
+  const white=board.indexOf("K"),black=board.indexOf("k");
+  if(previous?.white===white&&previous.black===black)return previous;
+  return Object.freeze({result,white,black,since:at,due:delay===null?null:at+delay});
+}

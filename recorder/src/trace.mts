@@ -5,16 +5,21 @@ import {results,reasons,type Declaration} from "./result.mts";
 
 export type Mode="casual"|"tournament";
 export type Orientation="white"|"black";
-export type Start=Readonly<{start:Position;mode:Mode;bottom:Orientation}>;
+export type Start=Readonly<{start:Position;mode:Mode;bottom:Orientation;holdMs:number|null}>;
 export type Sample=Readonly<{kind:"sample";at:number;board:Placement;format:Format|"simulation"}>;
 export type Control=Decision|Readonly<{action:"end";declaration:Declaration}|{action:"reopen"}>;
 export type Ruling=Readonly<{kind:"decision";at:number;command:Control;actor:"player"|"arbiter";revision:number;basis:string}>;
-export type Event=Sample|Ruling|Readonly<{kind:"break"|"rejected";at:number}>;
+export type Event=Sample|Ruling|Readonly<{kind:"break"|"rejected"|"signature";at:number}>;
 export type Trace=Readonly<{config:Start;events:readonly Event[]}>;
 const schema="rook-score/1";
 export const maxEvents=200_000,maxChars=32*1024*1024;
-export const settings=(start:Position,mode:Mode="casual",bottom:Orientation="white"):Start=>Object.freeze({start,mode,bottom});
-export const header=(config:Start)=>JSON.stringify({schema,start:config.start.fen,mode:config.mode,bottom:config.bottom});
+export const defaultHold=3000;
+export const validHold=(n:unknown):n is number|null=>n===null||(typeof n==="number"&&Number.isInteger(n)&&n>=250&&n<=60_000);
+export function settings(start:Position,mode:Mode="casual",bottom:Orientation="white",holdMs:number|null=defaultHold):Start{
+  if(!validHold(holdMs))throw new RangeError("Choose a centre hold from 250 to 60,000 milliseconds, or use manual signing.");
+  return Object.freeze({start,mode,bottom,holdMs});
+}
+export const header=(config:Start)=>JSON.stringify({schema,start:config.start.fen,mode:config.mode,bottom:config.bottom,holdMs:config.holdMs});
 export const encode=(trace:Trace)=>[header(trace.config),...trace.events.map(x=>JSON.stringify(x))].join("\n")+"\n";
 export const validTime=(at:unknown):at is number=>typeof at==="number"&&Number.isFinite(at)&&at>=0&&at<=86_400_000;
 const natural=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0;
@@ -34,13 +39,16 @@ function row(input:string):Parsed<Readonly<Record<string,unknown>>>{
 export function startLine(input:string):Parsed<Start>{
   const value=row(input);if(value.kind!=="ok")return value;
   const v=value.value;
-  if(v.schema!==schema||!keys(v,"bottom mode schema start"))
+  const old=keys(v,"bottom mode schema start");
+  if(v.schema!==schema||(!old&&!keys(v,"bottom holdMs mode schema start")))
     return invalid("Open a Rook Score version 1 trace. Other file formats and unknown fields cannot be replayed here.");
   const p=position(v.start);
   if(p.kind==="invalid")return p;
   if((v.mode!=="casual"&&v.mode!=="tournament")||(v.bottom!=="white"&&v.bottom!=="black"))
     return invalid("A game needs casual or tournament mode and the colour at the bottom.");
-  return ok(settings(p.value,v.mode,v.bottom));
+  const holdMs=old?null:v.holdMs;
+  if(!validHold(holdMs))return invalid("The saved centre hold is invalid. Leave the original trace intact.");
+  return ok(settings(p.value,v.mode,v.bottom,holdMs));
 }
 export function control(v:unknown):Parsed<Control>{
   if(!record(v))return invalid("A review requires a named decision.");
@@ -78,7 +86,7 @@ export function eventLine(input:string):Parsed<Event>{
     const b=cells(v.board);
     return b.kind==="ok"?ok(Object.freeze({kind,at,board:b.value,format})):b;
   }
-  if((kind==="break"||kind==="rejected")&&keys(v,"at kind"))return ok(Object.freeze({kind,at}));
+  if((kind==="break"||kind==="rejected"||kind==="signature")&&keys(v,"at kind"))return ok(Object.freeze({kind,at}));
   if(kind==="decision"&&keys(v,"actor at basis command kind revision")&&typeof v.basis==="string"&&v.basis.length<=6400&&natural(v.revision)&&(v.actor==="player"||v.actor==="arbiter")){
     const c=control(v.command);
     if(c.kind==="invalid")return c;
