@@ -33,7 +33,7 @@ export function notation(plies:readonly Ply[],marked=false){
     tokens.push(step.san);
     if(marked&&p.origin!=="seen"){
       tokens.push(p.origin==="gap"?"{inferred from later board}":p.origin==="overlap"?"{overlapping lift}":p.origin==="disturbed"?"{other pieces displaced}":
-        p.origin==="selected"?"{reviewed by operator}":"{revised from later report}");
+        p.origin==="selected"?"{reviewed by operator}":p.origin==="restored"?"{continued from restored board}":"{revised from later report}");
     }
   }
   return tokens.join(" ");

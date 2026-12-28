@@ -14,7 +14,7 @@ export function centre(board:Placement|null):Result|null{
   const low=Math.min(a,b),high=Math.max(a,b);
   if(low===27&&high===36)return "1-0";  // d5, e4
   if(low===28&&high===35)return "0-1";  // e5, d4
-  if((low===27&&high===35)||(low===28&&high===36))return "1/2-1/2";
+  if([27,28,35,36].includes(low)&&[27,28,35,36].includes(high))return "1/2-1/2";
   return null;
 }
 export function qualifier(decision:Declaration){

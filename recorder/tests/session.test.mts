@@ -24,7 +24,7 @@ function again(s:Session){
   assert.equal(reloaded.pgn(),s.pgn());
 }
 test("Centre kings flag a possible result in either order, never its cause",()=>{
-  for(const [a,b,result]of [["d5","e4","1-0"],["d4","e5","0-1"],["d4","d5","1/2-1/2"],["e4","e5","1/2-1/2"]] as const){
+  for(const [a,b,result]of [["d5","e4","1-0"],["d4","e5","0-1"],["d4","d5","1/2-1/2"],["e4","e5","1/2-1/2"],["d4","e4","1/2-1/2"],["e5","d5","1/2-1/2"]] as const){
     for(const [w,k]of [[a,b],[b,a]]as const){
       const s=open(),played=after("Nf3 Nc6");see(s,played);
       const signal=shift(played,{e1:".",e8:".",[w]:"K",[k]:"k"});
@@ -147,4 +147,33 @@ test("A custom hold or manual signing applies to the game. A tie in the score ca
     assert.ok(s.view().signature?.incomplete);
     assert.ok(s.pgn().includes('[RookScore "partial"]'));again(s);
   }
+});
+
+test("Restore on the board and play a different line without touching the recorder",()=>{
+  for(const mode of ["casual","tournament"]as const){
+    const s=open(mode);
+    see(s,after("e4 e5"));see(s,after("e4 e5 Nf3"));see(s,after("e4 e5 Nf3 Nc6"));
+    const rewind=see(s,after("e4"));
+    assert.equal(rewind.game.restore,3);
+    see(s,shift(after("e4"),{c7:"."}));
+    see(s,after("e4 c5"));see(s,after("e4 c5 Nc3"));
+    const pg=new Chess();pg.loadPgn(s.pgn("live"));assert.deepEqual(pg.history(),["e4","c5","Nc3"]);
+    assert.equal(s.trace().events.some(e=>e.kind==="decision"),false);
+    again(s);
+  }
+});
+test("A glance back cannot erase play, but holding the kings after a rollback signs the restored line",()=>{
+  const s=open(),e4=after("e4"),all=after("e4 e5 Nf3");
+  see(s,e4);see(s,after("e4 e5"));see(s,all);
+  see(s,e4);see(s,all);
+  assert.equal(s.view().game.common,3);
+  see(s,e4);see(s,shift(e4,{e1:".",e8:".",d5:"K",e4:"k"}));
+  assert.equal(take(s.advance(4000)).decision?.through,1);
+  const g=new Chess();g.loadPgn(s.pgn());assert.deepEqual(g.history(),["e4"]);again(s);
+});
+test("A restored stream backfills a reply and a landing with no human recovery action",()=>{
+  const s=open();see(s,after("e4"));take(s.interrupt());
+  see(s,after("e4 c5 Nf3"));see(s,after("e4 c5 Nf3 Nc6"));
+  assert.equal(s.view().game.common,4);assert.equal(s.view().game.gaps,1);
+  again(s);
 });

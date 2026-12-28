@@ -5,7 +5,7 @@ import {reconcile} from "./reconcile.mts";
 import {landed,localNoise,masks} from "./disturbance.mts";
 import {engine,score,standard,type Route,type SearchLimits} from "./search.mts";
 
-export type Origin="seen"|"gap"|"disturbed"|"overlap"|"corrected"|"selected";
+export type Origin="seen"|"gap"|"disturbed"|"overlap"|"corrected"|"selected"|"restored";
 export type Ply=Readonly<{step:Step;at:number;origin:Origin}>;
 type Line=Readonly<{plies:readonly Ply[];penalty:number}>;
 type Stage="waiting"|"ready"|"moving"|"disturbed"|"unmatched"|"limit"|"takeback"|"reconnect"|"signal";
@@ -46,7 +46,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     limits.nodes<1||limits.nodes>2048||limits.branches<1||limits.branches>64)
     throw new RangeError("Search needs 1–5 plies, 1–2048 origin expansions and 1–64 histories. Choose bounded settings before recording.");
   const solver=engine();
-  let shadows:readonly Shadow[]=frozen([]);
+  let shadows:readonly Shadow[]=frozen([]),returnTo:number|null=null;
   let state=startView(start),evidence:readonly Placement[]=frozen([]),protectedCount=0;
   const end=(x:Line)=>x.plies.at(-1)?.step.after??start;
   function set(change:Partial<View>,invalidate=true){
@@ -57,6 +57,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
   function seen(lines:readonly Line[],at:number,origin:Origin){
     const first=lines[0]!,length=first.plies.length;
     if(length>maximumPlies)return set({stage:"limit",note:"The 1,024 half-move score is full. Export and start another segment from the last agreed FEN."});
+    returnTo=null;
     const last=first.plies.at(-1)?.step;
     const pendingCastle=lines.some(x=>{
       const last=x.plies.at(-1)?.step;
@@ -78,8 +79,9 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       return set({stage,note,restore,candidates:frozen([...new Set(candidates)].slice(0,16))});
     };
     const gesture=centre(frame);
-    if(gesture)return hold("signal","Centre kings suggest "+gesture+". Confirm the result or play on. The cause is unknown.");
+    if(gesture)return hold("signal","Centre kings suggest "+gesture+". Hold to sign or play on.",[],returnTo===null?0:Math.max(0,state.common-returnTo));
     if(frame===anchor.board){
+      returnTo=null;
       evidence=frozen([]);
       const unchanged=state.stage==="ready"&&(state.confirmed===Math.min(state.common,state.reviewFrom??Infinity)||state.pendingCastle);
       if(unchanged)return state;
@@ -105,6 +107,21 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     // Do not wait for a duplicate packet. A subsequent position can still correct the last move.
     const next=active.flatMap(l=>solver.direct(end(l),frame).map(s=>extend(l,[s],at,"seen")));
     if(next.length)return seen(next,at,"seen");
+    if(returnTo!==null&&active.length===1){
+      const plies=active[0]!.plies,prefix=plies.slice(0,returnTo);
+      const base=prefix.at(-1)?.step.after??start;
+      const fresh=solver.direct(base,frame).find(m=>m.uci!==plies[returnTo!]?.step.uci);
+      if(fresh){
+        const removed=plies.length-returnTo;
+        protectedCount=Math.min(protectedCount,returnTo);
+        shadows=frozen([]);returnTo=null;
+        set({reviewFrom:null},false);
+        const changed=seen([extend(line(prefix),[fresh],at,"restored")],at,"restored");
+        return set({revisions:changed.revisions+1,note:"Play resumed with "+fresh.san+" from a restored position. Kept "+removed+" abandoned plies in the trace."});
+      }
+      if(solver.partial(base,frame).length)
+        return hold("moving","Play may resume from the restored position. Wait for the landing.",[],plies.length-returnTo);
+    }
     const corrected:Line[]=[];
     for(const l of active){
       const last=l.plies.at(-1)?.step;
@@ -129,8 +146,10 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     const best=active[0]!;
     if(active.length===1){
       for(let n=best.plies.length-1;n>=0;n--){
-        if(frame===(best.plies[n-1]?.step.after??start).board)
-          return hold("takeback","The board matches an earlier position. Confirm a takeback or restore the latest position.",[],best.plies.length-n);
+        if(frame===(best.plies[n-1]?.step.after??start).board){
+          returnTo=n;
+          return hold("takeback","An earlier position is back. Continue from here or restore the latest position.",[],best.plies.length-n);
+        }
       }
     }
 
@@ -254,7 +273,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     if(state.stage==="waiting"&&frame!==start.board)return ok(state);
     if(state.stage==="reconnect"&&frame!==current(state).board)return ok(changed?set({}):state);
     if(!changed&&state.stage!=="ready"&&state.stage!=="reconnect"&&state.stage!=="waiting")return ok(state);
-    if(changed){
+    if(changed&&returnTo===null){
       const moving=current(state);
       const born=previous===moving.board&&state.stage==="ready"&&state.lines.length===1?
         displacement(moving,frame,state.lines[0]!.plies):null;
@@ -280,7 +299,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
   }
   function interrupt(){
     evidence=frozen([]);
-    shadows=frozen([]);
+    shadows=frozen([]);returnTo=null;
     if(state.stage==="waiting")return set({board:null});
     return set({stage:"reconnect",board:null,candidates:frozen([]),restore:0,
       note:"Stream interrupted. Match the last recorded board to resume, or explicitly review a gap."});
@@ -310,7 +329,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       }
       if((plies.at(-1)?.step.after??start).board!==state.board)
         return invalid("This correction does not reach the reported board. The previous score is intact. Check the starting ply and moves.");
-      evidence=frozen([]);shadows=frozen([]);protectedCount=plies.length;
+      evidence=frozen([]);shadows=frozen([]);returnTo=null;protectedCount=plies.length;
       return ok(set({stage:"ready",lines:frozen([line(plies)]),confirmed:plies.length,common:plies.length,candidates:frozen([]),
         pendingCastle:false,uncertainFrom:null,reviewFrom:null,note:"Operator restored the score. The original reports remain in the trace.",restore:0,revisions:state.revisions+1}));
     }
@@ -318,7 +337,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       return ok(attempt(state.board,state.at,null));
     if(cmd.action==="takeback"&&state.stage==="takeback"&&state.restore>0){
       const remaining=state.lines[0]!.plies.slice(0,-state.restore);
-      evidence=frozen([]);shadows=frozen([]);protectedCount=remaining.length;
+      evidence=frozen([]);shadows=frozen([]);returnTo=null;protectedCount=remaining.length;
       return ok(set({stage:"ready",lines:frozen([line(remaining)]),confirmed:remaining.length,common:remaining.length,
         pendingCastle:false,uncertainFrom:null,reviewFrom:null,note:"Takeback recorded. Earlier evidence remains in the trace.",restore:0,revisions:state.revisions+1}));
     }
@@ -327,13 +346,13 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       const chosen=state.lines[cmd.index];
       if(chosen){
         const plies=chosen.plies.map((v,i)=>i<state.common?v:Object.freeze({...v,origin:"selected" as const}));
-        evidence=frozen([]);shadows=frozen([]);protectedCount=plies.length;
+        evidence=frozen([]);shadows=frozen([]);returnTo=null;protectedCount=plies.length;
         return ok(set({reviewFrom:null,lines:frozen([line(plies)]),common:plies.length,confirmed:plies.length,pendingCastle:false,
           note:"Recorded the manually selected continuation.",revisions:state.revisions+1}));
       }
     }
     if(cmd.action==="confirm"&&state.lines.length===1){
-      shadows=frozen([]);protectedCount=state.common;
+      shadows=frozen([]);returnTo=null;protectedCount=state.common;
       return ok(set({reviewFrom:null,confirmed:protectedCount,pendingCastle:false,note:"Current score confirmed by the operator."}));
     }
     return invalid("That decision is unavailable for the current position. Keep the score and review the visible choices.");

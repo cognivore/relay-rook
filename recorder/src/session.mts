@@ -34,6 +34,10 @@ export function session(config:Start){
       if(!decision){
         const result=game.observe(latest,e.at);
         if(result.kind==="invalid")return result;
+        if(result.value.stage==="reconnect"){
+          const resumed=game.resolve(result.value.version,{action:"bridge"});
+          if(resumed.kind==="invalid")return resumed;
+        }
         if(result.value.stage!=="waiting")signal=hold(signal,latest,e.at,config.holdMs);
       }
       reports++;
@@ -77,7 +81,7 @@ export function session(config:Start){
     }
     if(!decision&&signal&&signal.due!==null&&e.at>=signal.due&&(e.kind==="sample"||e.kind==="signature")){
       const v=game.view();
-      decision=Object.freeze({result:signal.result,reason:"kings",through:v.common});
+      decision=Object.freeze({result:signal.result,reason:"kings",through:v.common-v.restore});
       signature=Object.freeze({method:"gesture",signedAt:e.at,heldMs:e.at-signal.since,
         incomplete:v.lines.length>1||v.uncertainFrom!==null||v.reviewFrom!==null||v.pendingCastle||v.stage!=="signal"});
       signal=null;
