@@ -103,3 +103,13 @@ test("A rook moved back along its path can return while a third hand lifts a paw
   assert.equal(score("live")[0],"Rf8");
   read("h4",{f8:"."});read("Rd8");verify();
 });
+
+test("Passing the same square on the way back to answer check is not a repair",()=>{
+  const {read,verify,score}=trial("8/k7/8/8/8/8/7r/2K2B2 w - - 0 1");
+  read("",{f1:".",g2:"B"});
+  read("Bh3");read("Rh1+");
+  const crossing=read("",{h3:".",g2:"B"});
+  assert.equal(crossing.stage,"moving");
+  assert.deepEqual(score("live"),["Bh3","Rh1+"]);
+  read("Bf1");verify();
+});

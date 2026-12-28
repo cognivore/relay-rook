@@ -418,7 +418,8 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       const inPlay=live.filter(s=>!s.restored);
       shadows=frozen((born?[born,...inPlay]:inPlay).slice(0,6));
       const resolved=live.find(x=>x.restored&&(x.complete||x.landed)&&x.plies.length>x.baseline);
-      if(resolved&&!inPlay.some(s=>s.landed&&s.plies.length>resolved.plies.length)&&resolved.plies.length<=maximumPlies&&!solver.direct(moving,frame).length){
+      if(resolved&&!inPlay.some(s=>s.landed&&s.plies.length>resolved.plies.length)&&resolved.plies.length<=maximumPlies&&
+        !solver.direct(moving,frame).length&&!passing(moving,frame,solver).length){
         const changedHistory=state.lines.length!==1||state.lines[0]!.plies.some((p,i)=>p.step.uci!==resolved.plies[i]?.step.uci);
         const settled=seen([line(resolved.plies)],at,changedHistory?"corrected":"seen");
         if(!resolved.complete&&settled.stage!=="limit"){
