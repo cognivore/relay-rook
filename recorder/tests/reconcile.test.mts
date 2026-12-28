@@ -191,3 +191,31 @@ test("Replaying the same first move after a possible repetition can lead to a di
     ["Nf3 Nf6 Ng1 Ng8 Nf3 c5 Nc3 d6","Nf3 c5 Nc3 d6"]);
   assert.deepEqual(score(),["Nf3"]);
 });
+
+test("A misaligned king can imitate a signature for several moves",()=>{
+  const {read,verify}=trial("R7/8/8/2k5/2p1K3/3r4/8/8 w - - 0 1");
+  const shifted={c5:".",d5:"k"};
+  assert.equal(read("",shifted).stage,"signal");
+  for(const m of ["Rb8","Rh3","Rb7","c3"])read(m,shifted);
+  read("Rc7");read("Kb4");verify();
+});
+
+test("A bump immediately after a short king move does not erase the king's turn",()=>{
+  const {read,g,score}=trial("3rr2k/p4qp1/2ppbn1p/5p2/2PQ1P2/1PN3P1/P1B1R2P/4R1K1 w - - 0 1");
+  read("Rd2");read("Kg8");
+  const knock={e8:".",f8:"r"};
+  read("",knock);read("d2e2",knock);read("Kh8");const v=read();
+  assert.deepEqual(v.lines[0]!.plies.map(p=>p.step.san),g.history());
+  assert.deepEqual(v.lines[1]!.plies.map(p=>p.step.san),["Rd2","Rf8","Rde2","Rfe8"]);
+  assert.deepEqual(score(),["Rd2"]);
+});
+
+test("A visible rook advance can hide two shuttles around a repeated board",()=>{
+  const {read,score,g}=trial("5k2/5p2/5p1p/3B4/3b3P/p1r2RP1/P2r1PK1/5R2 w - - 0 1");
+  read("f3f4",{},true);read("c3c2");
+  read("f4f3",{},true);read("c2c3");
+  read("f3f5",{},true);read("c3c2");
+  read("f5f4",{},true);read("c2b2");const last=read();
+  assert.ok(last.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  assert.deepEqual(score(),g.history().slice(0,last.confirmed));
+});

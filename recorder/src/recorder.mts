@@ -165,6 +165,24 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     }
     // Do not wait for a duplicate packet. A subsequent position can still correct the last move.
     const next=active.flatMap(l=>solver.direct(end(l),frame).map(s=>extend(l,[s],at,"seen")));
+    if(next.length&&returnTo&&state.possibleEnd.length){
+      // A–B–A–C can look like a direct move B–C. The second A may
+      // instead be two real moves, even when C changes only one piece.
+      const alternatives:Line[]=[];
+      let remaining=limits.nodes;
+      for(const l of state.possibleEnd){
+        const direct=solver.direct(end(l),frame);
+        if(direct.length)alternatives.push(...direct.map(m=>extend(l,[m],at,"seen")));
+        else {
+          const pair=solver.gap(end(l),frame,2,{...limits,nodes:remaining});
+          remaining-=pair.visits;
+          if(pair.limited)return hold("limit","Too many possible repetitions. Keep the original readings.");
+          for(const path of pair.routes)alternatives.push(extend(l,path,at,"gap"));
+        }
+        if(alternatives.length+next.length>limits.branches)return hold("limit","Too many possible move orders. Keep the original readings.");
+      }
+      if(alternatives.length)return seen([...alternatives,...next],at,"gap");
+    }
     if(next.length)return seen(next,at,"seen");
     if(returnTo===null&&state.possibleEnd.length){
       // The physical board after a same-tag recapture can be indistinguishable
@@ -489,7 +507,6 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         returnTo=null;shadows=frozen([]);evidence=frozen([]);
         set({lines,common,confirmed,uncertainFrom,reviewFrom,pendingCastle,possibleEnd,restore:0},false);
       }
-      return ok(attempt(frame,at,previous,priorAt));
     }
     const optional=state.possibleEnd;
     if(changed&&(returnTo===null||shadows.length)){
@@ -506,14 +523,29 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       const live=shadows.map(group=>valid(group.map(s=>follow(s,frame,at,solver)))).filter(group=>group.length);
       const inPlay=live.filter(group=>!group[0]!.restored);
       shadows=frozen((born.length?[born,...inPlay]:inPlay).slice(0,6));
+      // A displaced king next to the other one starts a real timer. Track
+      // play behind the gesture in case the king returns before signature.
+      if(centre(frame))return ok(attempt(frame,at,previous,priorAt));
       function consistent(group:Alternatives){
         const first=group[0]!;
         return group.every(s=>s.plies.length<=maximumPlies&&s.position.board===first.position.board);
       }
-      const resume=live.find(group=>group[0]!.restored&&group[0]!.plies.length>group[0]!.baseline&&consistent(group));
+      const resumed=live.filter(group=>group[0]!.restored&&group[0]!.plies.length>group[0]!.baseline&&consistent(group));
+      const resume=resumed[0];
       const resolved=resume?.[0];
       const restoring=resolved?.landed&&previous?.[resolved.plies.at(-1)!.step.from]===".";
       const literal=()=>state.lines.some(l=>solver.direct(end(l),frame).length||passing(end(l),frame,solver).length);
+      // Two short opposing explanations can settle on the same report.
+      // Prefer the one that changed fewer earlier moves, but retain both.
+      if(resumed.length>1&&resumed.every(group=>group[0]!.complete)){
+        const paths=new Map<string,Line>();
+        for(const group of resumed)for(const candidate of group){
+          const key=candidate.plies.map(p=>p.step.uci).join(" ");
+          if(!paths.has(key))paths.set(key,line(candidate.plies));
+        }
+        if(paths.size>limits.branches)return ok(set({stage:"limit",note:"Too many possible displacements. Keep the original readings."}));
+        if(paths.size>1)return ok(seen([...paths.values()],at,"corrected"));
+      }
       if(resume&&resolved&&(restoring||!literal())){
         const changedHistory=state.lines.length!==1||state.lines[0]!.plies.some((p,i)=>p.step.uci!==resolved.plies[i]?.step.uci);
         const settled=seen(resume.map(s=>line(s.plies)),at,changedHistory?"corrected":"seen");
