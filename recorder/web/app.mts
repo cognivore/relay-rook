@@ -1,5 +1,5 @@
 import {cells,initial,position,type Parsed,type Placement} from "../src/board.mts";
-import {diagram,label} from "../src/diagram.mts";
+import {label} from "../src/diagram.mts";
 import {bench,cycleCSV,ready,sequence,tag,type Cycle} from "../src/bench.mts";
 import {meter} from "../src/metrics.mts";
 import {examples,lesson,synthetic} from "../src/examples.mts";
@@ -87,7 +87,7 @@ function metrics(){
 function paintBench(){
   metrics();
   const k=sequence[probe?.index??64];
-  el("probe").innerHTML=diagram(testing?lastBench??empty:live().view().latest??empty,{mark:k===undefined?[]:[k]});
+  screen.inspect(testing?lastBench??empty:live().view().latest??empty,k);
   show("closeTest",testing);show("beginTest",!testing);show("saveTest",!!probe);
   if(!probe)return;
   const square=k===undefined?"":String.fromCharCode(97+k%8)+(8-(k>>3));
@@ -184,6 +184,7 @@ function navigate(name:string){
     show(button.dataset.page!,active);
     if(active)button.setAttribute("aria-current","page");else button.removeAttribute("aria-current");
   }
+  screen.locate(name==="bench");
   page=name;window.scrollTo(0,0);
   if(name==="games")void archive(loadGeneration);
   if(name==="setup")drawSettings(config);
@@ -471,10 +472,9 @@ async function selfTest(){
   if(!source().pgn().includes("Bc4"))throw new Error("The bishop correction is absent from the score.");
   if(customElements.get("gm3-board")){
     draw();
-    el("solid").click();
     const host=el("board"),node=host.querySelector("gm3-board");
-    if(!node||host.querySelector("svg"))throw new Error("Switching to the 3D board must replace the default diagram.");
-    await new Promise<void>((resolve,reject)=>{
+    if(!node||host.querySelector("svg"))throw new Error("The packaged board must open in GM3 with only one active view.");
+    if(!node.hasAttribute("ready"))await new Promise<void>((resolve,reject)=>{
       node.addEventListener("gm3-ready",()=>resolve(),{once:true});
       node.addEventListener("gm3-unavailable",()=>reject(new Error("The packaged 3D board could not render the game.")),{once:true});
     });
@@ -489,7 +489,7 @@ async function selfTest(){
         throw new Error("The packaged camera did not keep the game visible in "+projection+".");
     }
     el("flat").click();
-    if(!host.querySelector("svg")||host.querySelector("gm3-board"))throw new Error("Default must remove the 3D board.");
+    if(!host.querySelector("svg")||host.querySelector("gm3-board"))throw new Error("Choosing 2D must remove the 3D board.");
   }
   channel.tested();
 }

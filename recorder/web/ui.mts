@@ -166,5 +166,19 @@ export function view(){
     input("prefix").max=String(v.common);
     if(reset){input("prefix").value=String(v.confirmed);input("sequence").value="";(el("review")as HTMLDetailsElement).open=false}
   }
-  return Object.freeze({render,toggle:()=>{flip=!flip},mode:(isRaw:boolean)=>{raw=isRaw}});
+  // Keep one board, style and camera for live play, replays and sensor checks.
+  // Detach the renderer before moving its card so a retired GPU context is never reused.
+  function locate(testing:boolean){
+    const destination=el(testing?"probe":"gameBoard");
+    const card=el("surface");
+    if(card.parentElement===destination)return;
+    board(undefined,{});drawn=undefined;
+    destination.replaceChildren(card);
+    show("positionMode",!testing);show("positionInfo",!testing);
+    if(testing){show("board",true);show("flip",false)}
+  }
+  function inspect(position:Placement,mark:number|undefined){
+    board(position,{mark:mark===undefined?[]:[mark]});
+  }
+  return Object.freeze({render,locate,inspect,toggle:()=>{flip=!flip},mode:(isRaw:boolean)=>{raw=isRaw}});
 }

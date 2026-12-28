@@ -23,13 +23,14 @@ try{
     assert.equal(await page.locator("#camera").isVisible(),false);
   };
   const model=page.locator("gm3-board");
-  async function solid(){
-    await page.click("#solid");
-    await page.locator("gm3-board[ready]").waitFor({timeout:8000});
+  async function solid(choose=true){
+    if(choose)await page.click("#solid");
+    await page.locator("gm3-board[ready]").waitFor({timeout:25000});
     assert.equal(await page.locator("#board svg").count(),0);
     assert.equal(await page.locator("#board canvas").count(),1);
   }
-  await flat();await solid();
+  await solid(false);
+  assert.equal(await page.getAttribute("#solid","aria-pressed"),"true");
   const view=page.getByRole("combobox",{name:"Camera view"});
   assert.equal(await view.inputValue(),"overhead");
   const initial=lesson("bishop").trace.config.start.board;
@@ -74,7 +75,26 @@ try{
   await solid();
   assert.equal(await model.getAttribute("position"),final);
   await page.click("#flat");
-  await page.reload();await flat();
+  await page.reload();await solid(false);
+  await page.click('[data-page="bench"]');
+  await page.waitForSelector("#probe gm3-board[ready]");
+  assert.equal(await page.locator("gm3-board").count(),1);
+  assert.equal(await page.locator("#gameBoard canvas,#board svg").count(),0);
+  await page.click("#beginTest");
+  assert.equal(await model.getAttribute("last"),"a1");
+  await page.click("#flat");await flat();
+  await page.click('[data-page="game"]');await flat();
+  await solid();assert.equal(await model.getAttribute("position"),initial);
+  await page.addInitScript(()=>{
+    const get=HTMLCanvasElement.prototype.getContext;
+    Object.defineProperty(HTMLCanvasElement.prototype,"getContext",{value:function(type:string,...args:unknown[]){
+      return type==="webgl2"?null:Reflect.apply(get,this,[type,...args]);
+    }});
+  });
+  await page.reload();await page.locator("#boardFailure").waitFor();await flat();
+  await page.click("#demo");await page.click("#last");
+  await page.locator("#moveList").filter({hasText:"Bxf7+"}).waitFor();
+  await flat();
   await page.evaluate(({v})=>window.rookReceive?.(JSON.stringify({v,kind:"ready",run:0,at:0,test:false})),{v:protocol});
   assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
   console.log("One active board, handset taps, rotation, replay, context loss, recovery and offline assets passed.");

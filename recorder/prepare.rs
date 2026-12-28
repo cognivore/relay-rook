@@ -154,18 +154,26 @@ fn icons(out: &Path) -> Result<()> {
     Ok(())
 }
 // Optional, separately reviewed renderer. Never fetch executable code at runtime.
-const BOARD_SHA256: &str = "a05d79eb678fa44eddd1b7e54c2eeac5f98938609a937541b2ac5816f3f44cf0";
+const BOARD_SHA256: &str = "5778bc4456c0f0aba395498781051e5afe576f4c911b50fe640cbe4f1fd491ac";
 fn board() -> Result<Vec<u8>> {
     let mut args = std::env::args_os().skip(1);
-    let Some(flag) = args.next() else {
-        return Ok(Vec::new());
+    let source = match args.next() {
+        None => match fs::File::open("gm3.local") {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e).context("Open the local GM3 release in gm3.local"),
+        },
+        Some(flag) => {
+            let path = args
+                .next()
+                .context("Pass --board with the local gm3.js release file.")?;
+            ensure!(
+                flag == "--board" && args.next().is_none(),
+                "Expected only --board and the path of the reviewed gm3.js file."
+            );
+            fs::File::open(path).context("Open the selected GM3 board release")?
+        }
     };
-    let path = args.next().context("Pass --board followed by the local gm3.js release file, or omit both for the standard board.")?;
-    ensure!(
-        flag == "--board" && args.next().is_none(),
-        "Expected only --board and the path of the reviewed gm3.js file."
-    );
-    let source = fs::File::open(path).context("Open the optional GM3 board release")?;
     let mut bytes = Vec::new();
     use std::io::Read;
     source
@@ -174,7 +182,7 @@ fn board() -> Result<Vec<u8>> {
         .context("Read the offline GM3 board release")?;
     let observed = format!("{:x}", Sha256::digest(&bytes));
     ensure!(bytes.len()<=1_750_000 && observed == BOARD_SHA256,
-        "The optional renderer must be the reviewed gm3.js (SHA-256 {BOARD_SHA256}, at most 1750000 bytes). Read {} bytes with digest {observed}. No client was prepared.",bytes.len());
+        "The renderer must be the reviewed gm3.js (SHA-256 {BOARD_SHA256}, at most 1750000 bytes). Read {} bytes with digest {observed}. No client was prepared.",bytes.len());
     bytes.extend_from_slice(b"\n;\n");
     Ok(bytes)
 }

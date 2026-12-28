@@ -7,8 +7,8 @@ export function display(find:(id:string)=>HTMLElement) {
   const camera=find("projection");
   if(!(camera instanceof HTMLSelectElement))throw new Error("The camera view menu is missing. Reopen a complete app package.");
   const lens=camera;
-  const enabled=!!customElements.get("gm3-board");
-  let solid=false,rotating=false,revision=0;
+  const enabled=!!window.customElements?.get("gm3-board");
+  let solid=enabled,rotating=false,revision=0;
   let surface:HTMLElement|undefined,selected:string|undefined;
   let position:Placement|undefined,options:Style=Object.freeze({});
   const pressed=(id:string,value:boolean)=>find(id).setAttribute("aria-pressed",String(value));
@@ -45,7 +45,7 @@ export function display(find:(id:string)=>HTMLElement) {
         if(surface!==node)return;
         const problem:unknown=e instanceof CustomEvent?e.detail:null;
         const message=problem==="position"?"The 3D board could not read this position.":"The 3D graphics view is unavailable.";
-        find("boardFailure").textContent=message+" Switched to Default. Recording continues. You can retry GM3.";
+        find("boardFailure").textContent=message+" Switched to 2D. Recording continues. Choose GM3 to retry.";
         find("boardFailure").hidden=false;mode(false);
       });
       host.replaceChildren(node);
@@ -55,7 +55,7 @@ export function display(find:(id:string)=>HTMLElement) {
     surface.setAttribute("orientation",options.flip?"black":"white");
     const choice=lens.value;
     surface.setAttribute("projection",choice==="perspective"||choice==="isometric"?choice:"overhead");
-    surface.setAttribute("last",step?[squares[step.from],squares[step.to]].join(" "):"");
+    surface.setAttribute("last",step?[squares[step.from],squares[step.to]].join(" "):options.mark?.map(i=>squares[i]).join(" ")??"");
     surface.setAttribute("selected",selected??"");
     const compare=options.compare;
     surface.setAttribute("alerts",compare?squares.filter((_,i)=>compare[i]!==position?.[i]).join(" "):"");
@@ -79,6 +79,6 @@ export function display(find:(id:string)=>HTMLElement) {
       rotating=false;
       find("boardFailure").hidden=true;
     }
-    position=board;options=Object.freeze({...style});paint();
+    position=board;options=Object.freeze({...style,...(style.mark?{mark:Object.freeze([...style.mark])}:{})});paint();
   };
 }
