@@ -10,7 +10,8 @@
   "scripts": {
     "check": "tsc --noEmit",
     "test": "node --test tests/*.test.mts",
-    "stress": "node tests/stress.mts --long"
+    "stress": "node tests/stress.mts --long",
+    "simulation": "esbuild web/simulator.mts --bundle --minify --format=iife --global-name=RookSimulation --charset=utf8 --target=es2021,safari16 --outfile=dist/rook-sim.js"
   },
   "dependencies": {
     "chess.js": "1.4.0"
