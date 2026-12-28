@@ -12,7 +12,10 @@
   const validKey = key => /^[a-h][1-8]$/.test(key);
   const native = "[data-square]";
   const find = () => document.querySelector("#board") || document.querySelector('[data-testid="boardContainer"]');
-  let board, canvas, layer, current, loading, pointer;
+  let board, canvas, layer, current, loading, pointer, candidate;
+  // A drag, promotion or CSS animation can temporarily remove a man,
+  // duplicate it, or leave two generations of the board in the DOM.
+  const transitionMs = 520;
   let enabled = false, failed = false, pending = 0, release = 0, settle = 0;
   const resize = new ResizeObserver(schedule);
   const observe = new MutationObserver(records => {
@@ -91,6 +94,7 @@
 
   function clear() {
     clearTimeout(settle); clearTimeout(release);
+    candidate = undefined;
     settle = release = 0;
     if (board && (!board.querySelector("canvas[data-rook-layer]") || canvas?.parentNode === board)) {
       board.removeAttribute("data-rook-gm3");
@@ -114,8 +118,8 @@
       if (canvas && !canvas.isConnected) clear();
       const view = read();
       if (!view) {
-        if (pointer?.drag && !force) return;
-        if (!force && current) { defer(); return; }
+        if (pointer?.drag) return;
+        if (current && (!force || candidate !== null)) { defer(null); return; }
         clear(); return;
       }
       if (!globalThis[factory]) {
@@ -143,14 +147,19 @@
       style.height = view.height / sy + "px";
       if (!layer) layer = globalThis[factory](canvas, fallback);
       if (!layer) { fallback(); return; }
-      if (current && current.side === view.side && current.raw === view.raw) { current = view; return; }
-      if (pointer?.drag && !force) return;
+      if (current && current.side === view.side && current.raw === view.raw) {
+        clearTimeout(settle); settle = 0; candidate = undefined;
+        current = view; return;
+      }
+      if (pointer?.drag) return;
       const move = hint(current,view);
-      if (!force && !move && current && current.side === view.side &&
-          view.raw.replaceAll(".","").length + 1 === current.raw.replaceAll(".","").length) {
-        defer(); return;
+      if (!move && current && current.side === view.side && (!force || candidate !== view.raw)) {
+        let changes = 0;
+        for (let i=0; i<64; i++) if (current.raw[i] !== view.raw[i]) changes++;
+        if (changes === 1 || !view.raw.replaceAll(".","")) { defer(view.raw); return; }
       }
       clearTimeout(settle); clearTimeout(release);
+      candidate = undefined;
       settle = release = 0;
       if (!layer.show(view.raw, view.side, move)) { fallback(); return; }
       current = view;
@@ -160,8 +169,11 @@
       console.warn("[relay-rook] GM3 stopped drawing. Chessable pieces restored.", error);
     }
   }
-  function defer() {
-    if (!settle) settle = setTimeout(() => { settle = 0; sync(true); }, 110);
+  function defer(raw) {
+    if (settle && candidate === raw) return;
+    clearTimeout(settle);
+    candidate = raw;
+    settle = setTimeout(() => { settle = 0; sync(true); }, transitionMs);
   }
 
   function start(e) {
@@ -184,7 +196,7 @@
     pointer = undefined;
     if (held) {
       clearTimeout(release);
-      release = setTimeout(() => { layer?.drag(null); release = 0; }, 85);
+      release = setTimeout(() => { layer?.drag(null); release = 0; }, e.type === "pointerup" ? 280 : 0);
       schedule();
     }
   }

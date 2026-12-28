@@ -30,7 +30,7 @@ async function rendererRequest(type, sender) {
     return { ready: false };
   const target = { tabId: sender.tab.id, documentIds: [sender.documentId] };
   await chrome.scripting.executeScript({ target, files: [GM3_FILE], world: "ISOLATED" });
-  await chrome.scripting.insertCSS({ target, files: ["src/pieces.css"] });
+  await chrome.scripting.insertCSS({ target, files: ["src/pieces.css"], origin:"USER" });
   return { ready: true };
 }
 

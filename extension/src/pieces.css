@@ -1,5 +1,6 @@
-[data-rook-gm3="active"] [data-square] [data-piece] {
+[data-rook-gm3="active"] [data-piece] {
   opacity: 0 !important;
+  transition: none !important;
 }
 [data-rook-positioned] {
   position: relative !important;
