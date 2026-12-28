@@ -1,9 +1,26 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {simulate,menu,faults} from "../web/simulator.mts";
+import {simulate,menu,faults,preview} from "../web/simulator.mts";
 import {parseTrace} from "../src/trace.mts";
 import {replay} from "../src/session.mts";
 import {take} from "./trial.mts";
+
+test("A replay can inspect both sides without treating a lifted piece as a legal board",()=>{
+  const run=simulate("bishop"),frame=run.records[0]!,copy=JSON.parse(JSON.stringify(frame));
+  const e2=preview(copy,"e2",false,false)!;
+  assert.deepEqual([...e2.matchAll(/data-target="(\w+)"/g)].map(m=>m[1]),["e4","e3"]);
+  assert.match(e2,/data-square="a8" transform="translate\(16 4\)"/);
+  assert.match(preview(copy,"e2",true,false)!,/data-square="h1" transform="translate\(16 4\)"/);
+  assert.doesNotMatch(preview(copy,"e7",true,false)!,/data-target/);
+  copy.reported="."+frame.reported.slice(1);
+  assert.doesNotMatch(preview(copy,"e2",true,true)!,/data-target/);
+  assert.ok(Object.isFrozen(frame.marked));
+  assert.equal(preview(copy,"<script>",true,false),null);
+  assert.equal(preview(copy,"e2","false",true),null);
+  for(const patch of [{fen:"?"},{reported:"?"},{marked:[99]},{marked:[0,1,2,3,4]}])
+    assert.equal(preview({...copy,...patch},"e2",true,false),null);
+  assert.equal(run.pgn,simulate("bishop").pgn);
+});
 
 test("The manufacturing consumer only gets a simulator with a bounded fixture interface",()=>{
   for(const example of menu){

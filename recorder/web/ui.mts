@@ -81,8 +81,8 @@ function moves(line:readonly Ply[],confirmed:number){
 }
 export type Screen=Readonly<{playback:boolean;example:boolean;status:string;connected:boolean;clock:number;bench:boolean;allowResume:boolean}>;
 export function view(){
-  const board=display(el);
-  let raw=false,flip=false,previous="",drawn:Session|undefined,revision=-1,previousBoard:Placement|null=null;
+  const {render:board,flip}=display(el);
+  let raw=false,previous="",drawn:Session|undefined,revision=-1,previousBoard:Placement|null=null;
   function render(s:Session,x:Screen,choose:(i:number)=>void){
     const status=s.view(),v=status.game,line=v.lines[0]!.plies,p=current(v);
     const started=v.stage!=="waiting",signed=status.decision,live=!x.playback;
@@ -90,7 +90,8 @@ export function view(){
     const sensor=raw&&!!v.board;
     const visibleLine=signed?line.slice(0,signed.through):line;
     const physical=v.board??p.board;
-    const logical=signed?(visibleLine.at(-1)?.step.after??v.start).board:p.board;
+    const review=signed?(visibleLine.at(-1)?.step.after??v.start):p;
+    const logical=review.board;
     const focus=sensor?physical:logical;
     const d=discrepancies(logical,v.board);
     const toast=x.playback?x.example?"Practice":"Replay":x.status;
@@ -134,14 +135,14 @@ export function view(){
         locked?"Keep playing. Place both kings in the centre to sign the result.":v.note);
       el("liveNote").classList.toggle("warn",warn&&!locked);
     }
-    const visibility=locked?"private":String(flip)+sensor;
+    const visibility=locked?"private":String(sensor);
     if(drawn===s&&revision===status.revision&&previousBoard===v.board&&previous===visibility)return;
     const reset=drawn!==s;
     drawn=s;previous=visibility;revision=status.revision;previousBoard=v.board;
     show("board",!locked);show("showRaw",!locked);show("showScore",!locked);show("flip",!locked);
     el("showScore").setAttribute("aria-pressed",String(!sensor));el("showRaw").setAttribute("aria-pressed",String(sensor));
     disable("showRaw",!v.board);
-    board(locked?undefined:focus,{compare:v.board?(sensor?logical:physical):null,step:sensor?undefined:visibleLine.at(-1)?.step,flip});
+    board(locked?undefined:focus,{compare:v.board?(sensor?logical:physical):null,step:sensor?undefined:visibleLine.at(-1)?.step,review:locked?undefined:review});
     text("turn",locked?"Recording privately":signed?"Final position":!started?"Starting position":p.turn==="w"?"White to move":"Black to move");
     text("observed",locked||status.signal?"":d.slice(0,5).map(e=>e.square+" reads "+label(e.reported)+", expected "+label(e.expected)).join(" · ")+(d.length>5?" · "+(d.length-5)+" more":""));
     show("exports",!locked&&!!v.frames);show("moveList",!locked);show("legend",!locked);
@@ -180,5 +181,5 @@ export function view(){
   function inspect(position:Placement,mark:number|undefined){
     board(position,{mark:mark===undefined?[]:[mark]});
   }
-  return Object.freeze({render,locate,inspect,toggle:()=>{flip=!flip},mode:(isRaw:boolean)=>{raw=isRaw}});
+  return Object.freeze({render,locate,inspect,toggle:flip,mode:(isRaw:boolean)=>{raw=isRaw}});
 }

@@ -1,4 +1,5 @@
-import {squares,type Placement,type Step} from "./board.mts";
+import type {Square} from "chess.js";
+import {continuations,squares,type Placement,type Position,type Step} from "./board.mts";
 
 const names=Object.freeze({k:"king",q:"queen",n:"knight",p:"pawn",b:"bishop",r:"rook"});
 export const label=(tag:string)=>tag==="."?"empty":(tag<"a"?"White ":"Black ")+(names[tag.toLowerCase() as keyof typeof names]??"unknown");
@@ -16,21 +17,34 @@ export function glyph(tag:string){
   const light=tag<"a",fill=light?"#fffaf0":"#152521",stroke=light?"#152521":"#f9f4e3";
   return `<g fill="${fill}" color="${stroke}" stroke="${stroke}" stroke-linejoin="round" stroke-linecap="round" stroke-width="${light?2.15:1.55}">${symbol}<path d="M20 44Q13 46 13 51L10 55V59H54V55L51 51Q51 46 44 44Z"/><path fill="none" d="M14 51H50M12 55H52"/></g>`;
 }
-export type Style=Readonly<{compare?:Placement|null;step?:Step|undefined;flip?:boolean;mark?:readonly number[]}>;
+export type Style=Readonly<{compare?:Placement|null;step?:Step|undefined;flip?:boolean;mark?:readonly number[];
+  review?:Position|undefined;selected?:Square|undefined}>;
+// A readout alone has no side to move or special rights. Interpret only
+// the score position that actually matches this surface.
+export function destinations(board:Placement,style:Style):readonly Square[]{
+  const {review,selected}=style;
+  if(!selected||!review||review.board!==board)return Object.freeze([]);
+  return Object.freeze([...new Set(continuations(review,selected).map(m=>squares[m.to]!))]);
+}
 export function diagram(board:Placement,style:Style={}){
+  const targets=destinations(board,style);
   const cells:string[]=[],contents:string[]=[];
   for(let i=0;i<64;i++){
     const column=i%8,row=i>>3,index=style.flip?63-i:i;
     const code=board[index]!,square=squares[index]!,dark=(column+row)%2!==0;
     const changed=!!style.compare&&board[index]!==style.compare[index];
     const marked=style.step?.changed.includes(index)||style.mark?.includes(index);
-    const colour=marked?(dark?"#97b69d":"#d0dfad"):(dark?"#729188":"#e4e3d3");
+    const colour=style.selected===square?"#64dfc5":marked?(dark?"#97b69d":"#d0dfad"):(dark?"#729188":"#e4e3d3");
     const icon=code==="."?"":`<g transform="translate(3 3) scale(.90625)">${glyph(code)}</g>`;
     const edges=changed?'<path d="M3 18V3H18M46 61H61V46M3 46V61H18M46 3H61V18" fill="none" stroke="#a63519" stroke-width="5"/>':"";
-    cells.push(`<g transform="translate(${column*64+16} ${row*64+4})"><rect width="64" height="64" fill="${colour}"/>${icon}${edges}`+
+    const guide=targets.includes(square)?
+      `<g data-target="${square}"><circle cx="32" cy="32" r="${icon?28:9}" fill="${icon?"none":"#005449"}" stroke="#fffdf1" stroke-width="${icon?7:3}"/>`+
+      (icon?'<circle cx="32" cy="32" r="28" fill="none" stroke="#005449" stroke-width="4"/>':"")+"</g>":"";
+    cells.push(`<g data-square="${square}" transform="translate(${column*64+16} ${row*64+4})"><rect width="64" height="64" fill="${colour}"/>${icon}${guide}${edges}`+
       (column===0?`<text x="-9" y="36">${square[1]}</text>`:"")+
       (row===7?`<text x="32" y="79">${square[0]}</text>`:"")+"</g>");
     if(code!==".")contents.push(square+" "+label(code));
   }
+  if(style.selected)contents.push("Selected "+style.selected+(targets.length?". Destinations "+targets.join(", "):""));
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 532 536" fill="currentColor" text-anchor="middle" font-family="monospace" font-size="13" role="img" aria-label="${contents.join(", ")||"Empty board"}">${cells.join("")}</svg>`;
 }
