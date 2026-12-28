@@ -4,7 +4,7 @@ import type {Trace} from "../src/trace.mts";
 import {el,addChoice,show,input,text,disable} from "./ui.mts";
 
 export function player(render:()=>void,failure:(reason:string)=>void){
-  type Movie=Readonly<{trace:Trace;notes:readonly string[];sample:boolean}>;
+  type Movie=Readonly<{trace:Trace;notes:readonly string[];sample:boolean;date?:number|undefined}>;
   let movie:Movie|undefined,visible:Session|undefined,generation=0,handle=0;
   const chooser=input("fixture");
   for(const e of examples)addChoice("fixture",e.id,e.title);
@@ -31,7 +31,7 @@ export function player(render:()=>void,failure:(reason:string)=>void){
       if(generation!==token)return false;
       const step=s.replay(next.trace.events[i]!);
       if(step.kind==="invalid"){pause();failure("Replay stopped at event "+(i+1)+". "+step.reason);return false}
-      if(performance.now()-start>12){
+      if(i+1<count&&performance.now()-start>12){
         text("cursor","Loading "+Math.round(i/count*100)+"%");
         await new Promise<void>(done=>window.setTimeout(done,0));start=performance.now();
       }
@@ -40,7 +40,7 @@ export function player(render:()=>void,failure:(reason:string)=>void){
     movie=next;visible=s;update();return true;
   }
   function go(to:number){
-    pause();if(movie)void seek(movie,to,generation);
+    pause();return movie?seek(movie,to,generation):Promise.resolve(false);
   }
   async function play(){
     if(handle){pause();return}
@@ -71,14 +71,15 @@ export function player(render:()=>void,failure:(reason:string)=>void){
   el("frameBack").onclick=()=>go((visible?.view().events??0)-1);
   el("frameNext").onclick=()=>go((visible?.view().events??0)+1);
   el("run").onclick=()=>void play();
-  el("last").onclick=()=>go(movie?.trace.events.length??0);
+  const end=()=>go(movie?.trace.events.length??0);
+  el("last").onclick=()=>void end();
   input("seek").oninput=()=>go(input("seek").valueAsNumber);
   chooser.onchange=()=>{const entry=examples.find(x=>x.id===chooser.value);if(entry)example(entry.id)};
   return Object.freeze({
-    example,view:()=>visible,pause,close:()=>{pause();movie=undefined;visible=undefined},
-    trace:()=>movie?.trace,isExample:()=>movie?.sample??false,
-    load(trace:Trace){
-      pause();return seek(Object.freeze({trace,notes:Object.freeze([]),sample:false}),trace.events.length,generation);
+    example,end,view:()=>visible,pause,close:()=>{pause();movie=undefined;visible=undefined},
+    date:()=>movie?.date,trace:()=>movie?.trace,isExample:()=>movie?.sample??false,
+    load(trace:Trace,date?:number){
+      pause();return seek(Object.freeze({trace,date,notes:Object.freeze([]),sample:false}),trace.events.length,generation);
     }
   });
 }

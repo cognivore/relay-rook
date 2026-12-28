@@ -34,7 +34,7 @@
     <div class="topline">
       <div><div class="eyebrow"><span id="lamp"></span><span id="mode">Casual</span><span class="divider"></span><span id="channel">Offline</span></div>
       <h2 id="gameTitle">Ready to record</h2></div>
-      <div id="gameActions" class="actions"><button id="demo">Try a game</button><button class="main" id="sign" hidden>Sign slip</button><button id="back" hidden>Return to live</button><button id="resume" hidden>Continue game</button></div>
+      <div id="gameActions" class="actions"><button id="demo">Try a game</button><button class="main" id="sign" hidden>Sign slip</button><button class="main" id="signKings" hidden>Sign now</button><button id="back" hidden>Return to live</button><button id="resume" hidden>Continue game</button></div>
     </div>
     <div id="player" class="card" hidden>
       <div class="fields"><label for="fixture" class="only">Example</label><select id="fixture"></select>
@@ -58,7 +58,7 @@
         <div id="observed" class="muted"></div>
       </div>
       <div class="scoreColumn">
-        <div id="liveNote" role="status"><div class="eyebrow" id="flag">Chessnut Pro</div><p id="reason">Connect your board to begin.</p><progress id="hold" max="3000" value="0" aria-label="Automatic signature" hidden></progress></div>
+        <div id="liveNote" role="status"><div class="eyebrow" id="flag">Chessnut Pro</div><p id="reason">Connect your board to begin.</p><progress id="hold" max="3000" value="0" aria-label="Automatic signature" hidden></progress><button id="explainSign" hidden>Sign with a reason</button></div>
         <article class="card score">
           <div class="scoreHead"><h3>Moves</h3><span id="count" class="digits"></span></div>
           <div id="moveList" tabindex="0" role="region" aria-label="Recorded moves"></div>

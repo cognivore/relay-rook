@@ -9,7 +9,7 @@ import {table,type Ticket} from "../src/table.mts";
 import {reasons,results,type Result} from "../src/result.mts";
 import {encode,header,maxChars,parseTrace,settings,startLine,type Control,type Start} from "../src/trace.mts";
 import type {Message,Phase} from "../src/port.mts";
-import {supported,type Export} from "../src/score.mts";
+import {anonymous,supported,type Export} from "../src/score.mts";
 import {library} from "./library.mts";
 import {link} from "./link.mts";
 import {player} from "./player.mts";
@@ -116,6 +116,9 @@ function draw(){
   const ticket=desk.ticket();
   screen.render(s,{playback:playing,example:playback.isExample(),status:phases[phase],connected:online,bench:testing,
     clock:playing?v.at:desk.elapsed(),allowResume:!connected()&&fresh()&&!testing&&!!v.events},i=>review({action:"choose",index:i},ticket));
+  el("signKings").onclick=()=>{
+    if(!playing&&v.signal)decide({action:"end",declaration:{reason:"kings",result:v.signal.result,through:supported(v.game)}},ticket);
+  };
   text("received",v.reports.toLocaleString()+" reports");
   text("storage",playing?"Playback · live recording is separate":writeFault?"Save the trace before closing.":!v.events?"Games are saved on this device.":
     "On this device · "+shelf.recorded(s).toLocaleString()+" of "+v.events.toLocaleString()+" entries saved"+(v.rejected?" · "+v.rejected+" unreadable":""));
@@ -266,13 +269,14 @@ function replace(next:Start,recording?:Session){
 function example(id:(typeof examples)[number]["id"]){
   playback.example(id);navigate("game");
 }
-async function archive(token:number){
+async function archive(token:number,before?:number){
   text("recent","Opening archive…");
   try{
-    const games=await shelf.index();
+    const {games,olderThan}=await shelf.index(before);
     if(token!==loadGeneration)return;
     const target=el("recent");target.replaceChildren();
     if(!games.length){text("recent","No games yet. Your recordings will appear here.");return}
+    if(before!==undefined)target.append(button("Newest games",()=>navigate("games")));
     for(const item of games){
       const b=button("",()=>void open(item.id));
       const caption=document.createElement("span"),info=document.createElement("small"),outcome=document.createElement("b");
@@ -280,6 +284,9 @@ async function archive(token:number){
       info.textContent=item.common+" half-moves · "+item.count.toLocaleString()+" entries";
       caption.append(info);outcome.textContent=item.closed?item.result:"Open";b.append(caption,outcome);target.append(b);
     }
+    if(olderThan!==undefined)target.append(button("Older games",()=>{
+      window.scrollTo(0,0);void archive(++loadGeneration,olderThan);
+    }));
   }catch(e){if(token===loadGeneration){text("recent","Archive unavailable.");localError("The archive could not be opened.",e)}}
 }
 async function open(id:number){
@@ -288,7 +295,7 @@ async function open(id:number){
     const local=await shelf.load(id);
     if(token!==loadGeneration)return;
     if(local.kind==="invalid"){alertUser(local.reason);return}
-    if(await playback.load(local.value.trace)&&token===loadGeneration)navigate("game");
+    if(await playback.load(local.value.trace,local.value.meta.date)&&token===loadGeneration)navigate("game");
   }catch(e){localError("The local recording could not be replayed.",e)}
 }
 async function importGame(file:File){
@@ -304,7 +311,10 @@ async function importGame(file:File){
 }
 function savePGN(which:Export){
   const s=source();
-  channel.save("pgn",s.pgn(which),"RookScore-"+which);
+  const stamp=playback.view()?playback.date():shelf.date(s);
+  const recorded=stamp===undefined?null:new Date(stamp);
+  const date=recorded?[recorded.getFullYear(),recorded.getMonth()+1,recorded.getDate()].map(n=>String(n).padStart(2,"0")).join("."):anonymous.date;
+  channel.save("pgn",s.pgn(which,Object.freeze({...anonymous,date})),"RookScore-"+which);
 }
 function selectResult(result:Result|null){
   selected=result;
@@ -341,7 +351,7 @@ function setup(){
     const f=input("import").files?.[0];input("import").value="";
     if(f)void importGame(f);
   };
-  el("sign").onclick=()=>{
+  el("sign").onclick=el("explainSign").onclick=()=>{
     slipTicket=desk.ticket();
     selectResult(live().view().signal?.result??null);
     input("reasonSelect").value="declared";dialog("slip").showModal();
@@ -406,7 +416,7 @@ async function selfTest(){
   if(requireValue(decode(synthetic(board))).board!==board)throw new Error("The bundled board reader failed.");
   await shelf.index();
   example("bishop");
-  el("last").click();
+  if(!await playback.end())throw new Error("The packaged replay did not finish.");
   if(!source().pgn().includes("Bc4"))throw new Error("The bishop correction is absent from the score.");
   channel.tested();
 }

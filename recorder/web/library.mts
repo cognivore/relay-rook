@@ -45,21 +45,22 @@ export function library(){
   let opening:Promise<IDBDatabase>|undefined;
   const source=()=>opening??=db();
   const receipts=new WeakMap<Session,Receipt>();
-  async function index(){
+  async function index(before?:number){
     const d=await source(),store=d.transaction("games").objectStore("games");
     const games:Item[]=[];
+    let olderThan:number|undefined;
     await new Promise<void>((done,fail)=>{
-      const r=store.openCursor(null,"prev");
+      const r=store.openCursor(before===undefined?null:IDBKeyRange.upperBound(before,true),"prev");
       r.onerror=()=>fail(r.error);
       r.onsuccess=()=>{
         try{
           const c=r.result;
-          if(c&&games.length<200){games.push(meta(c.key,c.value));c.continue()}
-          else done();
+          if(c&&games.length<40){games.push(meta(c.key,c.value));c.continue()}
+          else {if(c)olderThan=games.at(-1)!.id;done()}
         }catch(e){fail(e)}
       };
     });
-    return Object.freeze(games);
+    return Object.freeze({games:Object.freeze(games),olderThan});
   }
   async function save(s:Session){
     const d=await source(),was=receipts.get(s);
@@ -137,5 +138,5 @@ export function library(){
     }
     return writing;
   }
-  return Object.freeze({index,load,sync,recorded:(s:Session)=>receipts.get(s)?.count??0});
+  return Object.freeze({index,load,sync,date:(s:Session)=>receipts.get(s)?.date,recorded:(s:Session)=>receipts.get(s)?.count??0});
 }

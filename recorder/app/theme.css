@@ -94,3 +94,10 @@ dialog::backdrop{background:#11262077}dialog p,dialog .actions{margin-top:16px}d
 }
 @media(min-width:761px) and (max-height:760px){.bar{min-height:58px}.topline{margin:16px 0}.playing{grid-template-columns:minmax(320px,min(52%,calc(100vh - 229px))) minmax(0,1fr)}#bench .playing{grid-template-columns:1fr 1fr}}
 @media(prefers-reduced-motion:no-preference){button{transition:background-color .12s ease}}
+
+#explainSign{margin-top:13px}
+@media(max-width:760px){
+  #game.signing .scoreColumn{display:contents}
+  #game.signing #liveNote{order:-1}
+  #game.signing #liveNote .eyebrow{font-size:15px}
+}

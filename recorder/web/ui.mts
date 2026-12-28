@@ -97,7 +97,14 @@ export function view(){
     text("gameTitle",signed?title(signed.result)+" · "+signed.result:x.playback?"Game replay":status.signal?"Signing result":
       !started?x.connected?"Set up the board":"Ready to record":locked?"Recording":"Game in progress");
     show("demo",live&&!started&&!x.connected&&!x.bench);show("back",!live);show("resume",x.allowResume&&!live&&!x.example&&!signed);
-    show("sign",live&&started&&!signed&&!x.bench);show("finish",!!signed);show("reopen",!!signed&&live);
+    const offer=live&&started&&!signed&&!x.bench;
+    const signing=offer&&!!status.signal;
+    show("sign",offer&&!signing);
+    show("signKings",signing);show("explainSign",signing);
+    el("game").classList.toggle("signing",signing);
+    text("signKings",status.signal?"Sign "+status.signal.result:"Sign now");
+    el("liveNote").classList.toggle("warn",false);
+    show("finish",!!signed);show("reopen",!!signed&&live);
     show("player",x.playback);
     if(signed&&status.signature){
       const sig=status.signature;
@@ -109,7 +116,7 @@ export function view(){
       const hold=status.signal;
       const ms=Math.max(0,x.clock-hold.since);
       text("flag",title(hold.result)+" · "+hold.result);
-      text("reason",hold.due===null?"Manual signing is on. Sign the slip to finish.":"Keep the kings in place. Signing in "+(Math.max(0,hold.due-x.clock)/1000).toFixed(1)+" s.");
+      text("reason",hold.due===null?"Manual signing is on. Tap Sign to finish.":"Keep the kings in place. Signing in "+(Math.max(0,hold.due-x.clock)/1000).toFixed(1)+" s.");
       show("hold",hold.due!==null);
       const progress=el("hold")as HTMLProgressElement;progress.max=s.config.holdMs??1;progress.value=ms;
     }else{
@@ -122,7 +129,7 @@ export function view(){
         v.revisions?"Live score · "+v.revisions+" revised":"Live score");
       text("reason",signed?"The original readings remain available with this game.":x.bench?"Sensor test active. Return to Test board to finish.":
         !started?x.connected?"Match the starting position. The first matching report starts the game.":"Connect the Pro and set up the board. Moves record automatically.":
-        locked?"The screen stays quiet until the game ends. Place both kings in the centre to sign.":v.note);
+        locked?"Keep playing. Place both kings in the centre to sign the result.":v.note);
       el("liveNote").classList.toggle("warn",warn&&!locked);
     }
     const visibility=locked?"private":String(flip)+sensor;
@@ -137,9 +144,10 @@ export function view(){
     text("observed",locked||status.signal?"":d.slice(0,5).map(e=>e.square+" reads "+label(e.reported)+", expected "+label(e.expected)).join(" · ")+(d.length>5?" · "+(d.length-5)+" more":""));
     show("exports",!locked&&!!v.frames);show("moveList",!locked);show("legend",!locked);
     const confirmed=signed?signed.through:v.confirmed;
-    text("count",locked?"Screen hidden":visibleLine.length?confirmed+" of "+visibleLine.length+" confirmed":"Waiting");
+    text("count",locked?"Screen hidden":visibleLine.length?confirmed+" of "+visibleLine.length+" confirmed":signed?"0 confirmed":"Waiting");
     moves(locked?[]:visibleLine,confirmed);
-    text("legend",locked?"":signed&&status.signature?.incomplete?"Only the agreed portion is shown.":v.lines.length>1?
+    text("legend",locked?"":v.possibleEnd.length?
+      "A hidden pair of moves may fit. Best estimate preserves it separately.":signed&&status.signature?.incomplete?"Only the agreed portion is shown.":v.lines.length>1?
       "Dotted moves show one possible line. The standard PGN keeps only agreed moves.":visibleLine.length>confirmed?
       "Dotted moves are provisional. Later reports can revise them.":visibleLine.length?"All shown moves are in the confirmed score.":"");
     show("review",!locked&&started);

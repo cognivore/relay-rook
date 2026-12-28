@@ -52,8 +52,8 @@ try{
   await page.goto(url);
   await checks(page,"Home");
   await page.click("#demo");await page.click("#last");
-  assert.match(await page.innerText("#moveList"),/Bc4/);await checks(page,"Practice");
-  await page.selectOption("#fixture","gesture");await page.click("#last");
+  await page.locator("#moveList").filter({hasText:"Bc4"}).waitFor();await checks(page,"Practice");
+  await page.selectOption("#fixture","gesture");await page.click("#last");await page.locator("#finish").waitFor();
   assert.match(await page.innerText("#signed"),/3\.00 s/i);
   await page.click("#back");
   await page.click("#connect");
@@ -70,6 +70,7 @@ try{
   assert.doesNotMatch(await page.innerText("#moveList"),/Bd3/);
   await page.click("#pgn");
   assert.match((await readCalls(page)).at(-1)?.contents??"",/Bc4/);
+  assert.match((await readCalls(page)).at(-1)?.contents??"",/\[Date "\d{4}\.\d\d\.\d\d"\]/);
   await page.click("#trace");const exported=(await readCalls(page)).at(-1)?.contents??"";
   assert.match(exported,/"at":100,/);
   assert.match(exported,/pro36/);assert.doesNotMatch(exported,/strength|address|synthetic/i);
@@ -119,6 +120,42 @@ try{
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),id+" at "+width);
     }
   }
+  await page.reload();
+  await page.click('[data-page="setup"]');await page.uncheck("#automatic");await page.click("#settingsSave");
+  await page.click("#connect");
+  await host(page,[{kind:"state",state:"online"},...frames,{...d,at:1000},{kind:"tick",at:6270}]);
+  await page.locator("#signKings").waitFor();
+  assert.equal(await page.locator("#finish").isVisible(),false);
+  assert.equal(await page.innerText("#signKings"),"Sign 1/2-1/2");
+  await page.click("#signKings");
+  await page.locator("#finish").waitFor();
+  assert.equal(await page.locator("#slip").isVisible(),false);
+  await page.click("#pgn");
+  assert.match((await readCalls(page)).at(-1)?.contents??"",/\[RookSignedBy "player"\]/);
+  await page.click("#connect");await page.reload();
+  await page.click('[data-page="setup"]');await page.check("#automatic");await page.fill("#seconds","0.25");
+  await page.click("#settingsSave");await page.click("#connect");
+  await host(page,[{kind:"state",state:"online"}]);
+  for(let k=0;k<44;k++){
+    const start=1000*k+100;
+    await host(page,[{...frames[0],at:start},{...d,at:start+110},{kind:"tick",at:start+360}]);
+    await page.locator("#storage").filter({hasText:"3 of 3"}).waitFor();
+    await page.waitForFunction(async k=>{
+      const open=indexedDB.open("rook-score",1);
+      return await new Promise<boolean>((done,fail)=>{
+        open.onsuccess=()=>{
+          const count=open.result.transaction("games").objectStore("games").count();
+          count.onsuccess=()=>{open.result.close();done(count.result>=k+5)};
+          count.onerror=()=>fail(count.error);
+        };
+      });
+    },k);
+  }
+  await page.click("#connect");await page.click('[data-page="games"]');
+  await page.getByRole("button",{name:"Older games"}).click();
+  await page.getByRole("button",{name:"Newest games"}).waitFor();
+  await page.locator("#recent button").last().click();await page.locator("#finish").waitFor();
+  assert.match(await page.innerText("#moveList"),/Bc4/);
   await ctx.close();
   const local=await browser.newPage();
   local.on("pageerror",e=>errors.push(e.message));
