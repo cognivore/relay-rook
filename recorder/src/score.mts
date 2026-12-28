@@ -52,19 +52,22 @@ const wrap=(s:string)=>{
   }
   return result;
 };
-export function pgn(view:View,which:"live"|"confirmed"="confirmed",players:Players=anonymous,declared:Declaration|null=null){
-  const length=declared?.through??(which==="live"?view.common:view.confirmed);
+export type Export="live"|"confirmed"|"estimate";
+export function pgn(view:View,which:Export="confirmed",players:Players=anonymous,declared:Declaration|null=null){
+  const estimate=which==="estimate"&&view.lines.length>1&&(!declared||declared.through===view.common);
+  const length=estimate?view.lines[0]!.plies.length:declared?.through??(which==="confirmed"?view.confirmed:view.common);
   const moves=view.lines[0]!.plies.slice(0,length),result=declared?.result??outcome(view.start,moves);
   const headers=[["Event",players.event],["Site","?"],["Date",/^\d{4}\.\d\d\.\d\d$/.test(players.date)?players.date:"????.??.??"],
     ["Round","?"],["White",players.white],["Black",players.black],["Result",result]] as const;
   const tags=headers.map(([k,v])=>'['+k+' "'+tag(v)+'"]');
   if(view.start.fen!==initial)tags.push('[SetUp "1"]','[FEN "'+view.start.fen+'"]');
+  if(estimate)tags.push('[RookEstimate "one of '+view.lines.length+' histories"]');
   if(declared){
     const kind=qualifier(declared);
     if(kind)tags.push('[Termination "'+kind+'"]');
     tags.push('[RookDecision "'+declared.reason+'"]');
   }
   const body=notation(moves,true);
-  const pending=declared?"":which==="live"&&length>view.confirmed?"{provisional from ply "+(view.confirmed+1)+"} ":view.lines.length>1?"{unresolved continuation} ":"";
+  const pending=estimate?"{estimated order from ply "+(view.common+1)+"} ":declared?"":which!=="confirmed"&&length>view.confirmed?"{provisional from ply "+(view.confirmed+1)+"} ":view.lines.length>1?"{unresolved continuation} ":"";
   return tags.join("\n")+"\n\n"+wrap(((body?body+" ":"")+pending+result).replace(/\}\s+\{/g,", "))+"\n";
 }

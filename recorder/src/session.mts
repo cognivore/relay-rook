@@ -1,7 +1,7 @@
 import {invalid,ok,reverse,type Parsed,type Placement} from "./board.mts";
 import {recorder,type View} from "./recorder.mts";
 import {centre,hold,type Signal,type Declaration} from "./result.mts";
-import {pgn,type Players} from "./score.mts";
+import {pgn,type Players,type Export} from "./score.mts";
 import {control,header,maxChars,maxEvents,validTime,type Control,type Event,type Ruling,type Sample,type Start,type Trace} from "./trace.mts";
 
 export type Status=Readonly<{
@@ -124,7 +124,7 @@ export function session(config:Start){
       if(e.kind==="sample")return sample(e.board,e.at,e.format);
       return apply(Object.freeze({kind:e.kind,at:e.at}));
     },
-    pgn:(which:"live"|"confirmed"="confirmed",players?:Players)=>{
+    pgn:(which:Export="confirmed",players?:Players)=>{
       const score=pgn(status.game,which,players,status.decision);
       if(!status.signature)return score;
       const signed=status.signature;

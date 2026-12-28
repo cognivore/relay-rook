@@ -21,3 +21,12 @@ test("Every demonstration passes through the same saved trace and PGN readers",(
   const view=synthetic(lesson("bishop").trace.config.start.board);
   assert.equal(Buffer.from(view.buffer).toString("hex"),"01225823318544444444"+"00".repeat(16)+"77777777a6c99b6a0000");
 });
+
+test("An explicitly marked estimate can include one full line without manufacturing consensus",()=>{
+  const s=take(replay(lesson("unknown").trace));
+  const estimate=s.pgn("estimate");
+  const g=new Chess();g.loadPgn(estimate);
+  assert.equal(g.history().length,3);assert.match(estimate,/\[RookEstimate "one of 2 histories"\]/);
+  const safe=new Chess();safe.loadPgn(s.pgn());
+  assert.equal(safe.history().length,0);
+});
