@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Rook Score</title>
+<link rel="icon" href="rook.svg" type="image/svg+xml">
+<link rel="stylesheet" href="theme.css">
+<script defer src="rook.js"></script>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1><img alt="" width="38" height="38" src="rook.svg">Rook Score</h1>
+    <nav aria-label="Main">
+      <button data-page="game" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M3 12h18"/><path fill="currentColor" d="M3 12h9v9H4zm9-9h8l1 9h-9z"/></svg>Game</button>
+      <button data-page="games"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="4" rx="1"/><path d="M5 9v11h14V9M10 13h4"/></svg>Archive</button>
+      <button data-page="bench"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Test board</button>
+      <button data-page="setup"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4m4 0h8M4 17h8m4 0h4"/><circle cx="10" cy="7" r="2.5"/><circle cx="14" cy="17" r="2.5"/></svg>Settings</button>
+    </nav>
+    <button id="connect" class="main"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 18 12-12-6-4v20l6-4L6 6"/></svg><span id="connectLabel">Connect Pro</span></button>
+  </div>
+</header>
+<main>
+  <p id="alert" hidden role="alert"></p>
+  <div id="notice" hidden role="status"></div>
+  <div id="devices" hidden class="card">
+    <div class="eyebrow">Bluetooth · Nearby boards</div>
+    <p>Select your Chessnut Pro. Leave other boards disconnected.</p>
+    <div id="choices" class="actions"></div>
+  </div>
+  <section id="game" aria-labelledby="gameTitle">
+    <div class="topline">
+      <div><div class="eyebrow"><span id="lamp"></span><span id="mode">Casual</span><span class="divider"></span><span id="channel">Offline</span></div>
+      <h2 id="gameTitle">Ready to record</h2></div>
+      <div id="gameActions" class="actions"><button id="demo">Try a game</button><button class="main" id="sign" hidden>Sign slip</button><button id="back" hidden>Return to live</button><button id="resume" hidden>Continue game</button></div>
+    </div>
+    <div id="player" class="card" hidden>
+      <div class="fields"><label for="fixture" class="only">Example</label><select id="fixture"></select>
+      <button id="frameBack" aria-label="Previous reading">←</button><button id="run" class="main">Play</button><button id="frameNext" aria-label="Next reading">→</button>
+      <button id="last">End</button></div>
+      <div class="track"><input type="range" min="0" max="0" step="1" value="0" id="seek" aria-label="Reading"><output for="seek" id="cursor"></output></div>
+      <p id="story"></p>
+    </div>
+    <div id="finish" class="card" hidden>
+      <div><div class="eyebrow" id="signed"></div><h3 id="outcome"></h3><p id="slipNote"></p></div>
+      <button id="reopen">Reopen game</button>
+    </div>
+    <div class="playing">
+      <div class="boardColumn">
+        <div class="boardCard">
+          <div class="boardTop"><div class="buttons" role="group" aria-label="Board position"><button id="showScore" aria-pressed="true">Score</button><button id="showRaw" aria-pressed="false">Sensors</button></div>
+            <button id="flip" aria-label="Flip view" title="Flip view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9a9 9 0 0 1 16-3l2 3m0-6v6h-6M21 15a9 9 0 0 1-16 3l-2-3m0 6v-6h6"/></svg></button></div>
+          <div id="board"></div>
+          <div class="boardBase"><span id="turn"></span><span class="digits" id="received"></span></div>
+        </div>
+        <div id="observed" class="muted"></div>
+      </div>
+      <div class="scoreColumn">
+        <div id="liveNote" role="status"><div class="eyebrow" id="flag">Chessnut Pro</div><p id="reason">Connect your board to begin.</p><progress id="hold" max="3000" value="0" aria-label="Automatic signature" hidden></progress></div>
+        <article class="card score">
+          <div class="scoreHead"><h3>Moves</h3><span id="count" class="digits"></span></div>
+          <div id="moveList" tabindex="0" role="region" aria-label="Recorded moves"></div>
+          <p id="legend"></p>
+          <div id="exports" class="actions" hidden><button id="pgn" class="main">Save PGN</button><button id="trace">Save trace</button></div>
+        </article>
+        <details class="card" id="review" hidden><summary>Review the score</summary>
+          <p class="muted" id="reviewNote"></p><div id="options"></div>
+          <div class="actions"><button id="accept">Confirm line</button><button id="undo">Keep restored position</button></div>
+          <div id="manual">
+            <label>Keep first <input type="number" id="prefix" min="0" max="1024" step="1" value="0"> half-moves</label>
+            <label>Continue with moves<input id="sequence" placeholder="e4 c5 Nf3" maxlength="2048" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+            <p class="muted">Use SAN or coordinates without move numbers. The new line must reach the sensor position.</p>
+            <button id="amend">Check and apply</button>
+          </div>
+          <div class="actions"><button id="livePGN">Shared line</button><button id="estimate">Best estimate</button></div>
+        </details>
+        <p id="storage" class="muted"></p>
+      </div>
+    </div>
+  </section>
+  <section id="games" aria-labelledby="archiveTitle" hidden>
+    <div class="topline"><div><div class="eyebrow">On this device</div><h2 id="archiveTitle">Game archive</h2></div>
+      <label class="button upload">Open trace<input type="file" id="import" aria-label="Open trace"></label>
+    </div>
+    <p class="intro">Revisit the readings behind a score or open a .rook file. Live recording continues while you review another game.</p>
+    <div id="recent" class="card"></div>
+    <h3>Practice recordings</h3><div class="grid" id="lessons"></div>
+  </section>
+  <section id="bench" aria-labelledby="benchTitle" hidden>
+    <div class="topline"><div><div class="eyebrow">Chessnut Pro · Diagnostics</div><h2 id="benchTitle">Test the board</h2></div></div>
+    <div class="vitals" id="readings"></div>
+    <p class="muted">Intervals measure time between notifications. To measure physical latency, compare the lift or landing with a separate timed reference.</p>
+    <div class="playing">
+      <div class="boardCard"><div id="probe"></div></div>
+      <article class="card"><h3>One piece, 64 squares</h3>
+        <p>Choose the piece and clear the board. Place it on each highlighted square and lift it again. The test advances after each clean reading.</p>
+        <label>Test piece<select id="testTag"></select></label>
+        <div class="actions"><button id="beginTest" class="main">Start test</button><button id="closeTest" hidden>End test</button><button id="saveTest" hidden>Save CSV</button></div>
+        <div id="probeNote" role="status"></div><progress value="0" max="64" aria-label="Squares completed" id="coverage"></progress>
+        <p id="probeErrors" class="muted"></p><p class="muted">An active game stays separate. Finish any current game before clearing the board.</p>
+      </article>
+    </div>
+  </section>
+  <section id="setup" aria-labelledby="settingsTitle" hidden>
+    <div class="topline"><div><div class="eyebrow">Rook Score · Local settings</div><h2 id="settingsTitle">Your table</h2></div></div>
+    <div class="preferences">
+      <article class="card"><h3>Recording</h3>
+        <label>Mode<select id="rule"><option value="casual">Casual</option><option value="tournament">Tournament</option></select></label>
+        <label>Colour on the board’s normal White side<select id="bottom"><option value="white">White</option><option value="black">Black · rotated board</option></select></label>
+        <label>Starting position in FEN<textarea id="fen" rows="3" maxlength="128" autocapitalize="off" spellcheck="false"></textarea></label>
+        <button id="standard">Standard start</button>
+        <p class="muted">After a signed game, set the board back to this position to start another. Tournament mode keeps live interpretation off the playing screen and labels arbiter corrections.</p>
+      </article>
+      <article class="card"><h3>Sign with the kings</h3>
+        <label class="check"><input type="checkbox" id="automatic" checked> Sign automatically</label>
+        <label>Hold time in seconds<input id="seconds" type="number" min="0.25" max="60" step="0.001" value="3" inputmode="decimal"></label>
+        <div class="gestureExamples" id="signs"></div>
+        <p>Use the four centre squares. Both kings on light squares mean White wins. Both on dark mean Black wins. One of each means a draw.</p>
+        <p class="muted">A gesture records the result. It cannot tell whether a player resigned, ran out of time or made an illegal move.</p>
+      </article>
+    </div>
+    <div class="actions"><button id="settingsSave" class="main">Save settings</button><button id="fresh">New recording</button></div>
+    <p class="muted" id="settingNote"></p>
+    <details class="card"><summary>Recording and privacy</summary>
+      <p>Keep the app open while recording. A disconnect cancels the signing timer. On return, the recorder tries to recover missed moves. When the evidence supports several lines, the standard export stops at the last shared move. Save the trace for later review.</p>
+      <p>Ask the organiser before using any device in a competition. The slip is a local record. It does not replace an official scoresheet or an arbiter.</p>
+      <p>Traces contain the reported squares, elapsed times and decisions. Games stay on this device unless you export them. Keep copies of important games before removing the app.</p>
+      <details><summary>chess.js licence</summary><pre id="licence">Copyright (c) 2025, Jeff Hlywa (jhlywa@gmail.com)
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.</pre></details>
+    </details>
+  </section>
+</main>
+<dialog id="slip" aria-labelledby="slipTitle">
+ <div class="eyebrow">Result slip</div><h2 id="slipTitle">Sign the game</h2>
+ <div id="resultChoices" class="actions"><button data-result="1-0">White wins</button><button data-result="1/2-1/2">Draw</button><button data-result="0-1">Black wins</button></div>
+ <label>Reason, if known<select id="reasonSelect"><option value="declared">Result only</option><option value="resignation">Resignation</option><option value="agreement">Draw agreed</option><option value="time">Time</option><option value="illegal move">Illegal move</option><option value="arbiter">Arbiter ruling</option></select></label>
+ <p id="slipDetail"></p><div class="actions"><button id="signNow" class="main">Sign result</button><button id="cancel">Cancel</button></div>
+</dialog>
+<dialog id="confirm" aria-labelledby="question"><h3 id="question"></h3><p id="consequence"></p><div class="actions"><button class="main" id="yes">Continue</button><button id="no">Cancel</button></div></dialog>
+</body></html>

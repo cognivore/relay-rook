@@ -5,3 +5,12 @@ evidence/
 *.local
 .run-*/
 *.tsbuildinfo
+app/rook.js
+apple/*.xcodeproj/
+apple/build/
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+native-generated/
