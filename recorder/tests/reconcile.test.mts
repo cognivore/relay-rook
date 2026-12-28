@@ -179,3 +179,15 @@ test("A bump cannot retrospectively confirm a three-turn interpretation of two m
   assert.equal(read("Nf3",noise).confirmed,0);
   read("Nf6");verify();
 });
+
+test("Replaying the same first move after a possible repetition can lead to a different reply",()=>{
+  const {read,score}=trial();
+  read("Nf3");read("Nf6");read("Ng1",{},true);read("Ng8");
+  read("Nf3");
+  read("c5",{b1:"."});read("Nc3");
+  const view=read("d6");
+  assert.equal(view.stage,"ready");
+  assert.deepEqual(view.lines.map(l=>l.plies.map(p=>p.step.san).join(" ")).sort(),
+    ["Nf3 Nf6 Ng1 Ng8 Nf3 c5 Nc3 d6","Nf3 c5 Nc3 d6"]);
+  assert.deepEqual(score(),["Nf3"]);
+});

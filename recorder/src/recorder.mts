@@ -193,7 +193,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         if(repetition)return repetition;
       }
       const fresh=sources.flatMap(l=>solver.direct(end(l),frame)
-        .filter(m=>active.length>1||m.uci!==prior[common]?.step.uci)
+        .filter(m=>active.length>1||state.possibleEnd.length||m.uci!==prior[common]?.step.uci)
         .map(m=>extend(l,[m],at,"restored")));
       if(fresh.length&&state.possibleEnd.length){
         const repeat=state.possibleEnd.flatMap(l=>solver.direct(end(l),frame).map(m=>extend(l,[m],at,"seen")));
