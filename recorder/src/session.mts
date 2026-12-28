@@ -10,6 +10,23 @@ export type Status=Readonly<{
   cuts:number;latest:Placement|null;format:Sample["format"]|null;reports:number;
 }>;
 export type Signature=Readonly<{method:"gesture"|"player"|"arbiter";signedAt:number;heldMs:number|null;incomplete:boolean}>;
+// The players can settle a result even when the physical last position is
+// inconsistent. Only the original king squares and the two occupied central
+// squares are explained by the declaration itself.
+function incomplete(view:View,through:number){
+  if(view.lines.length>1||view.uncertainFrom!==null||view.reviewFrom!==null||view.pendingCastle||
+      through<view.common-view.restore||!(view.stage==="signal"||view.stage==="ready"||view.stage==="takeback"))return true;
+  const reported=view.board;
+  if(!reported)return true;
+  const expected=view.lines[0]!.plies[through-1]?.step.after.board??view.start.board;
+  for(let i=0;i<64;i++){
+    const a=expected[i],b=reported[i];
+    if(a===b||b==="K"||b==="k"||((a==="k"||a==="K")&&b==="."))continue;
+    return true;
+  }
+  return false;
+}
+
 function basis(view:View,cmd:Control){
   const line=view.lines[cmd.action==="choose"?cmd.index:0];
   return (view.board??"-")+"|"+(line?.plies.map(p=>p.step.uci).join(" ")??"?");
@@ -65,14 +82,12 @@ export function session(config:Start){
         const d=cmd.declaration;
         if(status.game.stage==="waiting"||d.through>status.game.common)
           return invalid("First match the start and resolve the disputed moves, or select a shorter agreed score.");
-        if(d.reason==="kings"&&centre(status.game.board)!==d.result)
+        if(d.reason==="kings"&&(status.signal?.result!==d.result||centre(status.game.board)!==d.result))
           return invalid("The kings do not show that result. Check the centre or choose a declared outcome.");
         if((d.reason==="agreement"&&d.result!=="1/2-1/2")||(d.reason==="resignation"&&d.result==="1/2-1/2"))
           return invalid("A draw agreement needs a draw. A resignation needs a winner. Check the result and reason.");
         decision=d;
-        signature=Object.freeze({method:e.actor,signedAt:e.at,heldMs:null,incomplete:d.through<status.game.common||
-          status.game.lines.length>1||status.game.reviewFrom!==null||status.game.uncertainFrom!==null||
-          !["signal","ready"].includes(status.game.stage)});
+        signature=Object.freeze({method:e.actor,signedAt:e.at,heldMs:null,incomplete:incomplete(status.game,d.through)});
         signal=null;
       }else{
         const resolved=game.resolve(status.game.version,cmd);
@@ -83,7 +98,7 @@ export function session(config:Start){
       const v=game.view();
       decision=Object.freeze({result:signal.result,reason:"kings",through:v.common-v.restore});
       signature=Object.freeze({method:"gesture",signedAt:e.at,heldMs:e.at-signal.since,
-        incomplete:v.lines.length>1||v.uncertainFrom!==null||v.reviewFrom!==null||v.pendingCastle||v.stage!=="signal"});
+        incomplete:incomplete(v,decision.through)});
       signal=null;
     }
     events.push(e);

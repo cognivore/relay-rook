@@ -177,3 +177,27 @@ test("A restored stream backfills a reply and a landing with no human recovery a
   assert.equal(s.view().game.common,4);assert.equal(s.view().game.gaps,1);
   again(s);
 });
+
+test("An unresolvable final position cannot demand a tap or create a loss on its own",()=>{
+  for(const mode of ["casual","tournament"]as const){
+    const s=open(mode),played=after("Nf3 Nc6");
+    see(s,played);
+    const disputed=shift(played,{a2:".",a5:"P"});
+    see(s,disputed);
+    assert.equal(take(s.advance(8000)).decision,null);
+    const signal=shift(disputed,{e1:".",e8:".",d4:"K",e5:"k"});
+    take(s.sample(signal,8200,"pro36"));
+    const signed=take(s.advance(11200));
+    assert.deepEqual(signed.decision,{reason:"kings",through:2,result:"0-1"});
+    assert.equal(signed.signature?.incomplete,true);
+    assert.match(s.pgn(),/\[RookScore "partial"\]/);
+    assert.doesNotMatch(s.pgn(),/infraction|illegal|a5/);
+    assert.ok(s.trace().events.every(e=>e.kind!=="decision"));again(s);
+  }
+});
+test("After a rejected report only a fresh gesture can be attributed to the kings",()=>{
+  const s=open();see(s,after("Nf3 Nc6"));see(s,whiteWin);
+  const state=take(s.reject());
+  assert.equal(s.decide(state.revision,{action:"end",declaration:{through:2,result:"1-0",reason:"kings"}}).kind,"invalid");
+  assert.equal(s.view().decision,null);
+});

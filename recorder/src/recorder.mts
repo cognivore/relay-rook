@@ -242,7 +242,8 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     }
     // Two friendly arrivals and a reply can all look like one-square bumps.
     // Check the whole observation before accepting any single disturbed move.
-    const arrivals=differences(anchor.board,frame).filter(i=>frame[i]!==".");
+    const changes=differences(anchor.board,frame);
+    const arrivals=changes.filter(i=>frame[i]!==".");
     const tryExactThrough=Math.min(limits.plies,arrivals.length>=3?3:2);
     const likely=active.flatMap(l=>landed(end(l),frame,solver).map(s=>extend(l,[s],at,"disturbed")));
     const sameBoard=(lines:readonly Line[])=>lines.length>0&&lines.length<=limits.branches&&lines.every(l=>end(l).board===end(lines[0]!).board);
@@ -325,6 +326,14 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
           return set({note:"A legal order conflicts with earlier readings. Check for a displaced piece. The confirmed score is held."});
         }
         return seen(found,at,"gap");
+      }
+      if(depth===2&&changes.length===2&&arrivals.length===1){
+        const to=arrivals[0]!,from=changes.find(i=>frame[i]===".")!;
+        // Do not manufacture an unobserved trip out and back by the other side
+        // just to turn a single illegal-looking relocation into four legal plies.
+        if(side(anchor.board[from]!)===anchor.turn&&anchor.board[from]===frame[to]&&
+          !evidence.some(b=>differences(anchor.board,b).some(i=>i!==to&&b[i]!==".")))
+          return hold("unmatched","One piece moved beyond a legal landing. Keep playing or restore the board. The result stays open.");
       }
       if(depth<tryExactThrough)continue;
       if(depth===tryExactThrough&&likely.length){

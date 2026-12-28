@@ -8,9 +8,11 @@ export const examples=Object.freeze([
   {id:"repair",title:"Three hands on the board",hint:"A rook disappears, a second piece slips sideways and the knight is already airborne as the rook comes back."},
   {id:"loss",title:"Two turns in one report",hint:"No stable position survives between the moves in each pair. Watch both moves appear at once."},
   {id:"undo",title:"Play on after a takeback",hint:"The players rewind three half-moves and play the Sicilian. Both lines survive in the trace."},
+  {id:"turn",title:"The reply reveals a missing turn",hint:"Two pawns seem to have moved. Black’s next move reveals that White used two turns to reach a4."},
   {id:"rights",title:"En passant settles a tie",hint:"Two move orders give exactly the same squares. Only one allows the next capture."},
   {id:"castle",title:"Rook arrives first",hint:"The rook lands on f1 before the king moves. The rest of the gesture changes the score to castling."},
-  {id:"gesture",title:"Signing the slip",hint:"The kings move before three seconds elapse. Only the second, steady placement signs the game."},
+  {id:"gesture",title:"Signing the slip",hint:"The first placement lasts two seconds. A longer hold is needed with the default setting."},
+  {id:"ruling",title:"Result after a disputed move",hint:"A pawn appears three squares ahead. The players give Black the win by placing the kings. The cause stays open."},
   {id:"unknown",title:"An unresolved order",hint:"Either white move could have come first. The score names the uncertainty even when the players signal a draw."},
 ] as const);
 for(const e of examples)Object.freeze(e);
@@ -86,6 +88,11 @@ export function lesson(id:Example):Lesson{
       play("c5","The game continues on the new line. No screen tap.");
       play("Nc3","The earlier sequence is still in the trace.");break;
     }
+    case "turn":
+      g.move("a3");g.move("a6");
+      play("a4","The first report is consistent with a4 and a6. White could also have used two turns.");
+      play("Nc6","Black moves again. White must have played a3 and then a4.");
+      play("Nf3","The new line fits the next landing.");break;
     case "rights":
       g.move("Nf3");g.move("Kd7");
       play("e4","The knight and pawn could have moved in either order.");
@@ -96,6 +103,16 @@ export function lesson(id:Example):Lesson{
       show("A second report reads the same position.",{h1:".",f1:"R"});
       play("O-O","The king arrives and completes the castle.");
       play("Kd7","Black replies to the castle.");break;
+    case "ruling":{
+      play("Nf3","White’s knight lands.");
+      play("Nc6","Black replies.");
+      const odd={a2:".",a5:"P"};
+      show("The position suggests a three-square pawn move. Play is never stopped by the recorder.",odd);
+      const signal={...odd,e1:".",e8:".",d4:"K",e5:"k"};
+      show("Both kings are on dark centre squares. The players signal a Black win.",signal);
+      show("Three seconds have elapsed. The last supported move is Nc6. The cause stays open.",signal,3000);
+      return Object.freeze({trace:Object.freeze({config,events:Object.freeze(events)}),notes:Object.freeze(notes),truth:Object.freeze(g.history())});
+    }
     case "unknown":
       g.move("e4");g.move("e5");
       play("Nf3","Both Nf3 first and e4 first fit. No turn order is invented.");break;
@@ -103,7 +120,7 @@ export function lesson(id:Example):Lesson{
       play("Nf3","White’s knight lands.");
       play("Nc6","Black replies.");
       show("A possible White win appears.",{e1:".",e8:".",d5:"K",e4:"k"});
-      show("A king moves after two seconds. The hold cancels.",{e1:".",e8:".",d5:"K"},2000);
+      show("A king moves after two seconds. Any unfinished hold cancels.",{e1:".",e8:".",d5:"K"},2000);
       show("The players return to the game.");break;
   }
   show("The same position is read again.");
@@ -111,7 +128,7 @@ export function lesson(id:Example):Lesson{
     const marked={e1:".",e8:".",d4:"K",d5:"k"};
     show("One light and one dark square signal a draw.",marked);
     show("Still held for two seconds.",marked,2000);
-    show("Three seconds. Both kings stayed put. The slip signs itself.",marked,1000);
+    show("Three seconds. Both kings stayed put.",marked,1000);
   }
   return Object.freeze({trace:Object.freeze({config,events:Object.freeze(events)}),notes:Object.freeze(notes),truth:Object.freeze(g.history())});
 }

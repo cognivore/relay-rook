@@ -14,6 +14,13 @@ export function table(config:Start,resume?:Session){
     if(!Number.isFinite(elapsed)||elapsed<clock||elapsed>Number.MAX_SAFE_INTEGER)
       return invalid("The stream clock moved backwards. The saved score has not changed. Reconnect the board.");
     const at=elapsed-origin;
+    // A valid change can arrive just after the hold deadline and before the
+    // scheduled clock tick. Finish the previous slip before consuming a reset.
+    const prior=live.view(),due=prior.signal?.due;
+    if("board" in input&&connected&&prior.format===input.format&&due!=null&&at>due&&validTime(at)){
+      const signed=live.advance(due);
+      if(signed.kind==="invalid")return signed;
+    }
     if("board" in input&&live.view().decision&&input.board===(config.bottom==="white"?config.start.board:reverse(config.start.board))){
       const next=session(config);
       const res=next.sample(input.board,0,input.format);
