@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {discrepancies} from "../src/disturbance.mts";
 import {current} from "../src/recorder.mts";
-import {trial} from "./trial.mts";
+import {trial,shift,take} from "./trial.mts";
 
 test("A missing rook stays visible while three moves land. Restoration overlaps the next lift",()=>{
   const {read,score,verify}=trial(),missing={a1:"."};
@@ -112,4 +112,34 @@ test("Passing the same square on the way back to answer check is not a repair",(
   assert.equal(crossing.stage,"moving");
   assert.deepEqual(score("live"),["Bh3","Rh1+"]);
   read("Bf1");verify();
+});
+
+test("A pawn pushed one square too far returns while the next piece is in the air",()=>{
+  const {read,s,score,verify}=trial();
+  read("c3");
+  const displaced={c3:".",c4:"P"};
+  const prior=s.view();
+  take(s.observe(shift(prior.board!,displaced),prior.at+130));
+  for(const san of ["h5","h4","d5","Rh3"]){
+    const view=read(san,displaced);
+    take(s.observe(view.board!,view.at+480));
+    assert.deepEqual(score(),[]);
+  }
+  read("",{...displaced,c8:"."});
+  assert.equal(read("",{c8:"."}).stage,"moving");
+  assert.equal(score("live")[0],"c3");
+  read("Bf5");verify();
+});
+
+test("Two apparent moves by White can be a real move then a bump in either file",()=>{
+  for(const noisyFile of ["c","g"]){
+    const {read,verify}=trial();
+    const san=noisyFile==="c"?"g3":"c3";
+    read("b4");read("b6");read("a4");read("c5");read(san);
+    const noise={[noisyFile+"2"]:".",[noisyFile+"3"]:"P"};
+    read("",noise);
+    read("cxb4",noise);read("h4",noise);read("f5",noise);read("Rh2",noise);
+    read("",{...noise,a7:"."});read("",{a7:"."});
+    read("a5");verify();
+  }
 });

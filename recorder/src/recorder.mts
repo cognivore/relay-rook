@@ -164,6 +164,14 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     // Do not wait for a duplicate packet. A subsequent position can still correct the last move.
     const next=active.flatMap(l=>solver.direct(end(l),frame).map(s=>extend(l,[s],at,"seen")));
     if(next.length)return seen(next,at,"seen");
+    if(returnTo===null&&state.possibleEnd.length){
+      // The physical board after a same-tag recapture can be indistinguishable
+      // from two lifts. A third lift is not evidence against the captures.
+      const continuations=state.possibleEnd.flatMap(l=>solver.direct(end(l),frame).map(m=>extend(l,[m],at,"seen")));
+      if(continuations.length)return seen(continuations,at,"gap");
+      if(state.possibleEnd.some(l=>solver.partial(end(l),frame).length))
+        return hold("moving","A piece is lifted after a possible recapture. Waiting for the landing.");
+    }
     if(returnTo!==null){
       const {sources,removed,common}=returnTo,base=end(sources[0]!);
       const prior=active[0]!.plies;
@@ -427,22 +435,27 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     if(state.stage==="waiting"&&frame!==start.board)return ok(state);
     if(state.stage==="reconnect"&&frame!==current(state).board)return ok(changed?set({}):state);
     if(!changed&&state.stage!=="ready"&&state.stage!=="reconnect"&&state.stage!=="waiting")return ok(state);
-    if(changed&&state.possibleEnd.length&&!centre(frame)&&previous){
+    const optional=state.possibleEnd;
+    if(changed&&optional.length&&!centre(frame)&&previous){
       // Keep the alternate ending through the middle gesture and a resumed
       // takeback. An unrelated new placement retires the optional tail.
       const arranging=differences(previous,frame).every(i=>previous[i]?.toLowerCase()==="k"||frame[i]?.toLowerCase()==="k");
-      if(!arranging&&returnTo===null)set({possibleEnd:frozen<Line>([])},false);
+      const continuing=optional.some(l=>solver.partial(end(l),frame).length);
+      if(!arranging&&!continuing&&returnTo===null)
+        set({possibleEnd:frozen<Line>([])},false);
     }
     if(changed&&(returnTo===null||shadows.length)){
       const rollback=returnTo===null?null:end(returnTo.sources[0]!);
       const resuming=rollback&&solver.direct(rollback,frame).length>0;
       const moving=current(state);
+      const pair=optional[0];
       const born=previous===moving.board&&state.stage==="ready"&&state.lines.length===1?
-        displacement(moving,frame,state.lines[0]!.plies,at):null;
+        displacement(moving,frame,state.lines[0]!.plies,at):pair&&previous===end(pair).board&&returnTo===null?
+          displacement(end(pair),frame,pair.plies,at):null;
       const live=shadows.map(s=>follow(s,frame,at,solver)).filter((s):s is Shadow=>!!s);
       const inPlay=live.filter(s=>!s.restored);
       shadows=frozen((born?[born,...inPlay]:inPlay).slice(0,6));
-      const resolved=live.find(x=>x.restored&&(x.complete||x.landed)&&x.plies.length>x.baseline);
+      const resolved=live.find(x=>x.restored&&x.plies.length>x.baseline);
       if(resolved&&!inPlay.some(s=>s.landed&&s.plies.length>resolved.plies.length)&&resolved.plies.length<=maximumPlies&&
         !solver.direct(moving,frame).length&&!passing(moving,frame,solver).length){
         const changedHistory=state.lines.length!==1||state.lines[0]!.plies.some((p,i)=>p.step.uci!==resolved.plies[i]?.step.uci);

@@ -128,3 +128,24 @@ test("A return to the latest board can conceal four plies of repetition",()=>{
   ]);
   assert.deepEqual(score(),["Nf3","Nf6"]);
 });
+
+test("A hidden recapture survives the next lift and a temporarily displaced bystander",()=>{
+  for(const shift of [{},{h1:".",g1:"R"},{h1:".",h2:"R"}]){
+    const {read,verify}=trial("4k3/p7/1p6/2P5/8/8/5P2/4K2R w - - 0 1");
+    read("cxb6",{},true);read("axb6");
+    if("h1" in shift)read("",shift);
+    read("",{...shift,f2:"."});
+    read("f4",shift);read("Kd7",shift);
+    read("Kf2");verify();
+  }
+});
+
+test("Two lifted pieces returned to their squares retire the guessed recapture",()=>{
+  const {read,s,verify}=trial("4k3/p7/1p6/2P5/8/8/5P2/4K3 w - - 0 1");
+  read("",{c5:".",a7:"."});
+  assert.equal(s.view().possibleEnd.length,1);
+  read();
+  assert.equal(s.view().possibleEnd.length,0);
+  assert.doesNotMatch(pgn(s.view(),"estimate"),/cxb6/);
+  read("f4");verify();
+});

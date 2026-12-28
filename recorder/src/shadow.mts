@@ -41,7 +41,12 @@ export function follow(x:Shadow,raw:Placement,at:number,engine:Engine):Shadow|nu
 export function contested(shadows:readonly Shadow[],plies:readonly Ply[],at:number){
   let safe=Infinity;
   for(const s of shadows){
-    if(at-s.since>=1000)continue;
+    // A fast slide can cross two cells in one handling motion. A piece which
+    // rested on the earlier square remains a candidate until the board
+    // distinguishes the histories, even if the repair takes several turns.
+    const last=s.plies[s.baseline-1];
+    const glide=last&&last.step.to===s.from&&s.since-last.at<50;
+    if(glide&&at-s.since>=1000)continue;
     const n=Math.min(s.plies.length,plies.length);
     for(let i=Math.max(0,s.baseline-1);i<n;i++){
       if(plies[i]!.step.uci!==s.plies[i]!.step.uci){safe=Math.min(safe,i);break}
