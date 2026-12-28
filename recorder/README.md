@@ -1,0 +1,68 @@
+# Rook Score for Chessnut Pro
+
+*AI-assisted text by GPT-6. The reasoning effort setting was unavailable.*
+
+## Record the first game
+
+1. Set up the pieces. In **Settings** choose the colour on the board’s normal White side. For a different start, enter the full FEN before connecting. **Flip view** changes only the display.
+2. Leave the board free of other Bluetooth clients. Choose **Connect Pro**, allow Bluetooth and select the board. Keep the app in the foreground. Wait for a fresh reading that matches the start.
+3. Play at normal speed. In **Casual** you can restore an earlier position and play a different reply. **Sensors** shows the last reading. **Score** shows the interpretation, which can change as the players straighten pieces. **Tournament** hides live interpretation.
+4. Leave both kings on the centre squares for three seconds. Either king can go on either square of the pair. After signing, restore the starting position for a new game.
+
+| Result | Squares |
+| --- | --- |
+| White wins | d5 and e4 |
+| Black wins | d4 and e5 |
+| Draw | Any adjacent pair within d4, d5, e4 and e5 sharing a file or rank |
+
+**Settings** supports 0.25 to 60 seconds or manual signing. A changed king placement, unreadable report or reported disconnection cancels the hold. A quiet, connected board can sign without a second report. A radio failure that the device has yet to detect is indistinguishable from silence. The gesture records the result. Players or an arbiter can supply a reason.
+
+**Save PGN** exports confirmed moves. A signature can settle the outcome with the move list still marked partial. **Review the score** offers the shared line and a best estimate. Choose **Save trace** to keep a replay of the reports and decisions alongside the PGN. Two sequences that produce identical readings can stay ambiguous.
+
+Games are stored on this device. If saving stalls, leave the app open, save each pending trace and use **Retry save**. At eight queued games the app pauses to preserve them. Reconnect after recovery. In **Archive**, use **Open trace** for a saved file. Continuing a recording preserves the original. Simulated traces stay separate from live games.
+
+## Test a board
+
+Start in **Test board** with an empty board. Move the selected piece through the 64 targets, lifting it between readings. Export the CSV. Report intervals alone cannot measure the physical delay of a lift or landing. For that test, film the pieces and display together with a visible clock. Compare each move against the trace, including any missing intermediate readings.
+
+## Build from this directory
+
+Use Node 24.2 or newer and npm. The browser tests take a Chrome executable path from `CHROME` and default to the usual macOS installation.
+
+```text
+npm ci
+npm run check
+npm test
+npm run build
+npm run browser
+```
+
+Run `rust-script prepare.rs` to generate the offline assets, native protocol definitions and icons. The standard build is self-contained. If you have the reviewed GM3 distribution, use `rust-script prepare.rs --board /absolute/path/to/gm3.js` instead and run `npm run browser:board`. The optional file must match the digest in `prepare.rs`. **Default** and **GM3** replace one another. In GM3, **Overhead** starts with a 24° tilt. **Isometric** looks along the board diagonal with equal axis scales. **Perspective** shows the far rank at a smaller scale. Choose **Rotate** and drag sideways to turn or vertically to tilt. **Done** returns to square selection. **Reset view** restores the selected camera.
+
+- Apple builds use XcodeGen. Run `xcodegen generate --spec apple/project.yml`, open `apple/RookScore.xcodeproj` and choose **RookMac** (macOS 14+) or **RookPhone** (iOS 16.4+). Configure signing for the chosen device. The Mac scheme expects a Developer ID Application identity.
+- Android builds use Java 17, Android SDK 36, build tools 36.0.0 and Gradle 8.14.4. Run `gradle -p android :app:assembleDebug` for Android 12+. The test radio is a separate target, built with `gradle -p android -ProokLab :lab:assembleDebug`.
+
+## Capture through an existing Relay Rook connection
+
+Run `npm run record -- --help` for options. The CLI requests status on the local socket and listens for new reports. It leaves the existing board connection in place. Use an existing output directory. Each game gets a private subdirectory with `trace.rook`, `confirmed.pgn`, `live.pgn` and `estimate.pgn`. Ctrl+C ends capture.
+
+```text
+npm run record -- --out .
+npm run record -- --replay /absolute/path/to/trace.rook --out .
+```
+
+## Reproduce faults
+
+`npm run simulation` creates `dist/rook-sim.js` for an offline browser. The virtual radio interprets the same board events as the app through the shared receiver, table and recorder. It has no access to a physical board or the local archive.
+
+```js
+const run = RookSimulation.simulate("bishop", 0, 0, 0, 3000, "storm", 17)
+```
+
+The arguments select a scenario from `RookSimulation.menu`, scan period, placement delay, lift delay, hold time, a profile from `RookSimulation.faults` and a seed. This example drops the knight reply and bishop capture, then recovers both from the recapture. Sensor timings are whole milliseconds from 0 to 500. A zero period reports changes. Use `null` for manual signing. Seeds range from 0 to 999999. Compare `run.records`, `run.confirmedPgn`, `run.estimate` and `run.trace`.
+
+- `npm run opening` enumerates legal three-ply openings and checks delayed recovery after the next reply.
+- `npm run stress -- --seed=17` uses synthetic games. To inspect a single failure use `node tests/stress.mts --seed=17 --case=variable:0`.
+- For tournament replay, decompress the December 2024 or December 2025 Lichess broadcast archive from https://database.lichess.org/#broadcasts as `evidence/2024.pgn` or `evidence/2025.pgn`. The reader checks the edition digest before returning games. Run `node tests/stress.mts --blitz=2025` or `rust-script tests/sweep.rs 17 4 --blitz=2025` for four workers. Archive moves come from Lichess broadcasts under CC BY-SA 4.0. Sensor faults, timings and king placements are simulated.
+
+Count incorrect signed moves, shorter marked scores and temporary false confirmations separately. A matching final position alone cannot verify a game.
