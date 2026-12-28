@@ -84,7 +84,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     };
     // Two adjacent observations can each span a missing reply. Recheck the first
     // interval independently, preserving hidden rights and the side to move.
-    function across(mid:Placement,sources:readonly Line[]):View|null{
+    function across(mid:Placement,sources:readonly Line[],includeOriginal=false):View|null{
       const results:Line[]=[];
       let capacity=limits.nodes;
       for(const l of sources){
@@ -105,10 +105,21 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
           if(results.length>limits.branches)return hold("limit","Too many move orders. The last score is intact.");
         }
       }
-      return results.length?seen(results,at,"gap"):null;
+      if(!results.length)return null;
+      if(includeOriginal){
+        if(results.length+sources.length>limits.branches)return hold("limit","Several repetitions fit these readings. Keep the trace.");
+        results.push(...sources);
+      }
+      return seen(results,at,"gap");
     }
     const gesture=centre(frame);
     if(gesture)return hold("signal","Centre kings suggest "+gesture+". Hold to sign or play on.",[],returnTo===null?0:Math.max(0,state.common-returnTo));
+    if(frame===anchor.board&&state.stage==="takeback"&&previous&&state.possibleEnd.length){
+      // A–B–A may be a stray report of B or two consecutive missing pairs.
+      // A later arrival cannot be appended to just one of these histories.
+      const repeat=across(previous,active,true);
+      if(repeat)return repeat;
+    }
     if(frame===anchor.board){
       returnTo=null;
       evidence=frozen([]);

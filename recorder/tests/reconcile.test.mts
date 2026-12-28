@@ -116,3 +116,15 @@ test("Two lifts at the end may conceal captures. Only the estimate may include t
   assert.deepEqual(score(),["cxb6","axb6","f4"]);
   assert.doesNotMatch(pgn(s.view(),"estimate"),/unconfirmed final pair/);
 });
+
+test("A return to the latest board can conceal four plies of repetition",()=>{
+  const {read,s,score}=trial();
+  read("Nf3",{},true);read("Nf6");
+  read("Ng1",{},true);read("Ng8");
+  read("Nf3",{},true);read("Nf6");
+  read("e4",{},true);read("c5");read();
+  assert.deepEqual(s.view().lines.map(l=>l.plies.map(p=>p.step.san).join(" ")),[
+    "Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 e4 c5","Nf3 Nf6 e4 c5"
+  ]);
+  assert.deepEqual(score(),["Nf3","Nf6"]);
+});
