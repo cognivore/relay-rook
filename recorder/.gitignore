@@ -12,5 +12,6 @@ android/.gradle/
 android/.kotlin/
 android/build/
 android/app/build/
+android/lab/build/
 android/local.properties
 native-generated/

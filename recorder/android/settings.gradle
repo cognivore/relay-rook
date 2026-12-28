@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = 'RookScore'
 include ':app'
+if (providers.gradleProperty('rookLab').isPresent()) include ':lab'
