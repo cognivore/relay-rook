@@ -43,7 +43,7 @@ final class ProReceiver extends BluetoothGattCallback {
     private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private final Context context;
     private final Events events;
-    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Handler scheduler;
     private final ArrayList<BluetoothDevice> choices = new ArrayList<>();
     private BluetoothLeScanner scanner;
     private BluetoothGatt current;
@@ -53,9 +53,10 @@ final class ProReceiver extends BluetoothGattCallback {
     private Step step = Step.OFF;
     private int retries;
 
-    ProReceiver(Context owner, Events events) {
+    ProReceiver(Context owner, Events events, Looper looper) {
         this.context = owner;
         this.events = events;
+        scheduler = new Handler(looper);
     }
 
     private void guarded(Runnable action) {
@@ -71,9 +72,14 @@ final class ProReceiver extends BluetoothGattCallback {
 
     private final ScanCallback search = new ScanCallback() {
         @Override public void onScanFailed(int code) {
-            if (step == Step.SCANNING && scanner != null) finish(Phase.failed, code);
+            scheduler.post(() -> {
+                if (step == Step.SCANNING && scanner != null) finish(Phase.failed, code);
+            });
         }
         @Override public void onScanResult(int type, ScanResult result) {
+            scheduler.post(() -> found(result));
+        }
+        private void found(ScanResult result) {
             if (step != Step.SCANNING || scanner == null || choices.size() >= 32) return;
             guarded(() -> {
                 BluetoothDevice board = result.getDevice();
@@ -96,8 +102,8 @@ final class ProReceiver extends BluetoothGattCallback {
     boolean suspend() {
         if (step != Step.RECEIVING || current == null) return false;
         step = Step.SUSPENDED;
-        ui.removeCallbacks(clock);
-        ui.postDelayed(release, 60_000);
+        scheduler.removeCallbacks(clock);
+        scheduler.postDelayed(release, 60_000);
         return true;
     }
 
@@ -107,7 +113,7 @@ final class ProReceiver extends BluetoothGattCallback {
 
     void resume() {
         if (step != Step.SUSPENDED) return;
-        ui.removeCallbacks(release);
+        scheduler.removeCallbacks(release);
         if (current == null) {
             connect();
             return;
@@ -117,7 +123,7 @@ final class ProReceiver extends BluetoothGattCallback {
             events.state(Phase.connecting, null);
             if (step != Step.ENABLE) return;
             if (!enable(current)) { finish(Phase.failed, null); return; }
-            ui.postDelayed(deadline, 14_000);
+            scheduler.postDelayed(deadline, 14_000);
         });
     }
 
@@ -148,7 +154,7 @@ final class ProReceiver extends BluetoothGattCallback {
             step = Step.SCANNING;
             events.state(Phase.searching, null);
             scanner.startScan(search);
-            ui.postDelayed(() -> {
+            scheduler.postDelayed(() -> {
                 if (step != Step.SCANNING) return;
                 stopScanning();
                 if (choices.isEmpty()) finish(Phase.notfound, null);
@@ -169,9 +175,9 @@ final class ProReceiver extends BluetoothGattCallback {
             step = Step.LINK;
             events.state(Phase.connecting, null);
             current = chosen.connectGatt(context, false, this, BluetoothDevice.TRANSPORT_LE,
-                BluetoothDevice.PHY_LE_1M_MASK, ui);
+                BluetoothDevice.PHY_LE_1M_MASK, scheduler);
             if (current == null) { finish(Phase.failed, null); return; }
-            ui.postDelayed(deadline, 14_000);
+            scheduler.postDelayed(deadline, 14_000);
         });
     }
 
@@ -180,7 +186,7 @@ final class ProReceiver extends BluetoothGattCallback {
         @Override public void run() {
             if (step != Step.RECEIVING) return;
             events.tick();
-            if (step == Step.RECEIVING) ui.postDelayed(this, 75);
+            if (step == Step.RECEIVING) scheduler.postDelayed(this, 75);
         }
     };
 
@@ -195,7 +201,7 @@ final class ProReceiver extends BluetoothGattCallback {
     }
 
     private void clearLink() {
-        ui.removeCallbacksAndMessages(null);
+        scheduler.removeCallbacksAndMessages(null);
         BluetoothGatt old = current;
         current = null;
         input = null;
@@ -228,7 +234,7 @@ final class ProReceiver extends BluetoothGattCallback {
             if (retries >= 3) { finish(Phase.lost, status); return; }
             step = Step.RETRY;
             events.state(Phase.retrying, status);
-            if (step == Step.RETRY) ui.postDelayed(this::connect, 400L << retries++);
+            if (step == Step.RETRY) scheduler.postDelayed(this::connect, 400L << retries++);
         } else if (state == BluetoothProfile.STATE_CONNECTED && step == Step.LINK) {
             guarded(() -> {
                 step = Step.MTU;
@@ -299,9 +305,9 @@ final class ProReceiver extends BluetoothGattCallback {
         if (g != current || c != output || step != Step.ENABLE) return;
         if (status != BluetoothGatt.GATT_SUCCESS) { finish(Phase.failed, status); return; }
         step = Step.RECEIVING;
-        ui.removeCallbacks(deadline);
+        scheduler.removeCallbacks(deadline);
         events.state(Phase.online, null);
-        ui.postDelayed(clock, 75);
+        scheduler.postDelayed(clock, 75);
     }
 
     @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] data) {

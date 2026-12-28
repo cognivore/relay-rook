@@ -13,7 +13,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.util.Base64;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.WindowInsets;
@@ -55,9 +54,7 @@ public final class ScoreActivity extends Activity {
     private boolean test, ready, failed, away, destroyed;
     private int run, inFlight, awaiting = -1;
     private WebView browser;
-    private ProReceiver radio;
-    private ProReceiver.Resume returnTo;
-    private long generation;
+    private RadioLink radio;
     private ValueCallback<Uri[]> reader;
     private Envelope.Export destination;
 
@@ -186,7 +183,7 @@ public final class ScoreActivity extends Activity {
             closeBoard();
             run = request.run();
             if (away) { status(Phase.paused, null); return; }
-            if (allowed()) begin(null);
+            if (allowed()) begin();
             else {
                 awaiting = run;
                 requestPermissions(new String[]{SCAN, CONNECT}, NEARBY);
@@ -224,49 +221,37 @@ public final class ScoreActivity extends Activity {
         super.onRequestPermissionsResult(code, permissions, results);
         if (code == NEARBY && awaiting == run && !away && !destroyed && !failed) {
             awaiting = -1;
-            if (allowed()) begin(null); else status(Phase.permission, null);
+            if (allowed()) begin(); else status(Phase.permission, null);
         }
     }
 
-    private void begin(ProReceiver.Resume target) {
-        long epoch = ++generation;
+    private void begin() {
         int id = run;
-        radio = new ProReceiver(this, new ProReceiver.Events() {
-            private boolean active() {
-                if (radio == null || epoch != generation || id != run || away || destroyed || failed) return false;
-                if (inFlight < 128) return true;
-                status(Phase.overload, null);
-                return false;
-            }
-            @Override public void state(Phase phase, Integer code) {
-                if (active()) status(phase, code);
-            }
-            @Override public void choice(int index, boolean pro, int rssi) {
-                if (active()) post(SystemClock.elapsedRealtime(), "choice", "slot", index, "pro", pro, "strength", rssi);
-            }
-            @Override public void data(byte[] data) {
-                if (active()) post(SystemClock.elapsedRealtime(), "data", "data", Base64.encodeToString(data, Base64.NO_WRAP));
-            }
-            @Override public void tick() {
-                if (active()) post(SystemClock.elapsedRealtime(), "tick");
-            }
+        radio = new RadioLink(this, (at, event) -> {
+            if (radio == null || id != run || away || destroyed || failed) return;
+            if (inFlight >= 128) { status(Phase.overload, null); return; }
+            if (event instanceof RadioLink.State s) status(at, s.phase(), s.code());
+            else if (event instanceof RadioLink.Choice c) post(at, "choice", "slot", c.slot(), "pro", c.pro(), "strength", c.rssi());
+            else if (event instanceof RadioLink.Data d) post(at, "data", "data", d.base64());
+            else if (event == RadioLink.Tick.NOW) post(at, "tick");
         });
-        radio.start(target);
     }
 
     private void status(Phase phase, Integer code) {
+        status(SystemClock.elapsedRealtime(), phase, code);
+    }
+    private void status(long at, Phase phase, Integer code) {
         switch (phase) {
             case connecting, online, retrying -> getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             case searching -> { }
             default -> closeBoard();
         }
-        post(SystemClock.elapsedRealtime(), "state", "state", phase.name(), "code", code);
+        post(at, "state", "state", phase.name(), "code", code);
     }
 
     private void closeBoard() {
         awaiting = -1;
-        returnTo = null;
-        ProReceiver old = radio;
+        RadioLink old = radio;
         radio = null;
         if (old != null) old.close();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -350,26 +335,18 @@ public final class ScoreActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         away = false;
-        ProReceiver.Resume target = returnTo;
-        returnTo = null;
         if (radio != null && !destroyed && !failed && ready) {
             if (allowed()) radio.resume();
-            else status(Phase.permission, null);
-        } else if (target != null && !destroyed && !failed && ready) {
-            if (allowed()) begin(target);
             else status(Phase.permission, null);
         }
     }
     @Override protected void onStop() {
         away = true;
-        if (radio != null && radio.suspend()) {
+        if (radio != null) {
+            radio.suspend();
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             post(SystemClock.elapsedRealtime(), "state", "state", Phase.paused.name());
-        } else if (radio != null || awaiting >= 0) {
-            ProReceiver.Resume target = radio == null ? null : radio.resumable();
-            status(Phase.paused, null);
-            if (!failed && !destroyed) returnTo = target;
-        }
+        } else if (awaiting >= 0) status(Phase.paused, null);
         super.onStop();
     }
     @Override protected void onDestroy() {

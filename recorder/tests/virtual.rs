@@ -72,11 +72,28 @@ struct Item {
     y: u32,
 }
 
-fn screen() -> Result<Vec<Item>> {
+enum Snapshot {
+    Ready(Vec<Item>),
+    Unavailable { bytes: usize, reason: &'static str },
+}
+
+fn screen() -> Result<Snapshot> {
     let source = CLIENT.call(&["exec-out", "uiautomator", "dump", "/dev/tty"])?;
-    let (_, body) = source
-        .split_once("<hierarchy")
-        .context("Missing Android view tree")?;
+    let Some((_, body)) = source.split_once("<hierarchy") else {
+        // Android can replace an accessibility root while a page is changing.
+        // Poll the same screen again. Never repeat an input action.
+        let reason = if source.contains("idle state") {
+            "the device was still busy"
+        } else if source.contains("null root") {
+            "Android had no accessibility root"
+        } else {
+            "the response contained no view tree"
+        };
+        return Ok(Snapshot::Unavailable {
+            bytes: source.len(),
+            reason,
+        });
+    };
     let (xml, _) = body
         .split_once("</hierarchy>")
         .context("Truncated Android view tree")?;
@@ -105,16 +122,35 @@ fn screen() -> Result<Vec<Item>> {
             });
         }
     }
-    Ok(items)
+    Ok(Snapshot::Ready(items))
 }
 
 fn wait_for(label: &str, select: impl Fn(&str) -> bool) -> Result<Vec<Item>> {
     let until = Instant::now() + Duration::from_secs(20);
+    let mut missed = 0;
+    let mut problem = None;
     while Instant::now() < until {
-        let items = screen()?;
-        if items.iter().any(|i| select(&i.label)) {
-            return Ok(items);
+        match screen()? {
+            Snapshot::Ready(items) => {
+                if items.iter().any(|i| select(&i.label)) {
+                    if missed > 0 {
+                        println!("Recovered {label} after {missed} unavailable screen reads.");
+                    }
+                    return Ok(items);
+                }
+            }
+            Snapshot::Unavailable { bytes, reason } => {
+                missed += 1;
+                problem = Some((bytes, reason));
+                if missed == 3 {
+                    break;
+                }
+                sleep(Duration::from_millis(120));
+            }
         }
+    }
+    if let Some((bytes, reason)) = problem {
+        bail!("Unable to verify {label}. {missed} screen reads failed. Last response was {bytes} bytes and {reason}. No input was repeated.");
     }
     bail!(
         "The recorder never showed {label}. Check the emulator display and Bluetooth permissions."
