@@ -107,3 +107,34 @@ test("every fixture and virtual radio interoperate with saved trace playback, in
   assert.deepEqual(simulate("repair",50,75,10,3000,"storm",17),a);
   assert.notEqual(simulate("repair",50,75,10,3000,"storm",18).trace,a.trace);
 });
+
+test("A reconnect can reveal a capture and recapture by a previously misread piece",()=>{
+  for(const profile of ["blackout","storm"] as const){
+    const out=simulate("bishop",0,0,0,3000,profile,17);
+    assert.deepEqual(out.records.filter(r=>r.action==="drop").map(r=>r.event),[5,6]);
+    assert.equal(out.records.find(r=>r.action==="lost")?.moves,"1. e4 e5 2. Bd3");
+    assert.equal(out.match,true);
+    assert.equal(out.records.at(-1)?.moves,"1. e4 e5 2. Bc4 Nc6 3. Bxf7+ Kxf7");
+    assert.doesNotMatch(out.confirmedPgn,/Bd3/);
+    assert.equal(take(replay(take(parseTrace(out.trace)))).pgn(),out.confirmedPgn);
+  }
+});
+
+test("The rook-only report can be late or be the last packet before the king and reply",()=>{
+  for(const profile of ["echo","blackout","storm"] as const){
+    const out=simulate("castle",0,0,0,3000,profile,2);
+    assert.equal(out.match,true,profile);
+    assert.equal(out.records.at(-1)?.moves,"1. O-O Kd7");
+    assert.doesNotMatch(out.confirmedPgn,/Rf1|Kf2|Kd8/);
+    assert.equal(take(replay(take(parseTrace(out.trace)))).pgn(),out.confirmedPgn);
+  }
+});
+
+test("A radio outage spanning a double advance and en passant keeps every legal order",()=>{
+  const out=simulate("rights",0,0,0,3000,"blackout",0);
+  assert.ok(out.fits);
+  assert.deepEqual(out.records.at(-1)?.options.slice().sort(),
+    ["1. Nf3 Kd7 2. e4 dxe3","1. e4 dxe3 2. Nf3 Kd7","1. Nf3 Kd7 2. e3 dxe3",
+      "1. e3 dxe3 2. Nf3 Kd7","1. e3 Kd7 2. Nf3 dxe3"].sort());
+  assert.equal(out.records.at(-1)?.confirmed,0);
+});

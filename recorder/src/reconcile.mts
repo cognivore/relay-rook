@@ -54,6 +54,15 @@ export function reconcile(
           visited+=trial.visits;
           if(trial.limited){limited=true;break outer}
           possibilities=trial.routes;
+          // A dropped connection can hide the reply, a capture by this
+          // piece and its immediate recapture. Require the whole exchange
+          // on the same square before revising a previous observation.
+          if(!possibilities.length&&shortest>=3&&capacity.plies>=3&&!observed&&frame[old.to]==="."){
+            const trade=solver.gap(p,frame,3,{...capacity,nodes:capacity.nodes-visited});
+            visited+=trade.visits;
+            if(trade.limited){limited=true;break outer}
+            possibilities=trade.routes.filter(([,take,back])=>take?.from===alt.to&&take.capture&&back?.capture&&back.to===take.to);
+          }
         }
       }
       for(const route of possibilities){

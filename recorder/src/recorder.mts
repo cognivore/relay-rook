@@ -117,6 +117,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
   function attempt(frame:Placement,at:number,previous:Placement|null,priorAt=at){
     const active=state.lines;
     const anchor=current(state);
+    const reconnecting=state.stage==="reconnect";
     const hold=(stage:Stage,note:string,candidates:readonly string[]=[],restore=0)=>{
       if(evidence.at(-1)!==frame)evidence=frozen([...evidence.slice(-15),frame]);
       return set({stage,note,restore,candidates:frozen([...new Set(candidates)].slice(0,16))});
@@ -239,6 +240,27 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       }
     }
     if(next.length)return seen(next,at,"seen");
+    // A delayed rook-only packet cannot move a castled king back two
+    // squares. Leave the castle in place while waiting for fresh evidence.
+    if(active.every(l=>{
+      const last=l.plies.at(-1)?.step;
+      return last?.castle&&frame!==last.before.board&&solver.partial(last.before,frame).some(s=>s.uci===last.uci);
+    }))return hold("moving","A partial castling report arrived after the king landed. Waiting for the next position.");
+    if(state.pendingCastle&&!corrected.length){
+      const finished:Line[]=[];
+      for(const l of active){
+        const last=l.plies.at(-1);
+        if(!last||l.plies.length<=protectedCount)continue;
+        for(const castle of solver.partial(last.step.before,last.step.after.board).filter(m=>m.castle)){
+          for(const reply of solver.direct(castle.after,frame)){
+            const revised=extend(line(l.plies.slice(0,-1),l.penalty),[castle],last.at,"corrected");
+            finished.push(extend(revised,[reply],at,"seen"));
+          }
+        }
+      }
+      if(finished.length>limits.branches)return hold("limit","Too many castling orders fit. Keep the original readings.");
+      if(finished.length)return seen(finished,at,"corrected");
+    }
     if(returnTo===null&&state.possibleEnd.length){
       // The physical board after a same-tag recapture can be indistinguishable
       // from two lifts. A third lift is not evidence against the captures.
@@ -378,7 +400,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     // Check the whole observation before accepting any single disturbed move.
     const changes=differences(anchor.board,frame);
     const arrivals=changes.filter(i=>frame[i]!==".");
-    const tryExactThrough=Math.min(limits.plies,arrivals.length>=3?3:2);
+    const tryExactThrough=Math.min(limits.plies,reconnecting&&arrivals.length>=2?4:arrivals.length>=3?3:2);
     const likely=active.flatMap(l=>landed(end(l),frame,solver).map(s=>extend(l,[s],at,"disturbed")));
     function sameBoard(lines:readonly Line[]){
       return lines.length>0&&lines.length<=limits.branches&&lines.every(l=>end(l).board===end(lines[0]!).board);
@@ -422,11 +444,14 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
           return hold("limit","The gap needs more search than this live budget permits. Preserve the trace. Restore a known board or review the missing moves.");
         for(const route of trial.routes)found.push(extend(l,route,at,"gap",score(route,evidence)));
       }
-      if(depth===2&&remaining>0){
+      // Only revisit a longer exchange when fresh evidence after a
+      // radio break fails to fit a literal three-ply continuation.
+      const trade=reconnecting&&depth===3&&!found.length&&changes.length>=4&&arrivals.length>=2;
+      if((depth===2||trade)&&remaining>0){
         const revisions:Line[]=[];
         let shortest=Infinity;
         for(const l of active){
-          const repair=reconcile(l.plies,frame,protectedCount,solver,{...limits,nodes:remaining,plies:found.length?1:limits.plies});
+          const repair=reconcile(l.plies,frame,protectedCount,solver,{...limits,nodes:remaining,plies:found.length?1:depth});
           remaining-=repair.visited;
           if(repair.limited)return hold("limit","Could not check every repair in time. Continue recording and review the gap.");
           for(const fix of repair.alternatives){
