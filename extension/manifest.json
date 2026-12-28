@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Relay Rook (Chessable Sync)",
-  "version": "0.5.0",
-  "description": "Sync the Chessable board to a Chessnut Move board.",
+  "version": "0.6.0",
+  "description": "Sync Chessable with Chessnut and optionally display local GM3 pieces on the lesson board.",
   "permissions": [
-    "storage"
+    "storage",
+    "scripting"
   ],
   "host_permissions": [
     "http://127.0.0.1/*",
@@ -16,6 +17,12 @@
     "service_worker": "src/background.js"
   },
   "content_scripts": [
+    {
+      "matches": ["https://*.chessable.com/*"],
+      "js": ["src/pieces.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    },
     {
       "matches": [
         "*://*.chessable.com/*"

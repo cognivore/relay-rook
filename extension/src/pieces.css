@@ -1,0 +1,19 @@
+[data-rook-gm3="active"] [data-square] [data-piece] {
+  opacity: 0 !important;
+}
+[data-rook-positioned] {
+  position: relative !important;
+}
+canvas[data-rook-layer] {
+  display: block !important;
+  position: absolute !important;
+  pointer-events: none !important;
+  user-select: none !important;
+  max-width: none !important;
+  max-height: none !important;
+  z-index: 3;
+  border: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  background: transparent !important;
+}

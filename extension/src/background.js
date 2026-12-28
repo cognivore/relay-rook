@@ -1,5 +1,7 @@
 "use strict";
 
+importScripts("renderer.js");
+
 // Relay-rook server endpoints. The server owns rollback detection now;
 // we use its `rollback` flag to lock the physical board until it complies.
 
@@ -115,6 +117,13 @@ async function pollPhysical() {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === "GM3_LOAD" || msg.type === "GM3_STATUS") {
+    rendererRequest(msg.type, sender).then(sendResponse, error => {
+      console.warn("[relay-rook] Could not start the local renderer. Chessable pieces remain visible.", error);
+      sendResponse({ ready: false });
+    });
+    return true;
+  }
   if (sender.tab) chessableTabId = sender.tab.id;
 
   if (!state.enabled && msg.type !== "GET_STATE" && msg.type !== "SET_CONFIG") {

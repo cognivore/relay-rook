@@ -26,6 +26,7 @@ attic/**/__pycache__/
 archive/__pycache__/
 archive/.venv/
 extension/archive/local-config.json
+extension/src/gm3.local.js
 
 # macOS
 .DS_Store

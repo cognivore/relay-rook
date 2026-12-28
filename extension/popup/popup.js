@@ -9,7 +9,42 @@ const statusText = $("status-text");
 const fenDisplay = $("fen-display");
 const apiUrlInput = $("api-url");
 const reconnectBtn = $("reconnect-btn");
-const orientBtns = document.querySelectorAll(".orient-btn");
+const orientBtns = document.querySelectorAll("[data-orient]");
+const chessmenBtns = document.querySelectorAll("[data-chessmen]");
+const chessmenStatus = $("chessmen-status");
+
+async function displayState(retry = false) {
+  const { ready } = await chrome.runtime.sendMessage({ type: "GM3_STATUS" });
+  const { chessmen } = await chrome.storage.local.get({ chessmen: "gm3" });
+  const mode = ready && chessmen === "gm3" ? "gm3" : "native";
+  for (const btn of chessmenBtns) {
+    const active = btn.dataset.chessmen === mode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+    btn.disabled = btn.dataset.chessmen === "gm3" && !ready;
+  }
+  if (!ready) { chessmenStatus.textContent = "Local GM3 renderer missing or out of date."; return; }
+  if (mode !== "gm3") { chessmenStatus.textContent = "Using Chessable pieces."; return; }
+  const [tab] = await chrome.tabs.query({active:true, currentWindow:true, url:"https://*.chessable.com/*"});
+  if (!tab) { chessmenStatus.textContent = "GM3 ready for a Chessable lesson."; return; }
+  try {
+    if (retry) await chrome.scripting.executeScript({
+      target:{tabId:tab.id,allFrames:true}, files:["src/pieces.js"], world:"ISOLATED"
+    });
+    const state = await chrome.tabs.sendMessage(tab.id, {type:"GM3_DISPLAY", retry}, {frameId:0});
+    chessmenStatus.textContent = state.active ? "GM3 active · " + state.count + " pieces" :
+      state.failed ? "GM3 unavailable. Select GM3 to retry." :
+      state.board ? "Waiting for board · " + state.squares + " squares, " + state.pieces + " pieces" :
+      "Waiting for a Chessable board.";
+  } catch {
+    chessmenStatus.textContent = "Select GM3 to attach to this lesson.";
+  }
+}
+
+chessmenBtns.forEach(btn => btn.addEventListener("click", async () => {
+  await chrome.storage.local.set({chessmen:btn.dataset.chessmen});
+  await displayState(true);
+}));
 
 const setStatus = (cls, text) => {
   statusDot.className = "dot " + cls;
@@ -65,5 +100,6 @@ reconnectBtn.addEventListener("click", () => {
 });
 
 fetchState();
-setInterval(fetchState, 2000);
+displayState();
+setInterval(() => { fetchState(); displayState(); }, 2000);
 
