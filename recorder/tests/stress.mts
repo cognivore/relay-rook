@@ -6,13 +6,15 @@ import {settings} from "../src/trace.mts";
 import {decode} from "../src/chessnut.mts";
 import {synthetic} from "../src/examples.mts";
 import {session} from "../src/session.mts";
+import {laboratory} from "../src/lab.mts";
+import {transmit,type Injection} from "../src/faults.mts";
 import {results} from "../src/result.mts";
 import {discrepancies} from "../src/disturbance.mts";
 import {summary} from "../src/metrics.mts";
 import {take} from "./trial.mts";
 
 const root=take(position(initial));
-const modes=Object.freeze(["direct","capture","handoff","missing","offset","pairs","sliding","mixed","variable"] as const);
+const modes=Object.freeze(["direct","capture","handoff","missing","offset","pairs","sliding","mixed","variable","radio","radio-variable"] as const);
 function initialSeed(){
   const arg=process.argv.find(v=>v.startsWith("--seed="))?.slice(7);
   if(arg===undefined)return 0x989311;
@@ -101,7 +103,7 @@ function output(line:readonly Turn[],mode:Mode,n:number){
   const samples:Array<Readonly<{board:Placement;ply:number;landed:boolean}>>=[];
   const send=(board:Placement,ply:number,landed=false)=>samples.push(Object.freeze({board,ply,landed}));
   send(root.board,0);
-  if(mode==="variable")variable(line,noise(seedInput^Math.imul(n+1,0x5bd1e995)),send);
+  if(mode==="variable"||mode==="radio-variable")variable(line,noise(seedInput^Math.imul(n+1,0x5bd1e995)),send);
   else for(const [i,m]of line.entries()){
     const next=line[i+1];
     if(mode==="mixed"&&next){
@@ -161,6 +163,17 @@ function output(line:readonly Turn[],mode:Mode,n:number){
   send(end,line.length);send(end,line.length);
   return Object.freeze(samples);
 }
+function transmission(stream:ReturnType<typeof output>,seed:number){
+  const packets:Injection[]=[];
+  const choose=noise(seed);
+  let at=0;
+  const physical=stream.map((f,index)=>{
+    at+=8+choose(26)+(stream[index-1]?.landed?50+choose(730):0)+(index===stream.length-1?1500:0);
+    return Object.freeze({at,index,board:f.board,visible:true});
+  });
+  transmit(Object.freeze(physical),"storm",seed,3000,{send:e=>packets.push(e)});
+  return Object.freeze(packets);
+}
 const size=process.argv.includes("--long")?120:12;
 const failed=process.argv.includes("--issues");
 const detail=process.argv.find(v=>v.startsWith("--case="))?.slice(7);
@@ -173,27 +186,44 @@ const issued=selection?await tournament(selection,focus):null;
 const corpus:readonly Match[]=issued?.games??games(focus!==undefined?focus+1:size);
 const records=[];
 for(const mode of modes){
+  const radio=mode==="radio"||mode==="radio-variable";
+  if(process.argv.includes("--radio")&&!radio)continue;
+  let dropped=0,stale=0,cuts=0,rejected=0;
   let plies=0,landings=0,correctNow=0,wrongCommitted=0,exact=0,retained=0,bad=0,late=0,estimate=0;
   let signedExact=0,signedWrong=0,flagged=0,wrongUnmarked=0,unmarkedShort=0;
   const faults:Readonly<{game:number;ply:number;at:number;phase:"read"|"sign"|"final"|"short"}>[]=[];
   const times:number[]=[];
   for(const {id:n,line,result}of corpus){
     if(detail&&detail!==mode&&detail!==mode+":"+n)continue;
-    const s=session(settings(root)),truth=line.map(m=>m.uci);
+    const lab=radio?laboratory(settings(root)):null;
+    const s=lab?.session()??session(settings(root)),truth=line.map(m=>m.uci);
     let warned=false,tracked=false;
     plies+=truth.length;
     const stream=output(line,mode,n);
     let at=0;
     const wait=noise(seedInput+31*n);
-    for(const [i,f]of stream.entries()){
-      at+=mode==="variable"?8+wait(26)+(stream[i-1]?.landed?50+wait(730):0):12;
-      if(i===stream.length-1)at+=1500;
+    const air=lab?transmission(stream,seedInput^Math.imul(n+1,0x1020305)):null;
+    for(let i=0;i<(air??stream).length;i++){
+      const event=air?.[i],f=stream[event?.index??i]!;
+      if(event)at=event.at;
+      else{
+        at+=mode==="variable"?8+wait(26)+(stream[i-1]?.landed?50+wait(730):0):12;
+        if(i===stream.length-1)at+=1500;
+      }
       const packet=mode==="variable"?synthetic(f.board):undefined;
       const begin=performance.now();
       const board=packet?take(decode(packet)).board:f.board;
-      const status=take(s.sample(board,at,"simulation"));
+      const call=lab&&event?lab.inject(event):null;
+      if(call&&event?.action!=="data"){
+        assert.equal(call.outcome,event?.action==="stale"?"stale":event?.action==="drop"?"dropped":
+          event?.action==="restart"||event?.action==="lost"?"accepted":"rejected");
+        continue;
+      }
+      if(call)assert.equal(call.outcome,"accepted");
+      const status=call?.status??take(s.sample(board,at,"simulation"));
       times.push(performance.now()-begin);
-      assert.equal(board,f.board);
+      assert.equal(status.latest,f.board);
+      if(event&&air?.[i-1]?.action==="data"&&event.index===air[i-1]?.index)continue;
       const v=status.game;
       if(detail&&detail!==mode){
         const truthBoard=line[f.ply-1]?.after??root.board;
@@ -227,6 +257,12 @@ for(const mode of modes){
         }
       }
     }
+    if(lab){
+      const counts=lab.counts();
+      assert.equal(counts.stale,1);assert.equal(counts.faults,0);
+      assert.equal(s.view().rejected,3);assert.equal(s.view().cuts,1);
+      dropped+=counts.dropped;stale+=counts.stale;rejected+=s.view().rejected;cuts+=s.view().cuts;
+    }
     const v=s.view().game;
     const fits=[...v.lines,...v.possibleEnd].some(l=>l.plies.length===truth.length&&l.plies.every((p,i)=>p.step.uci===truth[i]));
     if(fits)retained++;
@@ -249,6 +285,11 @@ for(const mode of modes){
     const centre=final.replace(/[kK]/g,".").split("");
     centre[white]="K";centre[black]="k";
     let clock=v.at;
+    function finish(board:Placement,at:number,action:"tick"|"data"="data"){
+      if(!lab)return take(action==="tick"?s.advance(at):s.sample(board,at,"simulation"));
+      const out=lab.inject(Object.freeze({action,at,index:stream.length,board,visible:true,why:""}));
+      assert.equal(out.outcome,"accepted");return out.status;
+    }
     if(issued){
       const first=n%4<2?"K":"k",other=first==="K"?"k":"K";
       const one=change(final,final.indexOf(first));
@@ -257,13 +298,14 @@ for(const mode of modes){
       const readings=n%3===0?[one,both,change(both,place,first)]:
         n%3===1?[one,change(one,place,first),change(both,place,first)]:[];
       for(const b of readings){
-        const next=take(s.sample(take(decode(synthetic(b))).board,clock+=60,"simulation")).game;
+        const next=finish(take(decode(synthetic(b))).board,clock+=60).game;
         if(focus!==undefined)console.log("Arrange",next.stage,next.common,next.confirmed,next.lines[0]!.plies.at(-1)?.step.uci,next.note);
       }
     }
-    const placed=take(s.sample(take(cells(centre.join(""))),clock+12,"simulation"));
-    assert.equal(take(s.advance(placed.at+2999)).decision,null);
-    const signed=take(s.advance(placed.at+3000));
+    const gesture=take(cells(centre.join("")));
+    const placed=finish(gesture,clock+12);
+    assert.equal(finish(gesture,placed.at+2999,"tick").decision,null);
+    const signed=finish(gesture,placed.at+3000,"tick");
     assert.equal(signed.decision?.result,result);
     assert.equal(signed.signature?.heldMs,3000);
     if(signed.signature?.incomplete)flagged++;
@@ -289,6 +331,6 @@ for(const mode of modes){
   const t=summary(times)!;
   const fixed=(x:number)=>Number(x.toFixed(4));
   records.push({mode,games:focus===undefined?corpus.length:1,plies,landings,correctNow,wrongCommitted,exact,retained,bad,late,estimate,
-    signedExact,signedWrong,flagged,wrongUnmarked,unmarkedShort,faults,reports:times.length,p50:fixed(t.p50),p95:fixed(t.p95),p99:fixed(t.p99),max:fixed(t.maximum)});
+    signedExact,signedWrong,flagged,wrongUnmarked,unmarkedShort,faults,dropped,stale,cuts,rejected,reports:times.length,p50:fixed(t.p50),p95:fixed(t.p95),p99:fixed(t.p99),max:fixed(t.maximum)});
 }
 console.log(JSON.stringify({seed:seedInput,node:process.version,source:issued?.source,records},null,2));

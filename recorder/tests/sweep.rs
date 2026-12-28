@@ -17,7 +17,20 @@ enum Scope {
     Blitz2025,
 }
 
-fn trial(folder: &Path, seed: u32, scope: Scope, index: u32, workers: u32) -> io::Result<()> {
+#[derive(Clone, Copy)]
+enum Patterns {
+    All,
+    Radio,
+}
+
+fn trial(
+    folder: &Path,
+    seed: u32,
+    scope: Scope,
+    index: u32,
+    workers: u32,
+    patterns: Patterns,
+) -> io::Result<()> {
     let path = folder.join(format!("{seed}.json.partial"));
     let mut node = Command::new("node");
     node.args(["--max-old-space-size=512", "tests/stress.mts"])
@@ -40,6 +53,9 @@ fn trial(folder: &Path, seed: u32, scope: Scope, index: u32, workers: u32) -> io
                 .arg(format!("--split={index}/{workers}"));
         }
     }
+    if matches!(patterns, Patterns::Radio) {
+        node.arg("--radio");
+    }
     let status = node
         .stdin(Stdio::null())
         .stdout(File::create_new(&path)?)
@@ -54,14 +70,18 @@ fn trial(folder: &Path, seed: u32, scope: Scope, index: u32, workers: u32) -> io
 }
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let scope = match args.as_slice() {
+    let (input, patterns) = match args.as_slice() {
+        [base @ .., mode] if mode == "--radio" => (base, Patterns::Radio),
+        other => (other, Patterns::All),
+    };
+    let scope = match input {
         [_, _] => Scope::Short,
         [_, _, mode] if mode == "--long" => Scope::Long,
-        [_, _, mode] if mode == "--variable" => Scope::Variable,
+        [_, _, mode] if mode == "--variable" && matches!(patterns, Patterns::All) => Scope::Variable,
         [_, _, mode] if mode == "--blitz=2024" => Scope::Blitz2024,
         [_, _, mode] if mode == "--blitz=2025" => Scope::Blitz2025,
         _ => return Err(Error::other(
-            "Use rust-script tests/sweep.rs FIRST_SEED WORKERS [--long|--variable|--blitz=2024|--blitz=2025] in the recorder package.",
+            "Use rust-script tests/sweep.rs FIRST_SEED WORKERS [--long|--blitz=2024|--blitz=2025] [--radio] or use --variable alone in the recorder package.",
         )),
     };
     let first = args[0].parse::<u32>().map_err(|e| {
@@ -91,7 +111,7 @@ fn main() -> io::Result<()> {
             let seed = first.wrapping_add(i.wrapping_mul(0x9e3779b1));
             let dir = &folder;
             match thread::Builder::new()
-                .spawn_scoped(pool, move || trial(dir, seed, scope, i, workers))
+                .spawn_scoped(pool, move || trial(dir, seed, scope, i, workers, patterns))
             {
                 Ok(job) => pending.push((seed, job)),
                 Err(e) => issues.push(format!("Could not start seed {seed}. {e}")),
