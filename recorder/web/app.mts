@@ -237,7 +237,11 @@ function chooseDevice(slot:number,pro:boolean,strength:number){
 let nativeCheck:ReturnType<typeof table>|undefined,earlyTickChecked=false;
 function ingest(msg:Message){
   if(msg.kind==="ready"){
+    // The native check cycles through every camera and ends in 2D. Only
+    // a real session may read, follow or save the player's board view.
     if(msg.test)nativeCheck=table(defaults);
+    else screen.connectPreferences();
+    draw();
     return;
   }
   if(nativeCheck){
@@ -455,7 +459,7 @@ function setup(){
   });
   window.addEventListener("error",()=>alertUser("An app error interrupted this action. Keep the trace and reopen the app."));
   window.addEventListener("unhandledrejection",()=>alertUser("An operation did not finish. Preserve the trace and retry."));
-  channel.open();draw();
+  channel.open();
 }
 
 async function selfTest(){

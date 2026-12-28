@@ -23,10 +23,9 @@ export function display(find:(id:string)=>HTMLElement) {
   if(!(camera instanceof HTMLSelectElement))throw new Error("The camera view menu is missing. Reopen a complete app package.");
   const lens=camera;
   const gm3:Renderer|undefined=window.customElements?.get("gm3-board");
-  const enabled=!!gm3,prefs=gm3?.siteView?.();
-  if(prefs)lens.value=prefs.value.pose.projection;
-  let flipped=prefs?.value.bottom==="black";
-  let solid=enabled&&!prefs?.value.flat,rotating=false,revision=0;
+  const enabled=!!gm3;
+  let prefs:Preferences|undefined;
+  let flipped=false,solid=enabled,rotating=false,revision=0;
   let surface:Model|undefined,selected:Square|undefined;
   let position:Placement|undefined,options:Style=Object.freeze({});
   const pressed=(id:string,value:boolean)=>find(id).setAttribute("aria-pressed",String(value));
@@ -105,14 +104,22 @@ export function display(find:(id:string)=>HTMLElement) {
   lens.onchange=()=>{if(surface){paint();prefs?.flush()}};
   find("rotate").onclick=()=>{if(surface){rotating=!rotating;if(!rotating)prefs?.flush();paint()}};
   find("homeView").onclick=()=>{surface?.setAttribute("reset",String(++revision));prefs?.flush();rotating=false;paint()};
-  prefs?.listen(next=>{
+  function adopt(next:Saved){
     flipped=next.bottom==="black";solid=enabled&&!next.flat;rotating=false;
     lens.value=next.pose.projection;
-    surface?.setCamera?.(next.pose);paint();
-  },()=>{
-    find("boardFailure").textContent="View settings apply only in this window. Recording continues. Allow storage to save this view.";
-    find("boardFailure").hidden=false;
-  });
+    surface?.setCamera?.(next.pose);
+    if(position)paint();
+  }
+  function connectPreferences(){
+    if(prefs)return;
+    prefs=gm3?.siteView?.();
+    if(!prefs)return;
+    adopt(prefs.value);
+    prefs.listen(adopt,()=>{
+      find("boardFailure").textContent="View settings apply only in this window. Recording continues. Allow storage to save this view.";
+      find("boardFailure").hidden=false;
+    });
+  }
   function flip(){
     if(!position)return;
     flipped=!flipped;prefs?.save({bottom:flipped?"black":"white"});paint();
@@ -125,5 +132,5 @@ export function display(find:(id:string)=>HTMLElement) {
     }
     position=board;options=Object.freeze({...style,...(style.mark?{mark:Object.freeze([...style.mark])}:{})});paint();
   }
-  return Object.freeze({render,flip});
+  return Object.freeze({render,flip,connectPreferences});
 }

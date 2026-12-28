@@ -81,7 +81,7 @@ function moves(line:readonly Ply[],confirmed:number){
 }
 export type Screen=Readonly<{playback:boolean;example:boolean;status:string;connected:boolean;clock:number;bench:boolean;allowResume:boolean}>;
 export function view(){
-  const {render:board,flip}=display(el);
+  const {render:board,flip,connectPreferences}=display(el);
   let raw=false,previous="",drawn:Session|undefined,revision=-1,previousBoard:Placement|null=null;
   function render(s:Session,x:Screen,choose:(i:number)=>void){
     const status=s.view(),v=status.game,line=v.lines[0]!.plies,p=current(v);
@@ -181,5 +181,5 @@ export function view(){
   function inspect(position:Placement,mark:number|undefined){
     board(position,{mark:mark===undefined?[]:[mark]});
   }
-  return Object.freeze({render,locate,inspect,toggle:flip,mode:(isRaw:boolean)=>{raw=isRaw}});
+  return Object.freeze({render,locate,inspect,connectPreferences,toggle:flip,mode:(isRaw:boolean)=>{raw=isRaw}});
 }

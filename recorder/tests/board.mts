@@ -11,7 +11,8 @@ const browser=await chromium.launch({
   headless:true,args:["--use-angle=swiftshader","--enable-unsafe-swiftshader"]
 });
 try{
-  const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+  const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+  const page=await context.newPage();
   const errors:string[]=[],external:string[]=[];
   page.on("pageerror",e=>errors.push(e.message));
   page.on("request",r=>{if(!r.url().startsWith(new URL(".",url).href))external.push("unexpected resource")});
@@ -92,6 +93,27 @@ try{
   assert.equal(await model.getAttribute("position"),final);
   await page.click("#flat");
   await page.reload();await page.waitForSelector("#board svg");await flat();
+  // Simulate the packaged smoke test in the same storage partition as
+  // a player who last chose 2D. Its camera and view changes stay local.
+  const savedView=()=>page.evaluate(()=>localStorage.getItem("gm3:board:v1"));
+  const beforeCheck=await savedView();
+  assert.ok(beforeCheck);
+  const trial=await context.newPage();
+  trial.on("pageerror",e=>errors.push(e.message));
+  await trial.addInitScript(v=>{
+    window.RookNative={postMessage(raw){
+      if(JSON.parse(raw).op==="hello")
+        window.rookReceive?.(JSON.stringify({v,kind:"ready",run:0,at:0,test:true}));
+    }};
+  },protocol);
+  await trial.goto(url);
+  await trial.waitForSelector("#board svg,gm3-board[ready]");
+  assert.equal(await trial.locator("gm3-board[ready]").count(),1,"The native self-test inherited the saved flat board.");
+  await trial.selectOption("#projection","isometric");
+  await trial.click("#flip");await trial.click("#flat");
+  await trial.close();
+  assert.equal(await savedView(),beforeCheck,"Self-test controls changed the player's saved camera.");
+  await flat();
   await solid();
   assert.equal(await model.getAttribute("orientation"),"black");
   assert.deepEqual(await pose(),saved);
