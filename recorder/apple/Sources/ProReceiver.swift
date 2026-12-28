@@ -26,8 +26,16 @@ final class ProReceiver: NSObject, @preconcurrency CBCentralManagerDelegate, @pr
     private let write = CBUUID(string: RookWire.writeID)
 
     init(emit: @escaping (Report) -> Void) { self.emit = emit }
-    func start() {
+    private var requested: UUID?
+    var resumable: UUID? {
+        switch phase {
+        case .online, .retrying, .connecting: active?.identifier
+        default: nil
+        }
+    }
+    func start(resuming id: UUID? = nil) {
         guard manager == nil else { return }
+        requested = id
         manager = CBCentralManager(delegate: self, queue: .main,
             options: [CBCentralManagerOptionShowPowerAlertKey: false])
     }
@@ -55,6 +63,7 @@ final class ProReceiver: NSObject, @preconcurrency CBCentralManagerDelegate, @pr
         clear()
         let central = manager
         manager = nil
+        requested = nil
         central?.delegate = nil
         central?.stopScan()
         if let device = active {
@@ -71,6 +80,14 @@ final class ProReceiver: NSObject, @preconcurrency CBCentralManagerDelegate, @pr
         switch central.state {
         case .poweredOn:
             guard phase == .stopped else { return }
+            if let target = requested {
+                requested = nil
+                guard let board = central.retrievePeripherals(withIdentifiers: [target]).first,
+                      board.identifier == target else { close(.notfound); return }
+                active = board
+                connect()
+                return
+            }
             change(.searching)
             central.scanForPeripherals(withServices: nil,
                 options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])

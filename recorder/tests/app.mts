@@ -57,7 +57,7 @@ try{
   assert.match(await page.innerText("#signed"),/3\.00 s/i);
   await page.click("#back");
   await page.click("#connect");
-  await host(page,[{kind:"state",state:"searching"},{kind:"choice",slot:0,strength:-30,pro:true}]);
+  await host(page,[{kind:"state",state:"searching",at:0},{kind:"choice",slot:0,strength:-30,pro:true}]);
   await page.click("#choices button");
   assert.deepEqual((await readCalls(page)).map(x=>x.op),["hello","stop","scan","connect"]);
   const fixture=lesson("bishop").trace;
@@ -71,6 +71,7 @@ try{
   await page.click("#pgn");
   assert.match((await readCalls(page)).at(-1)?.contents??"",/Bc4/);
   await page.click("#trace");const exported=(await readCalls(page)).at(-1)?.contents??"";
+  assert.match(exported,/"at":100,/);
   assert.match(exported,/pro36/);assert.doesNotMatch(exported,/strength|address|synthetic/i);
   await host(page,[{kind:"state",state:"lost",at:900}],0);
   assert.equal(await page.innerText("#connectLabel"),"Disconnect");

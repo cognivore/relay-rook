@@ -32,7 +32,7 @@ const messages:Partial<Record<Phase,string>>=Object.freeze({
   unavailable:"Bluetooth is unavailable here. Turn it on and use the installed app. You can still replay games.",
   failed:"The Pro did not finish connecting. Keep the board nearby, close other board apps and try again.",
   overload:"Too many Bluetooth reports were waiting. The trace retains accepted readings. Reconnect and check the score.",
-  paused:"Recording paused while the app was away. Reconnect to continue the same game."
+  paused:"Recording paused. The hold has stopped. If the same board cannot reconnect, use Connect Pro."
 });
 let page="game",phase:Phase="stopped",clockBase=0,clock=0,dirty=0;
 let writeFault=false,activeWrite:Promise<void>|undefined;
@@ -156,6 +156,8 @@ function observe(input:Parameters<typeof desk.offer>[0],at:number){
   }
   if(old!==live()){
     save(old);manualTicket=null;slipTicket=null;
+    if(dialog("slip").open)dialog("slip").close();
+    if(dialog("confirm").open)dialog("confirm").close();
     notice("Previous game stored separately. Recording the new game.");
   }
   if(result.value.events!==events||old!==live())save(live());
@@ -210,7 +212,7 @@ function ingest(msg:Message){
   clock=clockBase+msg.at;
   if(msg.kind==="state"){
     phase=msg.state;
-    if(phase==="online")show("alert",false);
+    if(phase==="online"&&!writeFault)show("alert",false);
     if(!["searching","connecting","online"].includes(phase)){
       if(testing&&probe)probe=requireValue(bench(probe,null,clock));
       else if(desk.connected())observe({kind:"disconnect"},clock);

@@ -56,6 +56,8 @@ public final class ScoreActivity extends Activity {
     private int run, inFlight, awaiting = -1;
     private WebView browser;
     private ProReceiver radio;
+    private ProReceiver.Resume returnTo;
+    private long generation;
     private ValueCallback<Uri[]> reader;
     private Envelope.Export destination;
 
@@ -184,7 +186,7 @@ public final class ScoreActivity extends Activity {
             closeBoard();
             run = request.run();
             if (away) { status(Phase.paused, null); return; }
-            if (allowed()) begin();
+            if (allowed()) begin(null);
             else {
                 awaiting = run;
                 requestPermissions(new String[]{SCAN, CONNECT}, NEARBY);
@@ -222,15 +224,16 @@ public final class ScoreActivity extends Activity {
         super.onRequestPermissionsResult(code, permissions, results);
         if (code == NEARBY && awaiting == run && !away && !destroyed && !failed) {
             awaiting = -1;
-            if (allowed()) begin(); else status(Phase.permission, null);
+            if (allowed()) begin(null); else status(Phase.permission, null);
         }
     }
 
-    private void begin() {
+    private void begin(ProReceiver.Resume target) {
+        long epoch = ++generation;
         int id = run;
         radio = new ProReceiver(this, new ProReceiver.Events() {
             private boolean active() {
-                if (radio == null || id != run || away || destroyed || failed) return false;
+                if (radio == null || epoch != generation || id != run || away || destroyed || failed) return false;
                 if (inFlight < 128) return true;
                 status(Phase.overload, null);
                 return false;
@@ -248,7 +251,7 @@ public final class ScoreActivity extends Activity {
                 if (active()) post(SystemClock.elapsedRealtime(), "tick");
             }
         });
-        radio.start();
+        radio.start(target);
     }
 
     private void status(Phase phase, Integer code) {
@@ -262,6 +265,7 @@ public final class ScoreActivity extends Activity {
 
     private void closeBoard() {
         awaiting = -1;
+        returnTo = null;
         ProReceiver old = radio;
         radio = null;
         if (old != null) old.close();
@@ -346,10 +350,26 @@ public final class ScoreActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         away = false;
+        ProReceiver.Resume target = returnTo;
+        returnTo = null;
+        if (radio != null && !destroyed && !failed && ready) {
+            if (allowed()) radio.resume();
+            else status(Phase.permission, null);
+        } else if (target != null && !destroyed && !failed && ready) {
+            if (allowed()) begin(target);
+            else status(Phase.permission, null);
+        }
     }
     @Override protected void onStop() {
         away = true;
-        if (radio != null || awaiting >= 0) status(Phase.paused, null);
+        if (radio != null && radio.suspend()) {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            post(SystemClock.elapsedRealtime(), "state", "state", Phase.paused.name());
+        } else if (radio != null || awaiting >= 0) {
+            ProReceiver.Resume target = radio == null ? null : radio.resumable();
+            status(Phase.paused, null);
+            if (!failed && !destroyed) returnTo = target;
+        }
         super.onStop();
     }
     @Override protected void onDestroy() {

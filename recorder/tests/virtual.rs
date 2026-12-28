@@ -180,7 +180,8 @@ fn verify_interrupted(away: bool) -> Result<()> {
     if away {
         CLIENT.launch(APP, false, false)?;
     }
-    let rows = wait_for("the interrupted game", |s| s == "10 reports")?;
+    let expected = if away { "11 reports" } else { "10 reports" };
+    let rows = wait_for("the interrupted game", |s| s == expected)?;
     ensure!(
         !rows.iter().any(|r| r.label.starts_with("SIGNED")
             || r.label == "Result recorded"
@@ -188,11 +189,17 @@ fn verify_interrupted(away: bool) -> Result<()> {
         "A broken hold signed the game or continued counting."
     );
     ensure!(
-        rows.iter().any(|r| r.label == "PAUSED"
-            || r.label.contains("disconnected")
-            || r.label.contains("finish connecting")
-            || r.label == "LINK LOST"),
-        "The radio interruption was not visible."
+        if away {
+            rows.iter().any(|r| r.label == "CONNECTED")
+        } else {
+            rows.iter().any(|r| {
+                r.label == "PAUSED"
+                    || r.label.contains("disconnected")
+                    || r.label.contains("finish connecting")
+                    || r.label == "LINK LOST"
+            })
+        },
+        "Expected a visible loss or a fresh automatic connection on foreground return."
     );
     press("Archive", |s| s == "Archive")?;
     let state = wait_for("an open six-ply score", |s| {
@@ -205,6 +212,9 @@ fn verify_interrupted(away: bool) -> Result<()> {
             .is_some_and(|i| i.label.ends_with(" Open")),
         "The latest archive row should be open after the interruption."
     );
+    if away {
+        press("Disconnect", |s| s == "Disconnect")?;
+    }
     println!("The six-ply score stayed open after the hold was interrupted.");
     Ok(())
 }

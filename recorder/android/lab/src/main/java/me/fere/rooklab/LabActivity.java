@@ -80,6 +80,7 @@ public final class LabActivity extends Activity {
     private TextView status;
     private String oldName;
     private int game, frame;
+    private boolean resuming;
     private static UUID uuid(String end) {
         return UUID.fromString("1b7e82" + end + "-2877-41c3-b46e-cf057c562023");
     }
@@ -137,14 +138,17 @@ public final class LabActivity extends Activity {
 
     private void push() {
         if (halt || !sending || peer == null) return;
-        byte[] payload = Base64.decode(GAMES.get(game).get(frame), Base64.NO_WRAP);
+        byte[] payload = Base64.decode(resuming ? REPLY : GAMES.get(game).get(frame), Base64.NO_WRAP);
         int result = server.notifyCharacteristicChanged(peer, positions, false, payload);
         if (result != BluetoothStatusCodes.SUCCESS) fail("Notification request code " + result);
     }
     private void completeFrame(int code) {
         if (halt || !sending || peer == null) return;
         if (code != BluetoothGatt.GATT_SUCCESS) { fail("Delivery status " + code); return; }
-        if (++frame < GAMES.get(game).size()) {
+        if (resuming) {
+            sending = false;
+            report("Fresh six-ply position sent to returning client.");
+        } else if (++frame < GAMES.get(game).size()) {
             main.postDelayed(this::push, 30);
         } else {
             report("Game " + (game + 1) + " sent. Holding the result without packets.");
@@ -178,6 +182,12 @@ public final class LabActivity extends Activity {
                     peer = device;
                     report("Virtual link established");
                 } else if (state == BluetoothProfile.STATE_DISCONNECTED && device.equals(peer)) {
+                    if (interrupt && frame == GAMES.get(game).size()) {
+                        peer = null;
+                        subscribed = false;
+                        report("Ready for the same client to return.");
+                        return;
+                    }
                     report("Virtual link closed");
                     close();
                 }
@@ -209,6 +219,7 @@ public final class LabActivity extends Activity {
                 if (reply) server.sendResponse(device, id, accepted ? BluetoothGatt.GATT_SUCCESS :
                     BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, offset, new byte[0]);
                 if (!accepted) { fail("Unexpected command or missing subscription."); return; }
+                resuming = interrupt && frame == GAMES.get(game).size();
                 sending = true;
                 report("Position reporting enabled");
                 main.postDelayed(LabActivity.this::push, 300);

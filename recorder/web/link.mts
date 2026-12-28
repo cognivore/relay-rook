@@ -11,7 +11,7 @@ declare global{
 }
 export function link(deliver:(msg:Message)=>void,problem:(info:string)=>void){
   const host=window.webkit?.messageHandlers?.rook??window.RookNative;
-  let run=0,seq=0,disposed=false,zero=0,latest=0,ready=false;
+  let run=0,seq=0,disposed=false,zero=0,latest=-1,ready=false;
   const pending=new Set<number>();
   let release=()=>{};
   function send(command:Request){
@@ -21,7 +21,7 @@ export function link(deliver:(msg:Message)=>void,problem:(info:string)=>void){
   function stop(){
     if(disposed)return;
     const last=run;
-    run++;zero=0;latest=0;
+    run++;zero=0;latest=-1;
     release();
     host?.postMessage(JSON.stringify({v:protocol,run:last,op:"stop"}));
   }
@@ -40,7 +40,7 @@ export function link(deliver:(msg:Message)=>void,problem:(info:string)=>void){
     if(msg.at<latest){
       stop();problem("The Bluetooth event clock ran backwards. Your last score is intact. Reconnect to keep recording.");return;
     }
-    if(!latest)zero=msg.at;
+    if(latest<0)zero=msg.at;
     latest=msg.at;
     deliver(Object.freeze({...msg,at:latest-zero}));
   }
@@ -60,7 +60,11 @@ export function link(deliver:(msg:Message)=>void,problem:(info:string)=>void){
       const copy=new Uint8Array(view.buffer,view.byteOffset,view.byteLength);
       wire({kind:"data",data:btoa(String.fromCharCode(...copy))});
     };
-    const disconnected=()=>{releaseBrowser();emit("lost")};
+    const disconnected=()=>{
+      releaseBrowser();
+      if(id!==run)return;
+      emit("lost");run++;
+    };
     function releaseBrowser(){
       clearInterval(clock);clearTimeout(timeout);
       sub?.removeEventListener("characteristicvaluechanged",packet);

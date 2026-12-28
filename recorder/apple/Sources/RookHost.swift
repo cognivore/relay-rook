@@ -11,6 +11,8 @@ final class RookHost: NSObject, ObservableObject, WKNavigationDelegate, WKScript
     private var run = 0
     private var outstanding = 0
     private var receiver: ProReceiver?
+    private var generation = UUID()
+    private var returnTo: UUID?
     private let files = Documents()
     private let test = ProcessInfo.processInfo.arguments.contains("--selftest")
     private let log = Logger(subsystem: "me.fere.rookscore", category: "host")
@@ -100,12 +102,7 @@ final class RookHost: NSObject, ObservableObject, WKNavigationDelegate, WKScript
             cancel()
             run = request.run
             guard foreground else { report(.state(.paused, nil)); return }
-            let radio = ProReceiver { [weak self] report in
-                guard let self, self.run == request.run, self.receiver != nil else { return }
-                self.report(report)
-            }
-            receiver = radio
-            radio.start()
+            begin()
         case .connect(let slot):
             if request.run == run && foreground { receiver?.choose(slot) }
         case .stop:
@@ -116,6 +113,17 @@ final class RookHost: NSObject, ObservableObject, WKNavigationDelegate, WKScript
                 self?.post(["kind": "saved", "reference": request.id, "outcome": result.rawValue])
             }
         }
+    }
+
+    private func begin(resuming id: UUID? = nil) {
+        let epoch = UUID()
+        generation = epoch
+        let radio = ProReceiver { [weak self] report in
+            guard let self, self.generation == epoch, self.receiver != nil, self.foreground else { return }
+            self.report(report)
+        }
+        receiver = radio
+        radio.start(resuming: id)
     }
 
     private func post(_ fields: [String: Any], at: Int? = nil) {
@@ -174,6 +182,7 @@ final class RookHost: NSObject, ObservableObject, WKNavigationDelegate, WKScript
         #endif
     }
     private func cancel() {
+        returnTo = nil
         let old = receiver
         receiver = nil
         old?.close()
@@ -181,9 +190,19 @@ final class RookHost: NSObject, ObservableObject, WKNavigationDelegate, WKScript
     }
     func pause() {
         foreground = false
-        if receiver != nil { report(.state(.paused, nil)) }
+        if let receiver {
+            let target = receiver.resumable
+            report(.state(.paused, nil))
+            if message == nil { returnTo = target }
+        }
     }
-    func resume() { foreground = true }
+    func resume() {
+        foreground = true
+        if let target = returnTo, message == nil, receiver == nil, browser != nil {
+            returnTo = nil
+            begin(resuming: target)
+        }
+    }
     func unmount() {
         watchdog?.cancel()
         cancel()

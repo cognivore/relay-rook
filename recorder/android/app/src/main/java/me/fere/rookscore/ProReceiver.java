@@ -35,7 +35,7 @@ final class ProReceiver extends BluetoothGattCallback {
         void tick();
     }
 
-    private enum Step { OFF, SCANNING, LINK, MTU, SERVICES, SUBSCRIPTION, ENABLE, RECEIVING, RETRY }
+    private enum Step { OFF, SCANNING, LINK, MTU, SERVICES, SUBSCRIPTION, ENABLE, RECEIVING, RETRY, SUSPENDED }
     private static final UUID SERVICE = UUID.fromString(RookWire.service);
     private static final UUID NOTIFY = UUID.fromString(RookWire.notifyID);
     private static final UUID CONTROL = UUID.fromString(RookWire.command);
@@ -91,12 +91,58 @@ final class ProReceiver extends BluetoothGattCallback {
         }
     };
 
-    void start() {
+    // Keep the selected GATT link briefly during a screen change. Ignore
+    // notifications and never advance the result clock until a fresh report.
+    boolean suspend() {
+        if (step != Step.RECEIVING || current == null) return false;
+        step = Step.SUSPENDED;
+        ui.removeCallbacks(clock);
+        ui.postDelayed(release, 60_000);
+        return true;
+    }
+
+    private final Runnable release = () -> {
+        if (step == Step.SUSPENDED) clearLink();
+    };
+
+    void resume() {
+        if (step != Step.SUSPENDED) return;
+        ui.removeCallbacks(release);
+        if (current == null) {
+            connect();
+            return;
+        }
+        guarded(() -> {
+            step = Step.ENABLE;
+            events.state(Phase.connecting, null);
+            if (step != Step.ENABLE) return;
+            if (!enable(current)) { finish(Phase.failed, null); return; }
+            ui.postDelayed(deadline, 14_000);
+        });
+    }
+
+    // Only the user-selected peer may be resumed, within this Activity.
+    static final class Resume {
+        private final BluetoothDevice board;
+        private Resume(BluetoothDevice board) { this.board = board; }
+    }
+
+    Resume resumable() {
+        return chosen != null && (step == Step.RECEIVING || step == Step.RETRY || step == Step.LINK)
+            ? new Resume(chosen) : null;
+    }
+
+    void start(Resume resume) {
         if (step != Step.OFF) return;
         guarded(() -> {
             BluetoothManager manager = context.getSystemService(BluetoothManager.class);
             BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
             if (adapter == null || !adapter.isEnabled()) { finish(Phase.unavailable, null); return; }
+            if (resume != null) {
+                chosen = resume.board;
+                connect();
+                return;
+            }
             scanner = adapter.getBluetoothLeScanner();
             if (scanner == null) { finish(Phase.unavailable, null); return; }
             step = Step.SCANNING;
@@ -178,6 +224,7 @@ final class ProReceiver extends BluetoothGattCallback {
         if (g != current) return;
         if (state == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
             clearLink();
+            if (step == Step.SUSPENDED) return;
             if (retries >= 3) { finish(Phase.lost, status); return; }
             step = Step.RETRY;
             events.state(Phase.retrying, status);
