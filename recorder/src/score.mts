@@ -1,0 +1,64 @@
+import {Chess} from "chess.js";
+import {initial,type Position} from "./board.mts";
+import type {Ply,View} from "./recorder.mts";
+
+const draw="1/2-1/2";
+const automaticCache=new Map<string,boolean>();
+function dead(end:Position){
+  const known=automaticCache.get(end.fen);
+  if(known!==undefined)return known;
+  const g=new Chess(end.fen),done=g.isStalemate()||g.isInsufficientMaterial();
+  if(automaticCache.size>256)automaticCache.clear();
+  automaticCache.set(end.fen,done);return done;
+}
+const key=(fen:string)=>fen.slice(0,fen.lastIndexOf(" ",fen.lastIndexOf(" ")-1));
+export function outcome(start:Position,line:readonly Ply[]){
+  const last=line.at(-1)?.step,end=last?.after??start;
+  if(last?.san.endsWith("#")||(!last&&new Chess(end.fen).isCheckmate()))return end.turn==="w"?"0-1":"1-0";
+  if(dead(end)||Number(end.fen.split(" ")[4])>=150)return draw;
+  if(line.length>=16){
+    const id=key(end.fen);
+    let same=Number(key(start.fen)===id);
+    for(const m of line)if(key(m.step.after.fen)===id&&++same>=5)return draw;
+  }
+  return "*";
+}
+export function notation(plies:readonly Ply[],marked=false){
+  const tokens:string[]=[];
+  for(const [i,p] of plies.entries()){
+    const step=p.step;
+    if(step.before.turn==="w")tokens.push(step.before.number+".");
+    else if(i===0)tokens.push(step.before.number+"...");
+    tokens.push(step.san);
+    if(marked&&p.origin!=="seen"){
+      tokens.push(p.origin==="gap"?"{inferred from later board}":p.origin==="overlap"?"{overlapping lift}":
+        p.origin==="selected"?"{reviewed by operator}":"{revised from later report}");
+    }
+  }
+  return tokens.join(" ");
+}
+export type Players=Readonly<{white:string;black:string;date:string;event:string}>;
+export const anonymous:Players=Object.freeze({white:"?",black:"?",date:"????.??.??",event:"Chessnut Pro"});
+const tag=(s:string)=>s.replace(/[\p{C}\p{Zl}\p{Zp}]/gu," ").trim().slice(0,80).replace(/\\/g,"\\\\").replace(/"/g,'\\"')||"?";
+const wrap=(s:string)=>{
+  let result="",column=0;
+  for(const token of s.split(/(\{[^}]*\}|\S+)/g)){
+    const word=token.trim();
+    if(!word)continue;
+    if(column&&column+word.length>=80){result+="\n";column=0}
+    if(column){result+=" ";column++}
+    result+=word;column+=word.length;
+  }
+  return result;
+};
+export function pgn(view:View,which:"live"|"confirmed"="confirmed",players:Players=anonymous){
+  const length=which==="live"?view.common:view.confirmed;
+  const moves=view.lines[0]!.plies.slice(0,length),result=outcome(view.start,moves);
+  const headers=[["Event",players.event],["Site","?"],["Date",/^\d{4}\.\d\d\.\d\d$/.test(players.date)?players.date:"????.??.??"],
+    ["Round","?"],["White",players.white],["Black",players.black],["Result",result]] as const;
+  const tags=headers.map(([k,v])=>'['+k+' "'+tag(v)+'"]');
+  if(view.start.fen!==initial)tags.push('[SetUp "1"]','[FEN "'+view.start.fen+'"]');
+  const body=notation(moves,true);
+  const pending=which==="live"&&length>view.confirmed?"{provisional last move} ":view.lines.length>1?"{unresolved continuation} ":"";
+  return tags.join("\n")+"\n\n"+wrap((body?body+" ":"")+pending+result)+"\n";
+}

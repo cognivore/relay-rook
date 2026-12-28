@@ -85,6 +85,17 @@ export function engine(){
     const candidates=from.length?from:squares.map((_,i)=>i).filter(i=>colourAt(p.board,i)===p.turn);
     return Object.freeze(candidates.flatMap(i=>moves(p,i)).filter(m=>compatible(m,frame)));
   }
+  function overlap(p:Position,frame:Placement):readonly Step[]{
+    const changed=differences(p.board,frame);
+    if(changed.length<3||changed.length>6)return Object.freeze([]);
+    const from=changed.filter(i=>colourAt(p.board,i)===p.turn&&frame[i]===".");
+    return Object.freeze(from.flatMap(i=>moves(p,i)).filter(s=>{
+      if(!s.changed.every(i=>s.after.board[i]===frame[i]))return false;
+      const extra=changed.filter(i=>!s.changed.includes(i));
+      if(!extra.length||extra.length>2||!extra.every(i=>frame[i]==="."))return false;
+      return partial(s.after,frame).length>0;
+    }));
+  }
   function gap(p:Position,target:Placement,depth:number,limits:SearchLimits=standard):RouteSet{
     const goal=count(target),routes:Route[]=[];
     let visits=0,limited=false;
@@ -116,7 +127,7 @@ export function engine(){
     }
     return Object.freeze({routes:Object.freeze(routes),limited,visits});
   }
-  return Object.freeze({direct,partial,gap});
+  return Object.freeze({direct,partial,overlap,gap});
 }
 export type Engine=ReturnType<typeof engine>;
 
