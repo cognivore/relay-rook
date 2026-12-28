@@ -31,7 +31,7 @@ export function notation(plies:readonly Ply[],marked=false){
     else if(i===0)tokens.push(step.before.number+"...");
     tokens.push(step.san);
     if(marked&&p.origin!=="seen"){
-      tokens.push(p.origin==="gap"?"{inferred from later board}":p.origin==="overlap"?"{overlapping lift}":
+      tokens.push(p.origin==="gap"?"{inferred from later board}":p.origin==="overlap"?"{overlapping lift}":p.origin==="disturbed"?"{other pieces displaced}":
         p.origin==="selected"?"{reviewed by operator}":"{revised from later report}");
     }
   }

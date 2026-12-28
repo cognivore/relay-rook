@@ -127,7 +127,7 @@ export function engine(){
     }
     return Object.freeze({routes:Object.freeze(routes),limited,visits});
   }
-  return Object.freeze({direct,partial,overlap,gap});
+  return Object.freeze({direct,partial,overlap,gap,moves});
 }
 export type Engine=ReturnType<typeof engine>;
 

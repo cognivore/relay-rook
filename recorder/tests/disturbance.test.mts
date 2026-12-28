@@ -1,0 +1,57 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {discrepancies} from "../src/disturbance.mts";
+import {current} from "../src/recorder.mts";
+import {trial} from "./trial.mts";
+
+test("A missing rook stays visible while three moves land. Restoration overlaps the next lift",()=>{
+  const {read,score,verify}=trial(),missing={a1:"."};
+  read("",missing);
+  for(const [i,m]of ["e4","e5","Nf3"].entries()){
+    const v=read(m,missing);
+    assert.equal(v.common,i+1);
+    assert.deepEqual(discrepancies(current(v).board,v.board),[{square:"a1",expected:"R",reported:"."}]);
+    assert.deepEqual(score(),[]);
+  }
+  assert.equal(read("",{b8:"."}).stage,"moving");
+  read("Nc6");verify();
+});
+test("A fallen king or a rook over its neighbour does not pause unrelated play",()=>{
+  for(const noise of [{a8:".",b8:"r"},{e1:"."},{a1:".",a8:".",e8:"."},{a8:".",a7:"r",a6:"p"}] as const){
+    const {read,verify}=trial();
+    read("",noise);
+    for(const [i,m]of ["e4","e5"].entries()){
+      const view=read(m,noise);
+      assert.equal(view.common,i+1);
+      assert.equal(view.confirmed,0);
+    }
+    read("Nf3");verify();
+  }
+});
+test("A missing pair of moves can be backfilled around a persistent dropout",()=>{
+  const {read,verify}=trial(),noise={a1:"."};
+  read("",noise);
+  read("e4",noise,true);
+  const v=read("e5",noise);
+  assert.equal(v.common,2);assert.equal(v.gaps,1);assert.equal(v.confirmed,0);
+  read("Nf3");verify();
+});
+test("A pawn accidentally nudged to a legal square yields to later evidence, including the player's next landing",()=>{
+  const {read,verify,score}=trial(),noise={e2:".",e3:"P"};
+  assert.equal(read("",noise).common,1);
+  read("d4",noise);
+  const v=read("d5",noise);
+  assert.equal(v.reviewFrom,0);assert.deepEqual(score(),[]);
+  assert.equal(read("",noise).version,v.version);
+  const fix=read("Nf3");
+  assert.equal(fix.revisions,1);assert.equal(fix.reviewFrom,null);
+  read("Nf6");verify();
+});
+test("A piece can move from a square that has already stopped reporting",()=>{
+  const {read,verify}=trial();
+  read("",{g1:"."});read("e4",{g1:"."});read("e5",{g1:"."});read("Nf3");verify();
+});
+test("A castling move remains legal across an unrelated missing piece",()=>{
+  const {read,verify}=trial("4k3/p7/8/8/8/8/8/4K2R w K - 0 1");
+  read("",{a7:"."});assert.equal(read("O-O",{a7:"."}).common,1);read("Kd7");verify();
+});
