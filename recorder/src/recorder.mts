@@ -1,4 +1,5 @@
 import {cells,differences,invalid,ok,type Parsed,type Placement,type Position,type Step} from "./board.mts";
+import {reconcile} from "./reconcile.mts";
 import {landed,localNoise,masks} from "./disturbance.mts";
 import {engine,score,standard,type Route,type SearchLimits} from "./search.mts";
 
@@ -202,6 +203,43 @@ function track(start:Position,policy:SearchLimits,allowReplay:boolean){
         if(trial.limited||found.length+trial.routes.length>limits.branches)
           return hold("limit","The gap needs more search than this live budget permits. Preserve the trace. Restore a known board or review the missing moves.");
         for(const route of trial.routes)found.push(extend(l,route,at,"gap",score(route,evidence)));
+      }
+      if(depth===2&&remaining>0){
+        const revisions:Line[]=[];
+        let shortest=Infinity;
+        for(const l of active){
+          const repair=reconcile(l.plies,frame,protectedCount,solver,{...limits,nodes:remaining,plies:found.length?1:limits.plies});
+          remaining-=repair.visited;
+          if(repair.limited)return hold("limit","Could not check every repair in time. Continue recording and review the gap.");
+          for(const fix of repair.alternatives){
+            if(found.length&&fix.distance>1)continue;
+            if(fix.extra.length>shortest)continue;
+            if(fix.extra.length<shortest){revisions.length=0;shortest=fix.extra.length}
+            const changed=fix.after.map((step,j)=>{
+              const old=l.plies[fix.index+j]!;
+              return Object.freeze({step,at:old.at,origin:j===0?"corrected" as const:old.origin});
+            });
+            const corrected=line([...l.plies.slice(0,fix.index),...changed],l.penalty+fix.distance);
+            const full=extend(corrected,fix.extra,at,fix.extra.length===1?"seen":"gap");
+            if(revisions.some(r=>r.plies.every((p,i)=>p.step.uci===full.plies[i]?.step.uci)))continue;
+            if(revisions.length>=limits.branches)return hold("limit","Too many revised histories. Preserve the reports and review the score.");
+            revisions.push(full);
+          }
+        }
+        if(revisions.length){
+          revisions.sort((a,b)=>a.penalty-b.penalty);
+          if(found.length){
+            if(revisions.length+found.length>limits.branches)return hold("limit","Several legal histories fit. Save the reports for review.");
+            return seen([...revisions,...found],at,"corrected");
+          }
+          const updated=seen(revisions,at,"corrected");
+          if(updated.stage==="limit")return updated;
+          const change=revisions[0]!.plies.findIndex((p,i)=>p.step.uci!==best.plies[i]?.step.uci);
+          const from=best.plies[change]?.step.san,to=revisions[0]!.plies[change]?.step.san;
+          return set({gaps:updated.gaps+Number(shortest>1),note:revisions.length===1?
+            "Later play changed "+from+" to "+to+". Rechecked the intervening moves.":
+            revisions.length+" revised histories still fit. The score stops at their last shared move."});
+        }
       }
       if(found.length){
         found.sort((a,b)=>a.penalty-b.penalty);

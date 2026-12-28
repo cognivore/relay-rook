@@ -59,6 +59,6 @@ export function pgn(view:View,which:"live"|"confirmed"="confirmed",players:Playe
   const tags=headers.map(([k,v])=>'['+k+' "'+tag(v)+'"]');
   if(view.start.fen!==initial)tags.push('[SetUp "1"]','[FEN "'+view.start.fen+'"]');
   const body=notation(moves,true);
-  const pending=which==="live"&&length>view.confirmed?"{provisional last move} ":view.lines.length>1?"{unresolved continuation} ":"";
-  return tags.join("\n")+"\n\n"+wrap((body?body+" ":"")+pending+result)+"\n";
+  const pending=which==="live"&&length>view.confirmed?"{provisional from ply "+(view.confirmed+1)+"} ":view.lines.length>1?"{unresolved continuation} ":"";
+  return tags.join("\n")+"\n\n"+wrap(((body?body+" ":"")+pending+result).replace(/\}\s+\{/g,", "))+"\n";
 }

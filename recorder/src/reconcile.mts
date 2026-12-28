@@ -1,0 +1,69 @@
+import {differences,type Placement} from "./board.mts";
+import type {Ply} from "./recorder.mts";
+import type {Engine,Route,SearchLimits} from "./search.mts";
+
+type Repair=Readonly<{index:number;after:Route;extra:Route;distance:number}>;
+type Repairs=Readonly<{alternatives:readonly Repair[];limited:boolean;visited:number}>;
+const distance=(i:number,j:number)=>Math.max(Math.abs((i%8)-(j%8)),Math.abs((i>>3)-(j>>3)));
+
+// Work backwards from the contradiction. Only reopen an arrival that can explain a newly
+// vacated square. The replacement must be legal from the original position, then every
+// intermediate move must still be legal, with SAN and position rights recomputed.
+export function reconcile(
+  plies:readonly Ply[],frame:Placement,locked:number,solver:Engine,capacity:SearchLimits
+):Repairs{
+  const candidates:Repair[]=[];
+  let visited=0,limited=false;
+  const result=():Repairs=>Object.freeze({alternatives:Object.freeze(candidates),limited,visited});
+  const end=plies.at(-1)?.step.after;
+  if(!end||capacity.nodes<=0)return result();
+  const changes=differences(end.board,frame);
+  if(!changes.some(i=>frame[i]!==".")||changes.length>10)return result();
+  // Repeated returns to the same square cannot be the last arrival of this piece.
+  const touched=new Set<number>();
+  let shortest=Infinity;
+  outer:for(let i=plies.length-1;i>=locked;i--){
+    const old=plies[i]!.step,untouched=!touched.has(old.to);
+    for(const k of old.changed)touched.add(k);
+    if(!untouched||!changes.includes(old.to)||old.castle)continue;
+    if(visited>=capacity.nodes){limited=true;break}
+    visited++;
+    for(const alt of solver.moves(old.before,old.from)){
+      if(alt.uci===old.uci||alt.castle)continue;
+      const offset=distance(alt.to,old.to),observed=frame[alt.to]===alt.after.board[alt.to];
+      if(offset>1&&!observed)continue;
+      if(touched.has(alt.to)&&old.to!==alt.to)continue;
+      if(old.promotion!==alt.promotion||old.capture!==alt.capture)continue;
+      const path=[alt];
+      let p=alt.after;
+      for(const v of plies.slice(i+1)){
+        if(visited>=capacity.nodes){limited=true;break outer}
+        visited++;
+        const replay=solver.moves(p,v.step.from).find(x=>x.uci===v.step.uci);
+        if(!replay)break;
+        path.push(replay);p=replay.after;
+      }
+      if(path.length!==plies.length-i)continue;
+      let possibilities:readonly Route[]=[];
+      if(p.board===frame)possibilities=[[]];
+      else if(shortest>=1) {
+        const direct=solver.direct(p,frame);
+        if(direct.length)possibilities=direct.map(m=>[m]);
+        else if(shortest>=2&&capacity.plies>=2){
+          const trial=solver.gap(p,frame,2,{...capacity,nodes:capacity.nodes-visited});
+          visited+=trial.visits;
+          if(trial.limited){limited=true;break outer}
+          possibilities=trial.routes;
+        }
+      }
+      for(const route of possibilities){
+        // The changed landing must now be visible or used by the moves it explains.
+        if(!observed&&!route.some(m=>m.changed.includes(alt.to)))continue;
+        if(route.length<shortest){candidates.length=0;shortest=route.length}
+        if(candidates.length>=capacity.branches){limited=true;break outer}
+        candidates.push(Object.freeze({index:i,after:Object.freeze(path),extra:Object.freeze(route),distance:offset}));
+      }
+    }
+  }
+  return result();
+}
