@@ -1,4 +1,4 @@
-import {qualifier,type Declaration} from "./result.mts";
+import {centre,qualifier,type Declaration} from "./result.mts";
 import {Chess} from "chess.js";
 import {initial,type Position} from "./board.mts";
 import type {Ply,View} from "./recorder.mts";
@@ -52,22 +52,36 @@ const wrap=(s:string)=>{
   }
   return result;
 };
+// A declaration fixes the outcome. It cannot settle the order of disputed moves.
+// One of the moves into the centre may itself have started the signature.
+export function supported(view:View){
+  const bound=Math.min(view.common-view.restore,view.reviewFrom??Infinity,view.uncertainFrom??Infinity,
+    view.pendingCastle?view.confirmed:Infinity);
+  const tail=view.lines[0]!.plies.at(-1);
+  if(bound>0&&tail&&bound===view.lines[0]!.plies.length&&view.board&&centre(view.board)){
+    const last=tail.step,man=last.before.board[last.from]!;
+    if(man.toLowerCase()==="k"&&view.board[last.to]===man&&tail.origin!=="selected"&&!last.san.endsWith("#"))
+      return bound-1;
+  }
+  return bound;
+}
 export type Export="live"|"confirmed"|"estimate";
 export function pgn(view:View,which:Export="confirmed",players:Players=anonymous,declared:Declaration|null=null){
-  const estimate=which==="estimate"&&view.lines.length>1&&(!declared||declared.through===view.common);
+  const estimate=which==="estimate"&&!view.restore&&(view.lines.length>1||!!declared&&declared.through<view.common)&&
+    (!declared||declared.through===supported(view));
   const length=estimate?view.lines[0]!.plies.length:declared?.through??(which==="confirmed"?view.confirmed:view.common);
   const moves=view.lines[0]!.plies.slice(0,length),result=declared?.result??outcome(view.start,moves);
   const headers=[["Event",players.event],["Site","?"],["Date",/^\d{4}\.\d\d\.\d\d$/.test(players.date)?players.date:"????.??.??"],
     ["Round","?"],["White",players.white],["Black",players.black],["Result",result]] as const;
   const tags=headers.map(([k,v])=>'['+k+' "'+tag(v)+'"]');
   if(view.start.fen!==initial)tags.push('[SetUp "1"]','[FEN "'+view.start.fen+'"]');
-  if(estimate)tags.push('[RookEstimate "one of '+view.lines.length+' histories"]');
+  if(estimate)tags.push(view.lines.length>1?'[RookEstimate "one of '+view.lines.length+' histories"]':'[RookEstimate "uncertain ending"]');
   if(declared){
     const kind=qualifier(declared);
     if(kind)tags.push('[Termination "'+kind+'"]');
     tags.push('[RookDecision "'+declared.reason+'"]');
   }
   const body=notation(moves,true);
-  const pending=estimate?"{estimated order from ply "+(view.common+1)+"} ":declared?"":which!=="confirmed"&&length>view.confirmed?"{provisional from ply "+(view.confirmed+1)+"} ":view.lines.length>1?"{unresolved continuation} ":"";
+  const pending=estimate?"{estimated order from ply "+((declared?.through??view.common)+1)+"} ":declared?"":which!=="confirmed"&&length>view.confirmed?"{provisional from ply "+(view.confirmed+1)+"} ":view.lines.length>1?"{unresolved continuation} ":"";
   return tags.join("\n")+"\n\n"+wrap(((body?body+" ":"")+pending+result).replace(/\}\s+\{/g,", "))+"\n";
 }

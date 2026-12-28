@@ -76,7 +76,7 @@ export function library(){
     const finished=complete(tx);
     const stores=tx.objectStore("games"),changes=tx.objectStore("changes");
     try{
-      const fields={date,count:takeThrough,start:header(s.config),common:v.game.common,
+      const fields={date,count:takeThrough,start:header(s.config),common:v.decision?.through??v.game.common,
         result:v.decision?.result??"*",closed:!!v.decision};
       let key:IDBValidKey;
       if(was){

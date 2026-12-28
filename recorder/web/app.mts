@@ -9,7 +9,7 @@ import {table,type Ticket} from "../src/table.mts";
 import {reasons,results,type Result} from "../src/result.mts";
 import {encode,header,maxChars,parseTrace,settings,startLine,type Control,type Start} from "../src/trace.mts";
 import type {Message,Phase} from "../src/port.mts";
-import type {Export} from "../src/score.mts";
+import {supported,type Export} from "../src/score.mts";
 import {library} from "./library.mts";
 import {link} from "./link.mts";
 import {player} from "./player.mts";
@@ -351,7 +351,7 @@ function setup(){
     const reason=reasons.find(x=>x===input("reasonSelect").value);
     if(!slipTicket||!selected||!reason)return;
     decide({action:"end",declaration:{reason:reason==="declared"&&v.signal?.result===selected?"kings":reason,
-      result:selected,through:v.game.common-v.game.restore}},slipTicket);
+      result:selected,through:supported(v.game)}},slipTicket);
   };
   el("reopen").onclick=()=>{
     const ticket=desk.ticket();

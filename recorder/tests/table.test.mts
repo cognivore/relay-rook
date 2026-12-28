@@ -25,7 +25,7 @@ test("A new setup starts the next game hands-free. Old controls cannot sign it",
 
 test("Reset just after the hold deadline signs the previous game before the next timer tick",()=>{
   const {config,events}=lesson("ruling").trace;
-  for(const [lag,shouldSign] of [[2999,false],[3001,true]] as const){
+  for(const [lag,shouldSign] of [[2999,false],[3000,true],[3001,true]] as const){
     const desk=table(config),last=events.at(-2)!;
     for(const e of events.slice(0,-1))if(e.kind==="sample")take(desk.offer({format:"pro36",board:e.board},e.at));
     const old=desk.current();

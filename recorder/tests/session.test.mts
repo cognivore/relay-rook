@@ -201,3 +201,46 @@ test("After a rejected report only a fresh gesture can be attributed to the king
   assert.equal(s.decide(state.revision,{action:"end",declaration:{through:2,result:"1-0",reason:"kings"}}).kind,"invalid");
   assert.equal(s.view().decision,null);
 });
+
+test("Moving a king into the centre to sign can look exactly like the last legal move",()=>{
+  for(const wait of [false,true]){
+    const start=take(position("8/8/5k2/8/8/2K5/4P3/8 w - - 0 1"));
+    const s=session(settings(start));see(s,start.board);
+    const first=shift(start.board,{c3:".",d4:"K"});
+    see(s,first);if(wait)see(s,first);
+    assert.equal(s.view().game.common,1);
+    const both=shift(first,{f6:".",e5:"k"});
+    const placed=see(s,both);
+    const signed=take(s.advance(placed.at+3000));
+    assert.deepEqual(signed.decision,{result:"0-1",reason:"kings",through:0});
+    assert.equal(signed.signature?.incomplete,true);
+    assert.doesNotMatch(s.pgn(),/Kd4/);
+    assert.match(s.pgn("estimate"),/\[RookEstimate /);
+    const game=new Chess();game.loadPgn(s.pgn("estimate"));assert.deepEqual(game.history(),["Kd4"]);
+    again(s);
+  }
+});
+test("A real central king move stays in the score after a corroborating reply",()=>{
+  const start=take(position("8/8/5k2/8/8/2K5/4P3/8 w - - 0 1"));
+  const s=session(settings(start));see(s,start.board);
+  const first=shift(start.board,{c3:".",d4:"K"});
+  see(s,first);see(s,shift(first,{f6:".",g6:"k"}));
+  const placed=see(s,shift(first,{f6:".",e5:"k"}));
+  const signed=take(s.advance(placed.at+3000));
+  assert.equal(signed.decision?.through,2);
+  assert.equal(signed.signature?.incomplete,false);
+  assert.match(s.pgn(),/Kd4 Kg6/);
+  again(s);
+});
+test("Signing the slip leaves a disputed ending provisional in a separate estimate",()=>{
+  const s=open();
+  see(s,shift(after("e4"),{a8:"."}));
+  const p=see(s,shift(after("e4 e5"),{a8:"."}));
+  assert.equal(p.game.uncertainFrom,0);
+  const gesture=see(s,shift(after("e4 e5"),{a8:".",e1:".",e8:".",d4:"k",d5:"K"}));
+  const signed=take(s.advance(gesture.at+3000));
+  assert.deepEqual(signed.decision,{result:"1/2-1/2",reason:"kings",through:0});
+  assert.ok(signed.signature?.incomplete);
+  assert.doesNotMatch(s.pgn(),/1\. e4/);
+  assert.match(s.pgn("estimate"),/1\. e4/);again(s);
+});

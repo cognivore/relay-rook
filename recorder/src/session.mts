@@ -1,7 +1,7 @@
 import {invalid,ok,reverse,type Parsed,type Placement} from "./board.mts";
 import {recorder,type View} from "./recorder.mts";
 import {centre,hold,type Signal,type Declaration} from "./result.mts";
-import {pgn,type Players,type Export} from "./score.mts";
+import {pgn,supported,type Players,type Export} from "./score.mts";
 import {control,header,maxChars,maxEvents,validTime,type Control,type Event,type Ruling,type Sample,type Start,type Trace} from "./trace.mts";
 
 export type Status=Readonly<{
@@ -96,7 +96,7 @@ export function session(config:Start){
     }
     if(!decision&&signal&&signal.due!==null&&e.at>=signal.due&&(e.kind==="sample"||e.kind==="signature")){
       const v=game.view();
-      decision=Object.freeze({result:signal.result,reason:"kings",through:v.common-v.restore});
+      decision=Object.freeze({result:signal.result,reason:"kings",through:supported(v)});
       signature=Object.freeze({method:"gesture",signedAt:e.at,heldMs:e.at-signal.since,
         incomplete:incomplete(v,decision.through)});
       signal=null;
