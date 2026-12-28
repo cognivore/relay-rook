@@ -1,4 +1,5 @@
 import {cells,differences,invalid,ok,type Parsed,type Placement,type Position,type Step} from "./board.mts";
+import {centre} from "./result.mts";
 import {reconcile} from "./reconcile.mts";
 import {landed,localNoise,masks} from "./disturbance.mts";
 import {engine,score,standard,type Route,type SearchLimits} from "./search.mts";
@@ -6,13 +7,14 @@ import {engine,score,standard,type Route,type SearchLimits} from "./search.mts";
 export type Origin="seen"|"gap"|"disturbed"|"overlap"|"corrected"|"selected";
 export type Ply=Readonly<{step:Step;at:number;origin:Origin}>;
 type Line=Readonly<{plies:readonly Ply[];penalty:number}>;
-type Stage="waiting"|"ready"|"moving"|"disturbed"|"unmatched"|"limit"|"takeback"|"reconnect";
+type Stage="waiting"|"ready"|"moving"|"disturbed"|"unmatched"|"limit"|"takeback"|"reconnect"|"signal";
 export type View=Readonly<{
   start:Position;board:Placement|null;at:number;version:number;stage:Stage;
   lines:readonly Line[];common:number;confirmed:number;pendingCastle:boolean;note:string;
   reviewFrom:number|null;uncertainFrom:number|null;candidates:readonly string[];restore:number;frames:number;changes:number;gaps:number;revisions:number;
 }>;
-type Command=Readonly<{action:"choose";index:number}|{action:"takeback"|"confirm"|"bridge"}>;
+type Command=Readonly<{action:"choose";index:number}|{action:"takeback"|"confirm"|"bridge"}|
+  {action:"amend";from:number;moves:string}>;
 const frozen=<T,>(a:T[])=>Object.freeze(a);
 const line=(plies:readonly Ply[],penalty=0):Line=>Object.freeze({plies:Object.freeze(plies),penalty});
 const extend=(prev:Line,steps:Route,at:number,origin:Origin,penalty=0)=>line(
@@ -123,6 +125,8 @@ function track(start:Position,policy:SearchLimits,allowReplay:boolean){
       if(evidence.at(-1)!==frame)evidence=frozen([...evidence.slice(-15),frame]);
       return set({stage,note,restore,candidates:frozen([...new Set(candidates)].slice(0,16))});
     };
+    const gesture=centre(frame);
+    if(gesture)return hold("signal","Centre kings suggest "+gesture+". Confirm the result or play on. The cause is unknown.");
     if(frame===anchor.board){
       evidence=frozen([]);
       const unchanged=state.stage==="ready"&&(state.confirmed===Math.min(state.common,state.reviewFrom??Infinity)||state.pendingCastle);
@@ -172,7 +176,7 @@ function track(start:Position,policy:SearchLimits,allowReplay:boolean){
     // Never erase a move because of an old or out-of-order report.
     const best=active[0]!;
     if(active.length===1){
-      for(let n=best.plies.length-1;n>=Math.max(0,best.plies.length-8);n--){
+      for(let n=best.plies.length-1;n>=0;n--){
         if(frame===(best.plies[n-1]?.step.after??start).board)
           return hold("takeback","The board matches an earlier position. Confirm a takeback or restore the latest position.",[],best.plies.length-n);
       }
@@ -303,6 +307,33 @@ function track(start:Position,policy:SearchLimits,allowReplay:boolean){
   }
   function resolve(version:number,cmd:Command):Parsed<View>{
     if(version!==state.version)return invalid("The board changed before the review. Check the current position and try again.");
+    if(cmd.action==="amend"){
+      if(!state.board||state.stage==="waiting"||state.stage==="signal"||state.stage==="reconnect")
+        return invalid("Resume with an observed playing position before reviewing a line.");
+      if(!Number.isInteger(cmd.from)||cmd.from<0||cmd.from>state.common||cmd.moves.length>2048)
+        return invalid("Select a shared half-move number and enter at most 2,048 characters of moves.");
+      const plies=state.lines[0]!.plies.slice(0,cmd.from);
+      const input=cmd.moves.trim();
+      const words=input?input.split(/\s+/):[];
+      if(words.length>128||plies.length+words.length>maximumPlies)
+        return invalid("A repair can cover up to 128 moves by individual players within the 1,024 half-move game limit.");
+      for(const [i,word]of words.entries()){
+        const pos=plies.at(-1)?.step.after??start;
+        const code=word.replace(/0/g,"O");
+        const moves=pos.board.split("").flatMap((c,j)=>{
+          if(c==="."||(c<"a")!==(pos.turn==="w"))return [];
+          return solver.moves(pos,j).filter(m=>m.uci===word||m.san===code||m.san.replace(/[+#]$/,"")===code);
+        });
+        if(moves.length!==1)
+          return invalid("Move "+(i+1)+" in the correction does not identify one legal move. Enter SAN or coordinates without move numbers.");
+        plies.push(Object.freeze({step:moves[0]!,at:state.at,origin:"selected"}));
+      }
+      if((plies.at(-1)?.step.after??start).board!==state.board)
+        return invalid("This correction does not reach the reported board. The previous score is intact. Check the starting ply and moves.");
+      evidence=frozen([]);recent=frozen([]);protectedCount=plies.length;
+      return ok(set({stage:"ready",lines:frozen([line(plies)]),confirmed:plies.length,common:plies.length,candidates:frozen([]),
+        pendingCastle:false,uncertainFrom:null,reviewFrom:null,note:"Operator restored the score. The original reports remain in the trace.",restore:0,revisions:state.revisions+1}));
+    }
     if(cmd.action==="bridge"&&state.stage==="reconnect"&&state.board)
       return ok(attempt(state.board,state.at,null));
     if(cmd.action==="takeback"&&state.stage==="takeback"&&state.restore>0){
@@ -311,7 +342,7 @@ function track(start:Position,policy:SearchLimits,allowReplay:boolean){
       return ok(set({stage:"ready",lines:frozen([line(remaining)]),confirmed:remaining.length,common:remaining.length,
         pendingCastle:false,uncertainFrom:null,reviewFrom:null,note:"Takeback recorded. Earlier evidence remains in the trace.",restore:0,revisions:state.revisions+1}));
     }
-    if(state.stage!=="ready")return invalid("A review needs a complete matching board. Restore the current position first.");
+    if(state.stage!=="ready"&&!(cmd.action==="choose"&&state.stage==="signal"))return invalid("A review needs a complete matching board. Restore the current position first.");
     if(cmd.action==="choose"&&state.lines.length>1&&Number.isSafeInteger(cmd.index)&&cmd.index>=0){
       const chosen=state.lines[cmd.index];
       if(chosen){

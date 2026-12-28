@@ -1,0 +1,98 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {Chess} from "chess.js";
+import {initial,position,reverse,type Placement} from "../src/board.mts";
+import {session,replay,type Session} from "../src/session.mts";
+import {centre} from "../src/result.mts";
+import {settings,encode,parseTrace,eventLine,type Mode} from "../src/trace.mts";
+import {take,shift} from "./trial.mts";
+
+const start=take(position(initial));
+const after=(line:string)=>{
+  const g=new Chess();for(const v of line.split(" "))g.move(v);
+  return take(position(g.fen())).board;
+};
+function open(mode:Mode="casual"){
+  const s=session(settings(start,mode));see(s,start.board);return s;
+}
+function see(s:Session,p:Placement){return take(s.sample(p,s.view().at+10,"pro36"))}
+function again(s:Session){
+  const text=encode(s.trace());
+  const reloaded=take(replay(take(parseTrace(text))));
+  assert.equal(encode(reloaded.trace()),text);
+  assert.deepEqual(reloaded.view(),s.view());
+  assert.equal(reloaded.pgn(),s.pgn());
+}
+test("Centre kings flag a possible result in either order, never its cause",()=>{
+  for(const [a,b,result]of [["d5","e4","1-0"],["d4","e5","0-1"],["d4","d5","1/2-1/2"],["e4","e5","1/2-1/2"]] as const){
+    for(const [w,k]of [[a,b],[b,a]]as const){
+      const s=open(),played=after("Nf3 Nc6");see(s,played);
+      const signal=shift(played,{e1:".",e8:".",[w]:"K",[k]:"k"});
+      assert.equal(centre(signal),result);
+      assert.equal(centre(shift(signal,{e8:"k"})),null);
+      const obs=see(s,signal);
+      assert.equal(obs.game.stage,"signal");assert.equal(obs.game.common,2);assert.equal(obs.decision,null);
+      assert.ok(s.pgn().endsWith("*\n"));
+      see(s,played);assert.equal(s.view().game.stage,"ready");
+      const end=see(s,signal);
+      assert.equal(s.decide(end.revision,{action:"end",declaration:{reason:"kings",result:result==="1-0"?"0-1":"1-0",through:2}}).kind,"invalid");
+      take(s.decide(end.revision,{action:"end",declaration:{reason:"kings",result,through:2}}));
+      const saved=s.pgn();
+      assert.ok(saved.endsWith(result+"\n"));assert.doesNotMatch(saved,/infraction/);
+      see(s,start.board);assert.equal(saved,s.pgn());again(s);
+      take(s.decide(s.view().revision,{action:"reopen"}));
+      assert.equal(s.view().game.stage,"reconnect");
+      see(s,played);assert.equal(s.view().game.stage,"ready");again(s);
+    }
+  }
+});
+test("Casual rollback preserves the abandoned line. A tournament decision requires a recorded arbiter instruction",()=>{
+  for(const mode of ["casual","tournament"]as const){
+    const s=open(mode);
+    const e4=after("e4");see(s,e4);see(s,after("e4 e5"));see(s,after("e4 e5 Nf3"));
+    const rollback=see(s,e4);
+    assert.equal(rollback.game.restore,2);
+    const actor=mode==="casual"?"player":"arbiter";
+    if(mode==="tournament"){
+      assert.equal(s.decide(rollback.revision,{action:"takeback"}).kind,"invalid");
+      assert.equal(s.view(),rollback);
+    }
+    take(s.decide(rollback.revision,{action:"takeback"},actor));
+    see(s,after("e4 c5"));see(s,after("e4 c5"));
+    assert.match(s.pgn(),/1\. e4 c5/);
+    assert.ok(encode(s.trace()).includes(after("e4 e5 Nf3")));
+    const rev=s.view().revision;
+    take(s.decide(rev,{action:"end",declaration:{through:2,result:"1-0",reason:"illegal move"}},actor));
+    assert.ok(s.pgn().includes('[Termination "rules infraction"]'));again(s);
+  }
+});
+test("Repair over a missed rollback checks the full resulting position and preserves the original trace",()=>{
+  const s=open();
+  see(s,after("e4 e5"));see(s,after("e4 e5 Nf3"));see(s,after("e4 c5 Nc3"));
+  const v=s.view();
+  for(const [from,moves] of [[1,"e5 Nf3"],[0,"e2e4 c7c4"],[22,""],[1,"c5 <script>"],[1,"e4"]]as const){
+    assert.equal(s.decide(v.revision,{action:"amend",from,moves}).kind,"invalid");
+    assert.equal(s.view(),v);
+  }
+  take(s.decide(v.revision,{action:"amend",from:1,moves:"c7c5 Nc3"}));
+  const g=new Chess();g.loadPgn(s.pgn());assert.deepEqual(g.history(),["e4","c5","Nc3"]);again(s);
+});
+test("Replay rejects changed clocks, stale decisions, incompatible reports and alien versions before replacement",()=>{
+  const s=session(settings(start,"casual","black"));
+  see(s,reverse(start.board));
+  const v=see(s,reverse(after("e4")));
+  take(s.decide(v.revision,{action:"confirm"}));
+  take(s.reject());take(s.interrupt());see(s,reverse(after("e4")));
+  const saved=encode(s.trace()),snap=s.view();
+  assert.equal(snap.game.confirmed,1);
+  assert.equal(s.sample(start.board,88,"relay38").kind,"invalid");
+  assert.equal(s.sample(start.board,2,"pro36").kind,"invalid");assert.equal(s.view(),snap);
+  const stale=take(parseTrace(saved.replace("|e2e4","|e2e3")));
+  assert.equal(replay(stale).kind,"invalid");
+  assert.equal(encode(s.trace()),saved);assert.ok(Object.isFrozen(stale.events[2]));
+  for(const text of [saved.replace("score/1","score/2"),saved.replace('"at":20','"at":1'),saved+"{}\n",saved+"{",null])
+    assert.equal(parseTrace(text).kind,"invalid");
+  for(const v of ["",JSON.stringify({kind:"break",at:0,op:"write"}),"{",JSON.stringify({kind:"sample",format:"pro36",board:"-",at:0})])
+    assert.equal(eventLine(v).kind,"invalid");
+  again(s);
+});
