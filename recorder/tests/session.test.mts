@@ -244,3 +244,17 @@ test("Signing the slip leaves a disputed ending provisional in a separate estima
   assert.doesNotMatch(s.pgn(),/1\. e4/);
   assert.match(s.pgn("estimate"),/1\. e4/);again(s);
 });
+
+test("A king signature never certifies an unseen capture pair",()=>{
+  const root=take(position("4k3/p7/1p6/2P5/8/8/5P2/4K3 w - - 0 1"));
+  const s=session(settings(root));
+  see(s,root.board);
+  const lifted=shift(root.board,{c5:".",a7:"."});
+  see(s,lifted);see(s,shift(lifted,{e1:"."}));
+  const gesture=see(s,shift(lifted,{e1:".",e8:".",d4:"K",d5:"k"}));
+  const signed=take(s.advance(gesture.at+3000));
+  assert.ok(signed.signature?.incomplete);
+  assert.equal(signed.decision?.through,0);assert.doesNotMatch(s.pgn(),/cxb6/);
+  assert.match(s.pgn("estimate"),/cxb6 .*axb6/);
+  again(s);
+});

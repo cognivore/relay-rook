@@ -92,3 +92,27 @@ test("A sliding pawn and two actual consecutive pawn turns stay separate",()=>{
   assert.deepEqual(v.lines.map(l=>l.plies.map(p=>p.step.san).join(" ")),["a4 b5","a3 b6 a4 b5"]);
   assert.equal(v.confirmed,0);assert.deepEqual(score(),[]);
 });
+
+test("A repetition and a takeback can yield the same next move. Keep both",()=>{
+  const {read,s,score}=trial();
+  read("Nf3");read("Nf6");read("Ng1",{},true);
+  const returned=read("Ng8");
+  assert.equal(returned.stage,"takeback");
+  read("e4");const view=read("c5");
+  assert.deepEqual(view.lines.map(l=>l.plies.map(p=>p.step.san).join(" ")),["Nf3 Nf6 Ng1 Ng8 e4 c5","e4 c5"]);
+  assert.deepEqual(score(),[]);
+  take(s.resolve(view.version,{action:"choose",index:1}));
+  assert.deepEqual(score(),["e4","c5"]);
+});
+test("Two lifts at the end may conceal captures. Only the estimate may include them",()=>{
+  const {read,s,score}=trial("4k3/p7/1p6/2P5/8/8/5P2/4K3 w - - 0 1");
+  read("cxb6",{},true);read("axb6");read();
+  const safe=pgn(s.view()),candidate=pgn(s.view(),"estimate");
+  assert.deepEqual(score(),[]);
+  assert.doesNotMatch(safe,/cxb6/);
+  assert.match(candidate,/\[RookEstimate "unconfirmed final pair"\]/);
+  assert.match(candidate,/cxb6 .*axb6/);
+  read("f4");read();
+  assert.deepEqual(score(),["cxb6","axb6","f4"]);
+  assert.doesNotMatch(pgn(s.view(),"estimate"),/unconfirmed final pair/);
+});

@@ -67,21 +67,23 @@ export function supported(view:View){
 }
 export type Export="live"|"confirmed"|"estimate";
 export function pgn(view:View,which:Export="confirmed",players:Players=anonymous,declared:Declaration|null=null){
-  const estimate=which==="estimate"&&!view.restore&&(view.lines.length>1||!!declared&&declared.through<view.common)&&
+  const pair=which==="estimate"?view.possibleEnd[0]:undefined;
+  const estimate=(!!pair||which==="estimate"&&!view.restore&&(view.lines.length>1||!!declared&&declared.through<view.common))&&
     (!declared||declared.through===supported(view));
-  const length=estimate?view.lines[0]!.plies.length:declared?.through??(which==="confirmed"?view.confirmed:view.common);
-  const moves=view.lines[0]!.plies.slice(0,length),result=declared?.result??outcome(view.start,moves);
+  const basis=estimate&&pair?pair.plies:view.lines[0]!.plies;
+  const length=estimate?basis.length:declared?.through??(which==="confirmed"?view.confirmed:view.common);
+  const moves=basis.slice(0,length),result=declared?.result??outcome(view.start,moves);
   const headers=[["Event",players.event],["Site","?"],["Date",/^\d{4}\.\d\d\.\d\d$/.test(players.date)?players.date:"????.??.??"],
     ["Round","?"],["White",players.white],["Black",players.black],["Result",result]] as const;
   const tags=headers.map(([k,v])=>'['+k+' "'+tag(v)+'"]');
   if(view.start.fen!==initial)tags.push('[SetUp "1"]','[FEN "'+view.start.fen+'"]');
-  if(estimate)tags.push(view.lines.length>1?'[RookEstimate "one of '+view.lines.length+' histories"]':'[RookEstimate "uncertain ending"]');
+  if(estimate)tags.push(pair?'[RookEstimate "unconfirmed final pair"]':view.lines.length>1?'[RookEstimate "one of '+view.lines.length+' histories"]':'[RookEstimate "uncertain ending"]');
   if(declared){
     const kind=qualifier(declared);
     if(kind)tags.push('[Termination "'+kind+'"]');
     tags.push('[RookDecision "'+declared.reason+'"]');
   }
   const body=notation(moves,true);
-  const pending=estimate?"{estimated order from ply "+((declared?.through??view.common)+1)+"} ":declared?"":which!=="confirmed"&&length>view.confirmed?"{provisional from ply "+(view.confirmed+1)+"} ":view.lines.length>1?"{unresolved continuation} ":"";
+  const pending=estimate?"{estimated order from ply "+((declared?.through??(view.common-view.restore))+1)+"} ":declared?"":which!=="confirmed"&&length>view.confirmed?"{provisional from ply "+(view.confirmed+1)+"} ":view.lines.length>1?"{unresolved continuation} ":"";
   return tags.join("\n")+"\n\n"+wrap(((body?body+" ":"")+pending+result).replace(/\}\s+\{/g,", "))+"\n";
 }

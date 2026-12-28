@@ -11,7 +11,7 @@ type Line=Readonly<{plies:readonly Ply[];penalty:number}>;
 type Stage="waiting"|"ready"|"moving"|"disturbed"|"unmatched"|"limit"|"takeback"|"reconnect"|"signal";
 export type View=Readonly<{
   start:Position;board:Placement|null;at:number;version:number;stage:Stage;
-  lines:readonly Line[];common:number;confirmed:number;pendingCastle:boolean;note:string;
+  lines:readonly Line[];possibleEnd:readonly Line[];common:number;confirmed:number;pendingCastle:boolean;note:string;
   reviewFrom:number|null;uncertainFrom:number|null;candidates:readonly string[];restore:number;frames:number;changes:number;gaps:number;revisions:number;
 }>;
 type Command=Readonly<{action:"choose";index:number}|{action:"takeback"|"confirm"|"bridge"}|
@@ -34,7 +34,7 @@ export function playable(view:View){
   return view.lines.length===1&&view.stage==="ready"&&view.reviewFrom===null&&!view.pendingCastle;
 }
 function startView(start:Position):View{
-  return Object.freeze({start,board:null,at:0,version:0,stage:"waiting",lines:frozen([line([])]),common:0,confirmed:0,
+  return Object.freeze({start,board:null,at:0,version:0,stage:"waiting",lines:frozen([line([])]),possibleEnd:frozen<Line>([]),common:0,confirmed:0,
     reviewFrom:null,uncertainFrom:null,pendingCastle:false,note:"Set up the starting position to begin.",candidates:frozen<string>([]),
     restore:0,frames:0,changes:0,gaps:0,revisions:0});
 }
@@ -72,7 +72,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     // A simultaneous inferred pair can hide an extra turn. Keep this interval
     // provisional until the position settles or another move arrives.
     const endOfEvidence=length-(origin==="gap"&&first.plies.at(-2)?.at===at?2:1);
-    return set({stage:"ready",uncertainFrom:null,lines:frozen([...lines]),at,common,confirmed:Math.min(common,Math.max(0,endOfEvidence)),pendingCastle,
+    return set({stage:"ready",uncertainFrom:null,possibleEnd:frozen<Line>([]),lines:frozen([...lines]),at,common,confirmed:Math.min(common,Math.max(0,endOfEvidence)),pendingCastle,
       note,restore:0,candidates:frozen([]),gaps:state.gaps+Number(origin==="gap"),revisions:state.revisions+Number(origin==="corrected")});
   }
   function attempt(frame:Placement,at:number,previous:Placement|null,priorAt=at){
@@ -144,6 +144,18 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         if(repetition)return repetition;
       }
       const fresh=solver.direct(base,frame).find(m=>m.uci!==plies[returnTo!]?.step.uci);
+      if(fresh&&state.possibleEnd.length){
+        const repeat=state.possibleEnd.flatMap(l=>solver.direct(end(l),frame).map(m=>extend(l,[m],at,"seen")));
+        if(repeat.length){
+          if(repeat.length+1>limits.branches)return hold("limit","The possible repetition needs more room. Keep the recording.");
+          const shorter=extend(line(prefix),[fresh],at,"restored");
+          protectedCount=Math.min(protectedCount,returnTo);
+          shadows=frozen([]);
+          const matched=seen([...repeat,shorter],at,"gap");
+          if(matched.stage==="limit")return matched;
+          return set({note:"A repetition and a takeback both fit. Play can continue. Only their shared moves are confirmed."});
+        }
+      }
       if(fresh){
         const removed=plies.length-returnTo;
         protectedCount=Math.min(protectedCount,returnTo);
@@ -221,6 +233,11 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       for(let n=best.plies.length-1;n>=0;n--){
         if(frame===(best.plies[n-1]?.step.after??start).board){
           returnTo=n;
+          if(limits.plies>=2&&best.plies.length+2<=maximumPlies){
+            const trial=solver.gap(anchor,frame,2,limits);
+            if(!trial.limited&&trial.routes.length)
+              set({possibleEnd:frozen(trial.routes.map(path=>extend(best,path,at,"gap")))},false);
+          }
           return hold("takeback","An earlier position is back. Continue from here or restore the latest position.",[],best.plies.length-n);
         }
       }
@@ -232,7 +249,16 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     // unchanged displaced piece is still old evidence, even without a shadow.
     if(previous&&state.stage==="disturbed"&&differences(previous,frame).every(i=>frame[i]==="."))
       return hold("disturbed","Waiting for the landing while a piece is still displaced.");
-    if(!differences(anchor.board,frame).some(i=>frame[i]!=="."))
+    const vacant=differences(anchor.board,frame);
+    if(active.length===1&&vacant.length===2&&vacant.every(i=>frame[i]===".")&&
+        limits.plies>=2&&best.plies.length+2<=maximumPlies){
+      const trial=solver.gap(anchor,frame,2,limits);
+      if(!trial.limited&&trial.routes.length){
+        set({possibleEnd:frozen(trial.routes.map(path=>extend(best,path,at,"gap")))},false);
+        return hold("moving","Two lifts could also be a capture and recapture. The estimate keeps that possibility.");
+      }
+    }
+    if(!vacant.some(i=>frame[i]!=="."))
       return hold("moving","Several pieces are lifted. Waiting for a landing.");
     // A capture and recapture on a square with an identical replacement can leave
     // only two empty origins. Do not turn a pair of lifts into moves until later
@@ -376,6 +402,12 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     if(state.stage==="waiting"&&frame!==start.board)return ok(state);
     if(state.stage==="reconnect"&&frame!==current(state).board)return ok(changed?set({}):state);
     if(!changed&&state.stage!=="ready"&&state.stage!=="reconnect"&&state.stage!=="waiting")return ok(state);
+    if(changed&&state.possibleEnd.length&&!centre(frame)&&previous){
+      // Keep the alternate ending through the middle gesture and a resumed
+      // takeback. An unrelated new placement retires the optional tail.
+      const arranging=differences(previous,frame).every(i=>previous[i]?.toLowerCase()==="k"||frame[i]?.toLowerCase()==="k");
+      if(!arranging&&returnTo===null)set({possibleEnd:frozen<Line>([])},false);
+    }
     if(changed&&(returnTo===null||shadows.length)){
       const rollback=returnTo===null?null:state.lines[0]!.plies[returnTo-1]?.step.after??start;
       const resuming=rollback&&solver.direct(rollback,frame).length>0;
@@ -418,7 +450,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     evidence=frozen([]);
     shadows=frozen([]);returnTo=null;
     if(state.stage==="waiting")return set({board:null});
-    return set({stage:"reconnect",board:null,candidates:frozen([]),restore:0,
+    return set({stage:"reconnect",board:null,possibleEnd:frozen<Line>([]),candidates:frozen([]),restore:0,
       note:"Stream interrupted. Match the last recorded board to resume, or explicitly review a gap."});
   }
   function resolve(version:number,cmd:Command):Parsed<View>{
@@ -447,7 +479,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       if((plies.at(-1)?.step.after??start).board!==state.board)
         return invalid("This correction does not reach the reported board. The previous score is intact. Check the starting ply and moves.");
       evidence=frozen([]);shadows=frozen([]);returnTo=null;protectedCount=plies.length;
-      return ok(set({stage:"ready",lines:frozen([line(plies)]),confirmed:plies.length,common:plies.length,candidates:frozen([]),
+      return ok(set({stage:"ready",possibleEnd:frozen<Line>([]),lines:frozen([line(plies)]),confirmed:plies.length,common:plies.length,candidates:frozen([]),
         pendingCastle:false,uncertainFrom:null,reviewFrom:null,note:"Operator restored the score. The original reports remain in the trace.",restore:0,revisions:state.revisions+1}));
     }
     if(cmd.action==="bridge"&&state.stage==="reconnect"&&state.board)
@@ -455,7 +487,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     if(cmd.action==="takeback"&&state.stage==="takeback"&&state.restore>0){
       const remaining=state.lines[0]!.plies.slice(0,-state.restore);
       evidence=frozen([]);shadows=frozen([]);returnTo=null;protectedCount=remaining.length;
-      return ok(set({stage:"ready",lines:frozen([line(remaining)]),confirmed:remaining.length,common:remaining.length,
+      return ok(set({stage:"ready",possibleEnd:frozen<Line>([]),lines:frozen([line(remaining)]),confirmed:remaining.length,common:remaining.length,
         pendingCastle:false,uncertainFrom:null,reviewFrom:null,note:"Takeback recorded. Earlier evidence remains in the trace.",restore:0,revisions:state.revisions+1}));
     }
     if(state.stage!=="ready"&&!(cmd.action==="choose"&&state.stage==="signal"))return invalid("A review needs a complete matching board. Restore the current position first.");

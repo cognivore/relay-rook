@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {cells,index,initial,placement,position,type Placement} from "../src/board.mts";
 import {settings} from "../src/trace.mts";
 import {session} from "../src/session.mts";
+import {results} from "../src/result.mts";
 import {discrepancies} from "../src/disturbance.mts";
 import {summary} from "../src/metrics.mts";
 import {take} from "./trial.mts";
@@ -111,11 +112,13 @@ const corpus=games(limited?Math.min(120,Number(limited[1])+1):size);
 const records=[];
 for(const mode of modes){
   let plies=0,landings=0,correctNow=0,wrongCommitted=0,exact=0,retained=0,bad=0,late=0,estimate=0;
+  let signedExact=0,signedWrong=0,flagged=0;
+  const faults:Readonly<{game:number;ply:number;at:number;phase:"read"|"sign"|"final"}>[]=[];
   const times:number[]=[];
   for(const [n,line]of corpus.entries()){
     if(detail&&detail!==mode&&detail!==mode+":"+n)continue;
     const s=session(settings(root)),truth=line.map(m=>m.uci);
-    let warned=false;
+    let warned=false,tracked=false;
     plies+=truth.length;
     const stream=output(line,mode);
     for(const [i,f]of stream.entries()){
@@ -135,13 +138,19 @@ for(const mode of modes){
         landings++;
         const steps=v.lines[0]!.plies;
         const good=v.common===f.ply&&steps.slice(0,v.common).every((p,j)=>p.step.uci===truth[j]);
-        const wrong=steps.slice(0,v.confirmed).some((p,j)=>p.step.uci!==truth[j]);
+        const wrong=v.confirmed>f.ply||steps.slice(0,v.confirmed).some((p,j)=>p.step.uci!==truth[j]);
         if(wrong&&detail===mode&&!warned){
           const k=steps.findIndex((p,j)=>p.step.uci!==truth[j]);
           console.log(mode,n,f.ply,k+1,line[k]?.uci,steps[k]?.step.uci,steps[k]?.origin,v.stage);
           warned=true;
         }
-        if(wrong)wrongCommitted++;
+        if(wrong){
+          wrongCommitted++;
+          if(!tracked){
+            const first=steps.slice(0,v.confirmed).findIndex((p,j)=>j>=f.ply||p.step.uci!==truth[j]);
+            faults.push(Object.freeze({game:n,ply:first+1,at:f.ply,phase:"read"}));tracked=true;
+          }
+        }
         if(good)correctNow++;
         if(failed&&!good&&!warned){
           warned=true;
@@ -150,21 +159,39 @@ for(const mode of modes){
       }
     }
     const v=s.view().game;
-    const fits=v.lines.some(l=>l.plies.length===truth.length&&l.plies.every((p,i)=>p.step.uci===truth[i]));
+    const fits=[...v.lines,...v.possibleEnd].some(l=>l.plies.length===truth.length&&l.plies.every((p,i)=>p.step.uci===truth[i]));
     if(fits)retained++;
-    if(fits&&v.lines[0]!.plies.length===truth.length&&v.lines[0]!.plies.every((p,i)=>p.step.uci===truth[i]))estimate++;
-    if(fits&&v.confirmed===truth.length)exact++;
-    else if(!fits&&v.confirmed&&v.lines[0]!.plies.slice(0,v.confirmed).some((p,j)=>p.step.uci!==truth[j]))bad++;
+    const tentative=new Chess();tentative.loadPgn(s.pgn("estimate"));
+    const estimated=tentative.history({verbose:true});
+    if(estimated.length===truth.length&&estimated.every((m,i)=>m.lan===truth[i]))estimate++;
+    if(v.confirmed===truth.length&&v.lines[0]!.plies.slice(0,v.confirmed).every((p,i)=>p.step.uci===truth[i]))exact++;
+    else if(v.confirmed&&v.lines[0]!.plies.slice(0,v.confirmed).some((p,j)=>p.step.uci!==truth[j]))bad++;
     else late++;
     if(failed&&fits&&v.confirmed!==truth.length)console.log("Pending",mode,n,v.stage,v.confirmed,v.lines.length,v.reviewFrom,v.uncertainFrom,v.note);
     if(failed&&!fits)console.log("Diverged",mode,n,v.stage,v.confirmed,v.lines[0]!.plies.findIndex((p,j)=>p.step.uci!==truth[j])+1);
     const pg=new Chess();pg.loadPgn(s.pgn());
     assert.deepEqual(pg.history({verbose:true}).map(m=>m.lan),v.lines[0]!.plies.slice(0,v.confirmed).map(p=>p.step.uci));
+    const wrong=v.lines[0]!.plies.slice(0,v.confirmed).findIndex((p,i)=>p.step.uci!==truth[i]);
+    if(wrong>=0)faults.push(Object.freeze({game:n,ply:wrong+1,at:truth.length,phase:"final"}));
+    const pair=n%3,white=[27,28,35][pair]!,black=[36,35,36][pair]!;
+    const centre=line.at(-1)!.after.replace(/[kK]/g,".").split("");
+    centre[white]="K";centre[black]="k";
+    const placed=take(s.sample(take(cells(centre.join(""))),v.at+12,"simulation"));
+    assert.equal(take(s.advance(placed.at+2999)).decision,null);
+    const signed=take(s.advance(placed.at+3000));
+    assert.equal(signed.decision?.result,results[pair]);
+    assert.equal(signed.signature?.heldMs,3000);
+    if(signed.signature?.incomplete)flagged++;
+    const selected=signed.game.lines[0]!.plies.slice(0,signed.decision!.through);
+    const incorrect=selected.findIndex((p,i)=>p.step.uci!==truth[i]);
+    if(incorrect>=0){
+      faults.push(Object.freeze({game:n,ply:incorrect+1,at:truth.length,phase:"sign"}));signedWrong++;
+    }else if(selected.length===truth.length)signedExact++;
   }
   if(detail&&detail!==mode)continue;
   const t=summary(times)!;
   const fixed=(x:number)=>Number(x.toFixed(4));
   records.push({mode,games:corpus.length,plies,landings,correctNow,wrongCommitted,exact,retained,bad,late,estimate,
-    reports:times.length,p50:fixed(t.p50),p95:fixed(t.p95),p99:fixed(t.p99),max:fixed(t.maximum)});
+    signedExact,signedWrong,flagged,faults,reports:times.length,p50:fixed(t.p50),p95:fixed(t.p95),p99:fixed(t.p99),max:fixed(t.maximum)});
 }
 console.log(JSON.stringify({seed:seedInput,node:process.version,records},null,2));

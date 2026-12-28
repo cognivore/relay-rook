@@ -14,7 +14,7 @@ export type Signature=Readonly<{method:"gesture"|"player"|"arbiter";signedAt:num
 // inconsistent. Only the original king squares and the two occupied central
 // squares are explained by the declaration itself.
 function incomplete(view:View,through:number){
-  if(view.lines.length>1||view.uncertainFrom!==null||view.reviewFrom!==null||view.pendingCastle||
+  if(view.lines.length>1||view.possibleEnd.length||view.uncertainFrom!==null||view.reviewFrom!==null||view.pendingCastle||
       through<view.common-view.restore||!(view.stage==="signal"||view.stage==="ready"||view.stage==="takeback"))return true;
   const reported=view.board;
   if(!reported)return true;
