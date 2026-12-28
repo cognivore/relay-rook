@@ -138,3 +138,17 @@ test("A radio outage spanning a double advance and en passant keeps every legal 
       "1. e3 dxe3 2. Nf3 Kd7","1. e3 Kd7 2. Nf3 dxe3"].sort());
   assert.equal(out.records.at(-1)?.confirmed,0);
 });
+
+test("A takeback, an overlapping lift and a different reply can straddle a radio break",()=>{
+  for(const profile of ["blackout","storm"] as const)for(const seed of [0,1,4,5,11,15]){
+    const out=simulate("undo",0,0,0,3000,profile,seed);
+    const name=profile+" / "+seed;
+    assert.equal(out.match,true,name);
+    assert.equal(out.records.at(-1)?.moves,"1. e4 c5 2. Nc3",name);
+    assert.equal(out.records.at(-1)?.confirmed,3,name);
+    const trace=take(parseTrace(out.trace));
+    assert.ok(out.records.some(r=>r.moves.includes("Nf3")),name);
+    assert.doesNotMatch(out.confirmedPgn,/e5|Nf3|Nc6/,name);
+    assert.equal(take(replay(trace)).pgn(),out.confirmedPgn,name);
+  }
+});

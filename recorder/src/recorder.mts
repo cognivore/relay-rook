@@ -67,6 +67,40 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     const sources=frozen([...prefixes.values()]);
     return Object.freeze({sources,common:commonPrefix(sources),removed});
   }
+  // Look back at most four full moves after a break. An increased piece
+  // count or a restored home pawn rules out a literal forward line. If all
+  // changes are reversible, a rewind can only be an additional possibility.
+  function missedRewind(l:Line,frame:Placement,at:number){
+    const now=end(l).board;
+    const changed=differences(now,frame);
+    const home=changed.some(i=>i>=8&&i<16&&frame[i]==="p"||i>=48&&i<56&&frame[i]==="P");
+    const gained=(c:"w"|"b")=>changed.reduce((n,i)=>n+Number(side(frame[i]!)===c)-Number(side(now[i]!)===c),0)>0;
+    const forced=home||gained("w")||gained("b");
+    const count=l.plies.length;
+    let budget=limits.nodes;
+    for(let n=count-1;n>=Math.max(protectedCount,count-8);n--){
+      const before=l.plies[n]!.step.before;
+      if(before.board===frame)return null; // An exact return has its own repetition check.
+      const next=solver.direct(before,frame);
+      const source=()=>line(l.plies.slice(0,n));
+      if(!forced){
+        if(count-n>=2&&next.length)
+          return Object.freeze({kind:"alternative",lines:frozen(next.map(m=>extend(source(),[m],at,"restored")))});
+        continue;
+      }
+      const diff=differences(before.board,frame);
+      const lifted=diff.length<=2&&diff.every(i=>frame[i]===".")&&solver.partial(before,frame).length;
+      if(!lifted&&!next.length){
+        const pair=solver.gap(before,frame,2,{...limits,nodes:budget});
+        if(pair.limited)return "limit" as const;
+        budget-=pair.visits;
+        if(!pair.routes.length)continue;
+      }
+      const rewind=Object.freeze({sources:frozen([source()]),common:n,removed:count-n});
+      return Object.freeze({kind:"return",rewind});
+    }
+    return null;
+  }
   function set(change:Partial<View>,invalidate=true){
     const next={...state,...change,version:state.version+Number(invalidate)};
     const safe=contested(shadows,next.lines[0]!.plies,next.at);
@@ -290,12 +324,23 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       if(!previous||!differences(previous,frame).every(i=>previous[i]?.toLowerCase()==="k"||frame[i]?.toLowerCase()==="k"))
         set({possibleEnd:frozen<Line>([])},false);
     }
+    const resumed=reconnecting&&returnTo===null&&active.length===1&&!corrected.length?
+      missedRewind(active[0]!,frame,at):null;
+    if(resumed==="limit")return hold("limit","Too many ways to resume after a rollback. Keep the original readings.");
+    if(resumed?.kind==="return")returnTo=resumed.rewind;
     if(returnTo!==null){
       const {sources,removed,common}=returnTo;
       const prior=active[0]!.plies;
       const fresh=sources.flatMap(l=>solver.direct(end(l),frame)
         .filter(m=>active.length>1||state.possibleEnd.length||m.uci!==prior[common]?.step.uci)
         .map(m=>extend(l,[m],at,"restored")));
+      if(reconnecting&&!fresh.length&&!corrected.length&&!state.possibleEnd.length&&limits.plies>=2){
+        const pairs=twoMoves(sources,frame,at);
+        if(!pairs)return hold("limit","The missing reply after a takeback has too many possible orders. Keep the trace.");
+        for(const pair of pairs){
+          if(!active.some(l=>pair.plies.every((p,i)=>p.step.uci===l.plies[i]?.step.uci)))fresh.push(pair);
+        }
+      }
       if(fresh.length){
         protectedCount=Math.min(protectedCount,common);
         // A knock may reproduce a previous position, or happen just
@@ -305,7 +350,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         shadows=frozen(shadows.filter(group=>group.some(s=>s.landed||s.position.board===restored)));
         returnTo=null;
         set({reviewFrom:null},false);
-        const changed=seen(fresh,at,"restored");
+        const changed=seen(fresh,at,fresh[0]!.plies.at(-1)!.origin);
         if(changed.stage==="limit")return changed;
         const note=fresh.length>1?"Play resumed from the restored position. Earlier move orders are still open.":
           "Play resumed with "+fresh[0]!.plies.at(-1)!.step.san+" from a restored position. Kept "+removed+" abandoned plies in the trace.";
@@ -443,6 +488,11 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         if(trial.limited||found.length+trial.routes.length>limits.branches)
           return hold("limit","The gap needs more search than this live budget permits. Preserve the trace. Restore a known board or review the missing moves.");
         for(const route of trial.routes)found.push(extend(l,route,at,"gap",score(route,evidence)));
+      }
+      if(found.length&&resumed?.kind==="alternative"){
+        if(found.length+resumed.lines.length>limits.branches)
+          return hold("limit","Both a rollback and continued play fit. Keep the trace for review.");
+        found.push(...resumed.lines);
       }
       // Only revisit a longer exchange when fresh evidence after a
       // radio break fails to fit a literal three-ply continuation.
@@ -670,7 +720,11 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
   function interrupt(){
     beforeSignal=null;
     evidence=frozen([]);
-    shadows=frozen([]);returnTo=null;
+    shadows=frozen([]);
+    // A witnessed rewind is historical evidence. It carries no connection
+    // state. Never let it silently decide a possible repetition on resume.
+    if(state.possibleEnd.length||returnTo&&returnTo.common<protectedCount||
+      !["moving","takeback","reconnect"].includes(state.stage))returnTo=null;
     if(state.stage==="waiting")return set({board:null});
     return set({stage:"reconnect",board:null,possibleEnd:frozen<Line>([]),candidates:frozen([]),restore:0,
       note:"Stream interrupted. Match the last recorded board to resume, or explicitly review a gap."});

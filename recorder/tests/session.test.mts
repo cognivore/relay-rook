@@ -163,6 +163,39 @@ test("Restore on the board and play a different line without touching the record
   }
 });
 
+test("A reconnect can recover a different line after a missed rollback, without revising an operator decision",()=>{
+  for(const [moves,branch] of [
+    ["e4 e5 Nf3 Nc6","e4 c5 Nc3"], // The home pawn is back. Both new landings arrived in one report.
+    ["e4 d5 exd5 Qxd5","e4 d5 Nc3"] // A capture was restored without returning a pawn home.
+  ] as const){
+    for(const protectedLine of [false,true]){
+      const s=open("tournament");
+      const before=moves.split(" "),target=after(branch);
+      for(let i=1;i<=before.length;i++)see(s,after(before.slice(0,i).join(" ")));
+      if(protectedLine)take(s.decide(s.view().revision,{action:"confirm"},"arbiter"));
+      take(s.interrupt());take(s.interrupt());
+      see(s,target);see(s,target);
+      const g=new Chess();g.loadPgn(s.pgn());
+      assert.deepEqual(g.history(),protectedLine?before:branch.split(" "));
+      assert.equal(s.view().game.stage==="ready",!protectedLine);
+      again(s);
+    }
+  }
+});
+
+test("Knight retreats during a disconnect can be a rollback or three intervening turns",()=>{
+  const s=open();
+  for(const moves of ["Nf3","Nf3 Nf6","Nf3 Nf6 Nc3","Nf3 Nf6 Nc3 Nc6"])see(s,after(moves));
+  take(s.interrupt());
+  const next=after("Nf3 Nf6 d4");
+  see(s,next);const v=see(s,next);
+  const lines=v.game.lines.map(l=>l.plies.map(p=>p.step.san).join(" "));
+  assert.ok(lines.includes("Nf3 Nf6 d4"));
+  assert.ok(lines.includes("Nf3 Nf6 Nc3 Nc6 Nb1 Nb8 d4"));
+  assert.equal(v.game.confirmed,2);
+  again(s);
+});
+
 test("Arranging the kings cannot manufacture the last pair after a possible rewind",()=>{
   const root=take(position("8/8/8/8/8/8/4K1k1/5R2 w - - 0 1"));
   for(const first of ["d4","d5","e4","e5"]){
