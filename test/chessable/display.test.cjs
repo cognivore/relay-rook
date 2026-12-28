@@ -5,7 +5,7 @@ const {test}=require("node:test");
 const {existsSync}=require("node:fs");
 const {join}=require("node:path");
 const {PNG}=require("pngjs");
-const {setup,frames,extension}=require("./fixture.cjs");
+const {setup,frames,extension,until,initialFen}=require("./fixture.cjs");
 
 const withGM3=existsSync(join(extension,"src/gm3.local.js"))?{}:{skip:"Install the reviewed local GM3 board for WebGL integration checks."};
 const canvas="canvas[data-rook-layer]";
@@ -471,4 +471,100 @@ test("The board remains anchored during layout changes and leaves neighboring co
   await expectSquares(page);
   await page.getByText("Other control").click();
   await page.getByText("Worked").waitFor();
+});
+
+test("Rebuilding the square grid during release keeps one canvas and never exposes the flat pieces",withGM3,async t=>{
+  const {page}=await setup(t);
+  await settled(page);
+  await page.getByRole("button",{name:"Rotate"}).click();
+  await page.locator(canvas).press("ArrowRight");
+  await page.getByRole("button",{name:"Done"}).click();
+  await settled(page);
+  await page.evaluate(()=>{
+    const original=document.querySelector("#board");
+    const screen=document.querySelector("[data-rook-layer]");
+    const angle=()=>getComputedStyle(document.querySelector("[data-rook-ink]")).transform;
+    const initial=angle();
+    const report=window.rebuild={keys:[],frames:0,missing:0,flat:0,complete:false,reset:false};
+    document.addEventListener("click",e=>{
+      const key=e.target.closest("[data-square]")?.dataset.square;
+      if (!key) return;
+      report.keys.push(key);
+      if (key!=="c3") return;
+      const grid=original.cloneNode(true);
+      for (const key of ["data-rook-plane","data-rook-base","data-rook-gm3"]) grid.removeAttribute(key);
+      const cell=k=>grid.querySelector('[data-square="'+k+'"]');
+      cell("c3").appendChild(cell("b1").firstElementChild);
+      const rank=[...grid.children].slice(0,8);
+      for(const cell of rank) cell.remove();
+      original.replaceWith(grid);
+      function frame(){
+        report.frames++;
+        if (!screen.isConnected || screen!==document.querySelector("[data-rook-layer]")) report.missing++;
+        if (getComputedStyle(grid).opacity!=="0") report.flat++;
+        if (report.frames===4) grid.prepend(...rank);
+        if (report.frames<13) requestAnimationFrame(frame);
+        else {
+          report.reset=!document.querySelector("[data-rook-ink]") || angle()!==initial;
+          report.complete=true;
+        }
+      }
+      requestAnimationFrame(frame);
+    });
+  });
+  await drag(page,"b1","c3");
+  await page.waitForFunction(()=>window.rebuild.complete);
+  await settled(page);
+  const report=await page.evaluate(()=>window.rebuild);
+  assert.deepEqual(report.keys,["b1","c3"]);
+  assert.deepEqual([report.missing,report.flat,report.reset],[0,0,false],"The new grid flashed the native set or reset the GM3 camera");
+  await expectSquares(page);
+  await page.mouse.click(...await centre(page,"c3"));
+  assert.match(await page.locator(canvas).getAttribute("aria-label"),/c3 white knight selected/);
+});
+
+test("An unfinished replacement expires to 2D, then reattaches to a complete position",withGM3,async t=>{
+  const {page,active}=await setup(t);
+  await settled(page);
+  await page.evaluate(()=>{
+    const board=document.querySelector("#board");
+    const partial=board.cloneNode(true);
+    window.lastSquare=partial.lastElementChild;
+    window.lastSquare.remove();
+    board.replaceWith(partial);
+  });
+  await page.locator(canvas+'[data-rook-input="waiting"]').waitFor({state:"attached"});
+  await page.locator(canvas).waitFor({state:"detached"});
+  assert.equal(await page.locator("#board").evaluate(el=>getComputedStyle(el).opacity),"1");
+  assert.equal(await page.locator("[data-rook-base]").count(),0);
+  await page.evaluate(()=>document.querySelector("#board").appendChild(window.lastSquare));
+  await active.waitFor({state:"attached"});
+  await settled(page);
+  await expectSquares(page);
+});
+
+test("The popup recognises the analysis iframe without handing it physical board control",withGM3,async t=>{
+  const {page,popup,posts}=await setup(t,{enabled:true});
+  const relay=()=>popup.evaluate(()=>chrome.runtime.sendMessage({type:"GET_STATE"}));
+  await until(()=>posts.some(p=>p.fen===initialFen),"the initial main lesson");
+  const count=posts.length;
+  const status=async()=>popup.evaluate(async()=>{
+    await displayState();
+    return document.querySelector("#chessmen-status").textContent;
+  });
+  await page.evaluate(()=>document.querySelector("#board").remove());
+  await page.locator(canvas).waitFor({state:"detached"});
+  await until(async()=>!(await relay()).boardPresent,"release of the main lesson");
+  assert.equal(await status(),"Waiting for a Chessable board.");
+  await page.evaluate(()=>{
+    const frame=document.createElement("iframe");
+    frame.width=800;frame.height=800;
+    frame.src="/analysis-frame";
+    document.body.append(frame);
+  });
+  const analysis=page.frameLocator("iframe");
+  await analysis.locator(canvas).waitFor();
+  assert.equal(await status(),"GM3 active · 32 pieces");
+  assert.equal((await relay()).boardPresent,false);
+  assert.equal(posts.length,count);
 });

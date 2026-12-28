@@ -23,14 +23,14 @@
     if (man===".") return key+" empty";
     return key+" "+(man===man.toLowerCase()?"black ":"white ")+roles[man.toLowerCase()];
   }
-  function listen(board,canvas,layer,initial,exitRotation,fail,offer) {
+  function listen(board,canvas,layer,initial,exitRotation,fail,offer,lastFrame) {
     const lifetime=new AbortController();
     const on=(target,type,fn)=>target.addEventListener(type,fn,{signal:lifetime.signal});
-    let state=model.initial(initial), marks=initial.marks, painted, paintMarks, paintSelection, paintTarget;
+    let state=model.initial(initial), marks=initial.marks, painted=lastFrame, paintMarks, paintSelection, paintTarget;
     let grip, selected, cursor, hover, timer, delivery, proposal;
     let latestMarks=marks, feedback="";
     const narrow=matchMedia("(pointer: coarse), (max-width: 900px)");
-    let orbit=false;
+    let orbit=board.parentElement.hasAttribute("data-rook-turn");
     function render(next=state) {
       const scene=model.visible(next);
       const attempt=next.pending;
@@ -277,10 +277,14 @@
       clearTimers();
       active.delete(board);
       release();
+      // Only the rendered placement can outlive the input binding. The next
+      // lesson supplies its own authority, even if it looks identical.
+      return painted;
     }
     function mode(value) { reset(); orbit=value; render(); }
     return Object.freeze({accept,mode,cancel,dispose});
   }
-  const physical=(board,from,to)=>active.get(board)?.(from,to);
+  const physical=(board,from,to)=>active.get(board)?.(from,to) ??
+    (board.hasAttribute("data-rook-plane") ? false : undefined);
   Object.defineProperty(globalThis,slot,{value:Object.freeze({listen,physical,modal})});
 })();

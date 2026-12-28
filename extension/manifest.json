@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Relay Rook (Chessable Sync)",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Sync Chessable with Chessnut and use a local GM3 board for lessons.",
   "permissions": [
     "storage",

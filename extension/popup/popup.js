@@ -31,7 +31,12 @@ async function displayState(retry = false) {
     if (retry) await chrome.scripting.executeScript({
       target:{tabId:tab.id,allFrames:true}, files:["src/boardParser.js","src/broker.js","src/input.js","src/lesson.js","src/pieces.js"], world:"ISOLATED"
     });
-    const state = await chrome.tabs.sendMessage(tab.id, {type:"GM3_DISPLAY", retry}, {frameId:0});
+    const query={type:"GM3_DISPLAY",retry};
+    const main=await chrome.tabs.sendMessage(tab.id,query,{frameId:0});
+    // Analysis is embedded. The frame can report what it draws without
+    // becoming the owner of physical sync, which stays in the main lesson.
+    const state=main.board ? main :
+      (await chrome.tabs.sendMessage(tab.id,{...query,boardOnly:true})) ?? main;
     chessmenStatus.textContent = state.active ? "GM3 active · " + state.count + " pieces" :
       state.failed ? "GM3 unavailable. Select GM3 to retry." :
       state.board ? "Waiting for board · " + state.squares + " squares, " + state.pieces + " pieces" :

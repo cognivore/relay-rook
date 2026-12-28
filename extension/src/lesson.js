@@ -179,8 +179,8 @@
       board.dataset.rookBase="";
     } else if (getComputedStyle(parent).position==="static") parent.dataset.rookAnchor="";
     board.after(stage);
-    const vectors = annotations(board,overlay);
-    let geometry, lens, matrix, layer, controlsInput;
+    let vectors = annotations(board,overlay);
+    let geometry, lens, matrix, layer, controlsInput, lastFrame;
     function align(plane) {
       lens = plane;
       const g = geometry;
@@ -206,13 +206,44 @@
       }
       vectors.update();
     }
+    function unmark() {
+      board.removeAttribute("data-rook-plane");
+      board.removeAttribute("data-rook-base");
+      board.removeAttribute("data-rook-gm3");
+    }
+    // A React grid can be replaced in place while a drop is animating.
+    // Keep the camera and WebGL surface, retire all input and ink tied to
+    // the old element, then wait for 64 valid squares before rebinding.
+    function retarget(next) {
+      if (!stage.isConnected || next.parentElement!==parent || next.nextElementSibling!==stage) return false;
+      if (controlsInput) lastFrame=controlsInput.dispose();
+      controlsInput=undefined;
+      offer(undefined);
+      canvas.dataset.rookInput="waiting";
+      canvas.setAttribute("aria-label","GM3. Waiting for the new Chessable position.");
+      vectors.dispose();
+      unmark();
+      board=next;
+      if (anchored) board.dataset.rookBase="";
+      board.dataset.rookPlane="";
+      vectors=annotations(board,overlay);
+      return true;
+    }
+    function accept(view) {
+      if (!controlsInput) {
+        controlsInput=input.listen(board,canvas,layer,view,()=>{
+          rotating(false);
+          rotate.focus({preventScroll:true});
+        },fail,offer,lastFrame);
+        lastFrame=undefined;
+      }
+      return controlsInput.accept(view);
+    }
     function dispose() {
       controlsInput?.dispose();
       vectors.dispose();
       if (stage.parentNode === parent || !parent.querySelector(":scope > [data-rook-stage]")) {
-        board.removeAttribute("data-rook-plane");
-        board.removeAttribute("data-rook-base");
-        board.removeAttribute("data-rook-gm3");
+        unmark();
         parent.removeAttribute("data-rook-anchor");
         parent.removeAttribute("data-rook-turn");
       }
@@ -223,7 +254,7 @@
       if (!layer.view(select.value,parent.hasAttribute("data-rook-turn"),home)) fail();
     }
     function rotating(value) {
-      controlsInput.mode(value);
+      controlsInput?.mode(value);
       parent.toggleAttribute("data-rook-turn",value);
       rotate.setAttribute("aria-pressed",String(value));
       rotate.textContent = value ? "Done" : "Rotate";
@@ -235,16 +266,12 @@
       layout(initial);
       layer = globalThis[Symbol.for("gm3.lesson")](canvas,fail,align);
       if (!layer || !layer.view(select.value,false)) { dispose(); return null; }
-      controlsInput=input.listen(board,canvas,layer,initial,()=>{
-        rotating(false);
-        rotate.focus({preventScroll:true});
-      },fail,offer);
     } catch (error) { dispose(); throw error; }
     rotate.onclick = () => rotating(!parent.hasAttribute("data-rook-turn"));
-    gm.onclick = () => { controlsInput.cancel(); angle(true); };
+    gm.onclick = () => { controlsInput?.cancel(); angle(true); };
     flat.onclick = () => chrome.storage.local.set({chessmen:"native"});
-    select.onchange = () => { controlsInput.cancel(); angle(); chrome.storage.local.set({rookCamera:select.value}); };
-    return Object.freeze({stage,layout,dispose,accept:controlsInput.accept});
+    select.onchange = () => { controlsInput?.cancel(); angle(); chrome.storage.local.set({rookCamera:select.value}); };
+    return Object.freeze({stage,layout,dispose,accept,retarget});
   }
 
   Object.defineProperty(globalThis,slot,{value:Object.freeze({read,create})});

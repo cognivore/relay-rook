@@ -18,10 +18,13 @@
   let enabled = false, failed = false, pending = 0, settle = 0;
   const resize = new ResizeObserver(schedule);
   const observe = new MutationObserver(schedule);
-  function clear() {
+  function clearSettle() {
     clearTimeout(settle);
     candidate = undefined;
     settle = 0;
+  }
+  function clear() {
+    clearSettle();
     const prior = layer;
     layer = current = undefined;
     prior?.dispose();
@@ -63,9 +66,7 @@
         for (let i=0; i<64; i++) if (current.raw[i]!==view.raw[i]) changes++;
         if (changes===1 || !view.raw.replaceAll(".","")) { defer(view.raw); return; }
       }
-      clearTimeout(settle);
-      candidate = undefined;
-      settle = 0;
+      clearSettle();
       if (!layer.accept(view)) { fallback(); return; }
       current=view;
       board.setAttribute("data-rook-plane","");
@@ -87,20 +88,23 @@
     if (next===board) return;
     observe.disconnect();
     resize.disconnect();
-    clear();
+    if (next && current && layer?.retarget(next)) clearSettle();
+    else clear();
     board = next;
     if (!board) return;
     failed = false;
     // Chrome can leave old content-script DOM behind when reloading an
     // unpacked extension. Remove just the display owned by this integration.
-    board.querySelectorAll("canvas[data-rook-layer]").forEach(c=>c.remove());
-    board.parentElement?.querySelectorAll(":scope > [data-rook-stage]").forEach(s=>s.remove());
-    board.removeAttribute("data-rook-gm3");
-    board.removeAttribute("data-rook-plane");
-    board.removeAttribute("data-rook-base");
-    board.removeAttribute("data-rook-positioned");
-    board.parentElement?.style.removeProperty("--rook-plane");
-    board.parentElement?.removeAttribute("data-rook-turn");
+    if (!layer) {
+      board.querySelectorAll("canvas[data-rook-layer]").forEach(c=>c.remove());
+      board.parentElement?.querySelectorAll(":scope > [data-rook-stage]").forEach(s=>s.remove());
+      board.removeAttribute("data-rook-gm3");
+      board.removeAttribute("data-rook-plane");
+      board.removeAttribute("data-rook-base");
+      board.removeAttribute("data-rook-positioned");
+      board.parentElement?.style.removeProperty("--rook-plane");
+      board.parentElement?.removeAttribute("data-rook-turn");
+    }
     observe.observe(board,{childList:true,subtree:true,attributes:true,
       attributeFilter:["data-square","data-piece","style","class","data-promotion","data-testid","role"]});
     resize.observe(board);
@@ -126,6 +130,7 @@
   }
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (message.type !== "GM3_DISPLAY" || sender.id !== chrome.runtime.id) return;
+    if (message.boardOnly && !board) return;
     if (message.retry && failed) activate("gm3");
     respond({active:!!current,count:current?.raw.replaceAll(".","").length,failed,
       board:!!board,squares:board?.querySelectorAll(native).length,
