@@ -63,3 +63,17 @@ export function masks(p:Position,raw:Placement,previous:Placement|null):readonly
   }
   return Object.freeze(candidates);
 }
+
+// A slider can conduct a tag past a square that does not get its king out of check.
+// If that square is on the way to a legal landing, wait rather than inferring extra turns.
+export function passing(p:Position,raw:Placement,solver:Engine):readonly Step[]{
+  const changed=differences(p.board,raw);
+  if(changed.length!==2)return Object.freeze([]);
+  const from=changed.find(i=>raw[i]==="."),via=changed.find(i=>p.board[i]===".");
+  if(from===undefined||via===undefined||p.board[from]!==raw[via]||side(raw[via]!)!==p.turn)return Object.freeze([]);
+  const dx=via%8-from%8,dy=(via>>3)-(from>>3);
+  return Object.freeze(solver.moves(p,from).filter(m=>{
+    const x=m.to%8-from%8,y=(m.to>>3)-(from>>3);
+    return x*dy===y*dx&&dx*x+dy*y>0&&Math.max(Math.abs(x),Math.abs(y))>Math.max(Math.abs(dx),Math.abs(dy));
+  }));
+}

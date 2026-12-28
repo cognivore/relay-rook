@@ -2,7 +2,7 @@ import {differences,invalid,ok,type Parsed,type Placement,type Position,type Ste
 import {displacement,follow,type Shadow} from "./shadow.mts";
 import {centre} from "./result.mts";
 import {reconcile} from "./reconcile.mts";
-import {landed,localNoise,masks} from "./disturbance.mts";
+import {landed,localNoise,masks,passing} from "./disturbance.mts";
 import {engine,score,standard,type Route,type SearchLimits} from "./search.mts";
 
 export type Origin="seen"|"gap"|"disturbed"|"overlap"|"corrected"|"selected"|"restored";
@@ -56,7 +56,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
   }
   function seen(lines:readonly Line[],at:number,origin:Origin){
     const first=lines[0]!,length=first.plies.length;
-    if(length>maximumPlies)return set({stage:"limit",note:"The 1,024 half-move score is full. Export and start another segment from the last agreed FEN."});
+    if(lines.some(l=>l.plies.length>maximumPlies))return set({stage:"limit",note:"The 1,024 half-move score is full. Export and start another segment from the last agreed FEN."});
     returnTo=null;
     const last=first.plies.at(-1)?.step;
     const pendingCastle=lines.some(x=>{
@@ -71,13 +71,38 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     return set({stage:"ready",uncertainFrom:null,lines:frozen([...lines]),at,common,confirmed:Math.min(common,Math.max(0,length-1)),pendingCastle,
       note,restore:0,candidates:frozen([]),gaps:state.gaps+Number(origin==="gap"),revisions:state.revisions+Number(origin==="corrected")});
   }
-  function attempt(frame:Placement,at:number,previous:Placement|null){
+  function attempt(frame:Placement,at:number,previous:Placement|null,priorAt=at){
     const active=state.lines;
     const anchor=current(state);
     const hold=(stage:Stage,note:string,candidates:readonly string[]=[],restore=0)=>{
       if(evidence.at(-1)!==frame)evidence=frozen([...evidence.slice(-15),frame]);
       return set({stage,note,restore,candidates:frozen([...new Set(candidates)].slice(0,16))});
     };
+    // Two adjacent observations can each span a missing reply. Recheck the first
+    // interval independently, preserving hidden rights and the side to move.
+    function across(mid:Placement,sources:readonly Line[]):View|null{
+      const results:Line[]=[];
+      let capacity=limits.nodes;
+      for(const l of sources){
+        const first=solver.gap(end(l),mid,2,{...limits,nodes:capacity});
+        if(first.limited)return hold("limit","Too many explanations for the preceding report. Keep the trace.");
+        capacity-=first.visits;
+        for(const path of first.routes){
+          const hidden=extend(l,path,priorAt,"gap");
+          const matches=solver.direct(end(hidden),frame);
+          if(matches.length){
+            for(const m of matches)results.push(extend(hidden,[m],at,"seen"));
+          }else{
+            const more=solver.gap(end(hidden),frame,2,{...limits,nodes:capacity});
+            if(more.limited)return hold("limit","Could not check all continuations after a missed move.");
+            capacity-=more.visits;
+            for(const route of more.routes)results.push(extend(hidden,route,at,"gap"));
+          }
+          if(results.length>limits.branches)return hold("limit","Too many move orders. The last score is intact.");
+        }
+      }
+      return results.length?seen(results,at,"gap"):null;
+    }
     const gesture=centre(frame);
     if(gesture)return hold("signal","Centre kings suggest "+gesture+". Hold to sign or play on.",[],returnTo===null?0:Math.max(0,state.common-returnTo));
     if(frame===anchor.board){
@@ -110,6 +135,10 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     if(returnTo!==null&&active.length===1){
       const plies=active[0]!.plies,prefix=plies.slice(0,returnTo);
       const base=prefix.at(-1)?.step.after??start;
+      if(previous===base.board&&plies.at(-1)?.origin==="gap"&&limits.plies>=2){
+        const repetition=across(previous,active);
+        if(repetition)return repetition;
+      }
       const fresh=solver.direct(base,frame).find(m=>m.uci!==plies[returnTo!]?.step.uci);
       if(fresh){
         const removed=plies.length-returnTo;
@@ -136,7 +165,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       }
     }
     if(corrected.length)return seen(corrected,at,"corrected");
-    const options=active.flatMap(l=>solver.partial(end(l),frame));
+    const options=active.flatMap(l=>[...solver.partial(end(l),frame),...passing(end(l),frame,solver)]);
     if(options.length)return hold("moving","Handling pieces. The exact position has not arrived yet.",options.map(m=>m.san));
     if(state.pendingCastle&&active.some(l=>{
       const last=l.plies.at(-1)?.step;
@@ -157,9 +186,15 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
 
     if(!differences(anchor.board,frame).some(i=>frame[i]!=="."))
       return hold("moving","Several pieces are lifted. Waiting for a landing.");
-    const overlapping=active.flatMap(l=>solver.overlap(end(l),frame).map(s=>extend(l,[s],at,"overlap")));
-    if(overlapping.length&&overlapping.every(l=>end(l).board===end(overlapping[0]!).board)&&overlapping.length<=limits.branches){
-      return visible(overlapping,"overlap");
+    // A capture and recapture on a square with an identical replacement can leave
+    // only two empty origins. Do not turn a pair of lifts into moves until later
+    // evidence also fits the missing captures.
+    if(previous&&previous!==anchor.board&&limits.plies>=2){
+      const removed=differences(anchor.board,previous);
+      if(removed.length===2&&removed.every(k=>previous[k]==="."&&frame[k]===".")){
+        const captures=across(previous,active);
+        if(captures)return captures;
+      }
     }
     const likely=active.flatMap(l=>landed(end(l),frame,solver).map(s=>extend(l,[s],at,"disturbed")));
     const sameBoard=(lines:readonly Line[])=>lines.length>0&&lines.length<=limits.branches&&lines.every(l=>end(l).board===end(lines[0]!).board);
@@ -169,6 +204,10 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         return previous[m.to]!==frame[m.to]&&differences(m.after.board,frame).every(k=>previous[k]===frame[k]);
       });
       if(sameBoard(fresh))return visible(fresh,"disturbed");
+    }
+    const overlapping=active.flatMap(l=>solver.overlap(end(l),frame).map(s=>extend(l,[s],at,"overlap")));
+    if(overlapping.length&&overlapping.every(l=>end(l).board===end(overlapping[0]!).board)&&overlapping.length<=limits.branches){
+      return visible(overlapping,"overlap");
     }
     let remaining=limits.nodes;
     const known=new Map<string,ReturnType<typeof solver.gap>>();
@@ -268,7 +307,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
   function observe(frame:Placement,at:number):Parsed<View>{
     if(!Number.isFinite(at)||at<state.at||at>86_400_000)
       return invalid("Use a monotonic session clock between 0 and 86,400,000 ms. The previous score is unchanged.");
-    const previous=state.board,changed=frame!==previous;
+    const previous=state.board,priorAt=state.at,changed=frame!==previous;
     set({board:frame,at,frames:state.frames+1,changes:state.changes+Number(changed)},false);
     if(state.stage==="waiting"&&frame!==start.board)return ok(state);
     if(state.stage==="reconnect"&&frame!==current(state).board)return ok(changed?set({}):state);
@@ -288,14 +327,14 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         return ok(settled);
       }
       const movingOn=inPlay.find(x=>x.landed);
-      if(movingOn&&!solver.direct(moving,frame).length&&movingOn.plies.length<=maximumPlies){
+      if(movingOn&&!solver.direct(moving,frame).length&&!passing(moving,frame,solver).length&&movingOn.plies.length<=maximumPlies){
         const safe=state.uncertainFrom??Math.min(state.confirmed,movingOn.baseline);
         const changedHistory=state.lines[0]!.plies.some((p,i)=>p.step.uci!==movingOn.plies[i]?.step.uci);
         seen([line(movingOn.plies)],at,changedHistory?"corrected":"disturbed");
         return ok(set({stage:"disturbed",uncertainFrom:safe,note:"A piece may be one square away. Kept the moves around it provisional."}));
       }
     }
-    return ok(attempt(frame,at,previous));
+    return ok(attempt(frame,at,previous,priorAt));
   }
   function interrupt(){
     evidence=frozen([]);

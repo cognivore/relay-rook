@@ -44,3 +44,26 @@ test("Correct square and opponent reply registered together still repair the ear
   assert.equal(fork.lines.length,2);assert.equal(fork.confirmed,2);
   assert.equal(read("Bxf7+").lines.length,1);verify();
 });
+
+test("A pawn captures a pawn which is replaced by an identical pawn on recapture",()=>{
+  const {read,verify}=trial("4k3/p7/1p6/2P5/8/8/5P2/4K3 w - - 0 1");
+  read("cxb6",{},true);
+  assert.equal(read("axb6").common,0);
+  read("f4",{},true);assert.equal(read("Kd7").common,4);verify();
+});
+test("Successive pairs of reports can contain a real repetition",()=>{
+  const {read,verify}=trial();
+  read("Nf3",{},true);read("Nf6");read("Ng1",{},true);
+  assert.equal(read("Ng8").stage,"takeback");
+  read("e4",{},true);read("c5");verify();
+});
+test("An illegal intermediate reading on the way to block check cannot invent a three-ply detour",()=>{
+  const {read,verify}=trial("4k3/8/2r5/8/8/8/4Q3/6K1 b - - 0 1");
+  const v=read("",{c6:".",d6:"r"});
+  assert.equal(v.stage,"moving");assert.equal(v.common,0);read("Re6");verify();
+});
+test("Prefer the knight that was present rather than a different knight that went off earlier",()=>{
+  const {read,verify}=trial("1n2k3/8/5n2/8/8/8/5P2/4K3 w - - 0 1");
+  read("",{b8:"."});read("f4",{b8:"."});read("Nfd7",{b8:"."});
+  read("Kd2");verify();
+});
