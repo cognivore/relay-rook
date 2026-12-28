@@ -13,18 +13,32 @@ enum Scope {
     Short,
     Long,
     Variable,
+    Blitz2024,
+    Blitz2025,
 }
 
-fn trial(folder: &Path, seed: u32, scope: Scope) -> io::Result<()> {
+fn trial(folder: &Path, seed: u32, scope: Scope, index: u32, workers: u32) -> io::Result<()> {
     let path = folder.join(format!("{seed}.json.partial"));
     let mut node = Command::new("node");
     node.args(["--max-old-space-size=512", "tests/stress.mts"])
         .arg(format!("--seed={seed}"));
-    if matches!(scope, Scope::Long | Scope::Variable) {
-        node.arg("--long");
-    }
-    if matches!(scope, Scope::Variable) {
-        node.arg("--case=variable");
+    match scope {
+        Scope::Short => (),
+        Scope::Long => {
+            node.arg("--long");
+        }
+        Scope::Variable => {
+            node.args(["--long", "--case=variable"]);
+        }
+        Scope::Blitz2024 | Scope::Blitz2025 => {
+            let year = if matches!(scope, Scope::Blitz2024) {
+                2024
+            } else {
+                2025
+            };
+            node.arg(format!("--blitz={year}"))
+                .arg(format!("--split={index}/{workers}"));
+        }
     }
     let status = node
         .stdin(Stdio::null())
@@ -44,8 +58,10 @@ fn main() -> io::Result<()> {
         [_, _] => Scope::Short,
         [_, _, mode] if mode == "--long" => Scope::Long,
         [_, _, mode] if mode == "--variable" => Scope::Variable,
+        [_, _, mode] if mode == "--blitz=2024" => Scope::Blitz2024,
+        [_, _, mode] if mode == "--blitz=2025" => Scope::Blitz2025,
         _ => return Err(Error::other(
-            "Use rust-script tests/sweep.rs FIRST_SEED WORKERS [--long|--variable] in the recorder package.",
+            "Use rust-script tests/sweep.rs FIRST_SEED WORKERS [--long|--variable|--blitz=2024|--blitz=2025] in the recorder package.",
         )),
     };
     let first = args[0].parse::<u32>().map_err(|e| {
@@ -74,7 +90,9 @@ fn main() -> io::Result<()> {
         for i in 0..workers {
             let seed = first.wrapping_add(i.wrapping_mul(0x9e3779b1));
             let dir = &folder;
-            match thread::Builder::new().spawn_scoped(pool, move || trial(dir, seed, scope)) {
+            match thread::Builder::new()
+                .spawn_scoped(pool, move || trial(dir, seed, scope, i, workers))
+            {
                 Ok(job) => pending.push((seed, job)),
                 Err(e) => issues.push(format!("Could not start seed {seed}. {e}")),
             }
