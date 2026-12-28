@@ -1,6 +1,7 @@
 "use strict";
 
 (() => {
+  if (window !== window.top) return;
   const installed = Symbol.for("relay-rook.sync");
   if (globalThis[installed]) return;
   globalThis[installed] = true;
@@ -16,11 +17,14 @@
   let debounceTimer = null;
   let settleTimer = null;
   let awaitingSimResult = false;
+  // Normal navigation runs at document_start. Late injection is a hot
+  // update into a live lesson, which must not force an initial robot move.
+  let resuming = document.readyState !== "loading";
 
   const {find:findBoard,parseChessableBoard,fenDiff} = globalThis[Symbol.for("relay-rook.grid")];
 
   function readAndRelay() {
-    if (!chrome.runtime?.id || awaitingSimResult) return;
+    if (!chrome.runtime?.id || awaitingSimResult || document.hidden) return;
     const boardEl = findBoard();
     if (!boardEl) return;
     const result = parseChessableBoard(boardEl);
@@ -34,12 +38,13 @@
     lastOrientation = result.orientation;
 
     chrome.runtime.sendMessage({
-      type: "FEN_UPDATE",
+      type: resuming ? "RESUME_BOARD" : "FEN_UPDATE",
       fen: result.fen,
       orientation: result.orientation,
       fenChanged,
       orientationChanged,
     });
+    resuming = false;
   }
 
   function onBoardMutation() {
@@ -63,7 +68,7 @@
       attributeFilter: ["data-piece", "style"],
     });
     readAndRelay();
-    chrome.runtime.sendMessage({ type: "BOARD_FOUND" });
+    if (!document.hidden && !lastFen) chrome.runtime.sendMessage({ type: "BOARD_FOUND" });
   }
 
   function detachBoardObserver() {
@@ -91,7 +96,7 @@
         lastOrientation = null;
         awaitingSimResult = false;
         clearTimeout(settleTimer);
-        chrome.runtime.sendMessage({ type: "BOARD_LOST" });
+        if (!document.hidden) chrome.runtime.sendMessage({ type: "BOARD_LOST" });
       }
     });
     bodyObserver.observe(document.body, { subtree: true, childList: true });
@@ -133,10 +138,14 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === "PHYSICAL_FEN" && lastFen) {
-      const move = fenDiff(lastFen, msg.placement);
+      const board = findBoard();
+      const current = board && parseChessableBoard(board);
+      const move = !document.hidden && !awaitingSimResult && lastFen===msg.expected &&
+        current?.fen===lastFen && fenDiff(lastFen, msg.placement);
       if (move) playMoveOnBoard(move.from, move.to);
       sendResponse({ ok: !!move });
     } else if (msg.type === "RECONNECT") {
+      resuming = false;
       detachBoardObserver();
       lastFen = null;
       lastOrientation = null;
@@ -149,16 +158,23 @@
   });
 
   // Heartbeat to recover the service worker if it was restarted.
-  setInterval(() => {
-    try {
-      if (boardObserver) chrome.runtime.sendMessage({ type: "HEARTBEAT" }).catch(() => {});
-    } catch { /* extension context invalidated */ }
+  const heart = setInterval(() => {
+    if (!chrome.runtime?.id) { clearInterval(heart); return; }
+    if (boardObserver && !document.hidden && lastFen)
+      chrome.runtime.sendMessage({ type:"HEARTBEAT",fen:lastFen,orientation:lastOrientation });
   }, 20000);
 
   function init() {
     tryAttach();
     watchForBoard();
-    chrome.runtime.sendMessage({ type: "CONTENT_READY" });
+    document.addEventListener("visibilitychange", () => {
+      if (!chrome.runtime?.id || document.hidden || !observedBoard) return;
+      if (lastFen) {
+        lastFen = lastOrientation = null;
+        resuming = true;
+      }
+      readAndRelay();
+    });
   }
 
   if (document.readyState === "loading") {

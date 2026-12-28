@@ -34,18 +34,20 @@ async function rendererRequest(type, sender) {
   return { ready: true };
 }
 
-// Attach just the display to lessons already open during an update. Do not
-// refresh a student's page, synthesise any input or push a position to BLE.
-chrome.runtime.onInstalled.addListener(async () => {
+// Restore both listeners to an open document. The relay resumes read-only
+// until the position changes, the user reconnects or the two boards match.
+async function attachOpenLessons() {
   const tabs = await chrome.tabs.query({ url: "https://*.chessable.com/*" });
   for (const tab of tabs) {
     if (!tab.id || tab.discarded) continue;
     try {
       await chrome.scripting.executeScript({
-        target: { tabId: tab.id, allFrames: true }, files: ["src/boardParser.js","src/lesson.js","src/pieces.js"], world: "ISOLATED"
+        target: { tabId: tab.id, allFrames: true },
+        files: ["src/boardParser.js","src/content.js","src/lesson.js","src/pieces.js"], world:"ISOLATED"
       });
     } catch (error) {
       console.warn("[relay-rook] Could not attach to an open lesson. Reopen it to retry.", error);
     }
   }
-});
+}
+chrome.runtime.onInstalled.addListener(attachOpenLessons);

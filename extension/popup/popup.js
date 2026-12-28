@@ -61,7 +61,8 @@ function renderState(s) {
   if (!s.enabled) { setStatus("gray", "Sync disabled"); fenDisplay.textContent = "--"; return; }
   if (s.boardPresent && s.lastFen) {
     const facing = s.lastOrientation ? `, ${s.lastOrientation} facing you` : "";
-    setStatus("green", "Syncing board" + facing);
+    if (s.waitingForMatch) setStatus("gray", "Waiting for physical board" + facing);
+    else setStatus("green", "Syncing board" + facing);
     fenDisplay.textContent = s.lastFen;
   }
   else if (s.boardPresent) { setStatus("green", "Board detected, waiting..."); fenDisplay.textContent = "--"; }

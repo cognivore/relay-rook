@@ -29,6 +29,7 @@ const state = {
 };
 
 let chessableTabId = null;
+let lessonDocument = null;
 let pollTimer = null;
 
 // Lock state: when the server flags a rollback (or we push a new FEN),
@@ -95,13 +96,14 @@ const startPoll = () => { stopPoll(); pollTimer = setInterval(pollPhysical, POLL
 const stopPoll  = () => { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } };
 
 async function pollPhysical() {
-  if (!state.enabled || !state.boardPresent || chessableTabId === null) return;
+  if (!state.enabled || !state.boardPresent || !state.lastFen || chessableTabId === null) return;
+  const tab = chessableTabId, doc = lessonDocument, expected = state.lastFen;
   try {
     const resp = await fetch(`${state.apiUrl}/api/board/fen`, { signal: AbortSignal.timeout(2000) });
     if (!resp.ok) return;
     const data = await resp.json();
     const placement = data.fen ? data.fen.split(" ")[0] : null;
-    if (!placement) return;
+    if (!placement || !state.enabled || !state.boardPresent || doc !== lessonDocument || expected !== state.lastFen) return;
 
     if (lockFen !== null) {
       if (placement === lockFen) lockFen = null; // physical complied
@@ -112,11 +114,12 @@ async function pollPhysical() {
 
     lastSentPlacement = placement;
     log("physical board moved:", placement);
-    chrome.tabs.sendMessage(chessableTabId, { type: "PHYSICAL_FEN", placement }).catch(() => {});
+    const reply = await chrome.tabs.sendMessage(tab, {type:"PHYSICAL_FEN",placement,expected}, {documentId:doc});
+    if (!reply?.ok && doc===lessonDocument && lastSentPlacement===placement) lastSentPlacement = null;
   } catch { /* poll failure, ignore */ }
 }
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+function relayRequest(msg, sender, sendResponse) {
   if (msg.type === "GM3_LOAD" || msg.type === "GM3_STATUS") {
     rendererRequest(msg.type, sender).then(sendResponse, error => {
       console.warn("[relay-rook] Could not start the local renderer. Chessable pieces remain visible.", error);
@@ -124,15 +127,34 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     });
     return true;
   }
-  if (sender.tab) chessableTabId = sender.tab.id;
-
   if (!state.enabled && msg.type !== "GET_STATE" && msg.type !== "SET_CONFIG") {
     sendResponse({ ok: false, reason: "disabled" });
     return false;
   }
 
   switch (msg.type) {
+    case "HEARTBEAT":
+      if (sender.documentId === lessonDocument && state.boardPresent && state.lastFen) {
+        if (!pollTimer) startPoll();
+        sendResponse({ok:true});
+        return false;
+      }
+      // A worker restart lost its in-memory owner. Resume without pushing.
+    case "RESUME_BOARD":
+      chessableTabId = sender.tab.id;
+      lessonDocument = sender.documentId;
+      state.lastFen = lockFen = msg.fen;
+      state.boardPresent = true;
+      if (state.orientationMode==="auto") state.lastOrientation = msg.orientation;
+      lastSentPlacement = null;
+      setBadge("ON", BADGE_SYNCING);
+      startPoll();
+      sendResponse({ok:true});
+      return false;
+
     case "FEN_UPDATE": {
+      chessableTabId = sender.tab.id;
+      lessonDocument = sender.documentId;
       const tasks = [];
       if (msg.fenChanged) {
         state.lastFen = msg.fen;
@@ -159,6 +181,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     case "BOARD_FOUND":
+      chessableTabId = sender.tab.id;
+      lessonDocument = sender.documentId;
       state.boardPresent = true;
       setBadge("ON", BADGE_SYNCING);
       startPoll();
@@ -166,6 +190,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return false;
 
     case "BOARD_LOST":
+      if (sender.documentId !== lessonDocument) { sendResponse({ok:false}); return false; }
+      lessonDocument = chessableTabId = null;
       state.boardPresent = false;
       state.lastFen = null;
       lockFen = null;
@@ -180,24 +206,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       lastSentPlacement = null;
       stopPoll();
       if (chessableTabId !== null) {
-        chrome.tabs.sendMessage(chessableTabId, { type: "RECONNECT" }, (r) =>
+        chrome.tabs.sendMessage(chessableTabId, { type: "RECONNECT" }, {documentId:lessonDocument}, (r) =>
           sendResponse(r || { ok: false }));
         return true;
       }
       sendResponse({ ok: false, reason: "no tab" });
       return false;
 
-    case "HEARTBEAT":
-      if (state.boardPresent && !pollTimer) startPoll();
-      sendResponse({ ok: true });
-      return false;
-
-    case "CONTENT_READY":
-      sendResponse({ ok: true });
-      return false;
-
     case "GET_STATE":
-      sendResponse({ ...state });
+      sendResponse({ ...state, waitingForMatch:lockFen!==null });
       return false;
 
     case "SET_CONFIG":
@@ -229,6 +246,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: false, reason: "unknown message type" });
       return false;
   }
-});
+}
 
-loadConfig().then(() => setBadge(state.enabled ? "" : "OFF", BADGE_IDLE));
+const ready = loadConfig().then(() => setBadge(state.enabled ? "" : "OFF", BADGE_IDLE));
+chrome.runtime.onMessage.addListener((msg,sender,respond) => {
+  ready.then(() => relayRequest(msg,sender,respond)).catch(error => {
+    console.warn("[relay-rook] Could not handle the board update. Reconnect to retry.",error);
+    respond({ok:false});
+  });
+  return true;
+});
