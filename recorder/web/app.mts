@@ -5,7 +5,8 @@ import {meter} from "../src/metrics.mts";
 import {examples,lesson,synthetic} from "../src/examples.mts";
 import {decode} from "../src/chessnut.mts";
 import {replay,type Session} from "../src/session.mts";
-import {table,type Ticket} from "../src/table.mts";
+import {dispatch,record} from "../src/receiver.mts";
+import {table,type Ticket,type Input} from "../src/table.mts";
 import {reasons,results,type Result} from "../src/result.mts";
 import {encode,header,maxChars,parseTrace,settings,startLine,type Control,type Start} from "../src/trace.mts";
 import type {Message,Phase} from "../src/port.mts";
@@ -147,23 +148,19 @@ function review(cmd:Control,ticket:Ticket){
   else decide(cmd,ticket);
 }
 
-function observe(input:Parameters<typeof desk.offer>[0],at:number){
-  const old=live(),events=old.view().events;
-  const result=desk.offer(input,at);
-  if(result.kind==="invalid"){
-    if("board" in input){
-      const rejected=desk.offer({kind:"rejected"},at);
-      if(rejected.kind==="ok"){save(live());alertUser(result.reason);schedule();return}
-    }
-    disconnect(result.reason);return;
+function observe(input:Input,at:number){
+  const result=record(desk,input,at);
+  if(result.kind==="fault"){disconnect(result.reason);return}
+  if(result.kind==="rejected"){
+    rejected++;save(live());alertUser(result.reason);schedule();return;
   }
-  if(old!==live()){
-    save(old);manualTicket=null;slipTicket=null;
+  if(result.before!==live()){
+    save(result.before);manualTicket=null;slipTicket=null;
     if(dialog("slip").open)dialog("slip").close();
     if(dialog("confirm").open)dialog("confirm").close();
     notice("Previous game stored separately. Recording the new game.");
   }
-  if(result.value.events!==events||old!==live())save(live());
+  if(result.changed)save(live());
 }
 function disconnect(reason?:string){
   channel.stop();
@@ -213,43 +210,43 @@ function ingest(msg:Message){
     if(phase==="searching")chooseDevice(msg.slot,msg.pro,msg.strength);schedule();return;
   }
   clock=clockBase+msg.at;
-  if(msg.kind==="state"){
-    phase=msg.state;
-    if(phase==="online"&&!writeFault)show("alert",false);
-    if(!["searching","connecting","online"].includes(phase)){
-      if(testing&&probe)probe=requireValue(bench(probe,null,clock));
-      else if(desk.connected())observe({kind:"disconnect"},clock);
-      previousAt=null;
-    }
-    const problem=messages[phase];
-    if(problem)alertUser(problem+(msg.code!==null?" Device status "+msg.code+".":""));
-    schedule();return;
-  }
-  if(phase!=="online"&&phase!=="connecting")return;
-  if(msg.kind==="tick"){
-    if(live().view().signal&&!testing){observe({kind:"tick"},clock);schedule()}
-    return;
-  }
-  if(msg.kind==="rejected"){
-    rejected++;alertUser(msg.reason);
-    if(testing&&probe)probe=requireValue(bench(probe,null,clock));
-    else observe({kind:"rejected"},clock);
-    schedule();return;
-  }
-  const begin=performance.now();
-  seen++;
-  if(previousAt!==null)arrival.add(msg.at-previousAt);
-  previousAt=msg.at;
-  if(testing&&probe){
-    lastBench=msg.frame.board;
-    const updated=bench(probe,lastBench,clock);
-    if(updated.kind==="invalid"){disconnect(updated.reason);return}
-    probe=updated.value;
-  }else{
-    observe(msg.frame,clock);processing.add(performance.now()-begin);
-  }
-  schedule();
+  dispatch(phase,msg,clock,liveRadio);
 }
+const liveRadio=Object.freeze({
+  phase(next:Phase,code:number|null){
+    phase=next;
+    if(phase==="online"&&!writeFault)show("alert",false);
+    const problem=messages[phase];
+    if(problem)alertUser(problem+(code!==null?" Device status "+code+".":""));
+    schedule();
+  },
+  rejected(reason:string){rejected++;alertUser(reason)},
+  input(input:Input,at:number){
+    if(!("board" in input)){
+      if(input.kind==="tick"){
+        if(live().view().signal&&!testing){observe(input,at);schedule()}
+        return;
+      }
+      if(input.kind==="disconnect")previousAt=null;
+      if(testing&&probe)probe=requireValue(bench(probe,null,at));
+      else if(input.kind==="rejected"||desk.connected())observe(input,at);
+      schedule();return;
+    }
+    const begin=performance.now();
+    seen++;
+    if(previousAt!==null)arrival.add(at-previousAt);
+    previousAt=at;
+    if(testing&&probe){
+      lastBench=input.board;
+      const updated=bench(probe,lastBench,at);
+      if(updated.kind==="invalid"){disconnect(updated.reason);return}
+      probe=updated.value;
+    }else{
+      observe(input,at);processing.add(performance.now()-begin);
+    }
+    schedule();
+  }
+});
 const channel=link(ingest,disconnect);
 function connect(){
   if(connected()){disconnect();return}
