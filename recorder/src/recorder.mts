@@ -49,6 +49,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
   type Rewind=Readonly<{sources:readonly Line[];common:number;removed:number}>;
   let shadows:readonly Alternatives[]=frozen([]),returnTo:Rewind|null=null;
   let state=startView(start),evidence:readonly Placement[]=frozen([]),protectedCount=0;
+  let beforeSignal:View|null=null;
   const end=(x:Line)=>x.plies.at(-1)?.step.after??start;
   function previousPosition(frame:Placement,active:readonly Line[]):Rewind|null{
     const prefixes=new Map<string,Line>();
@@ -458,10 +459,32 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     if(!Number.isFinite(at)||at<state.at||at>86_400_000)
       return invalid("Use a monotonic session clock between 0 and 86,400,000 ms. The previous score is unchanged.");
     const previous=state.board,priorAt=state.at,changed=frame!==previous;
+    // Moving the last king a second time can resemble a correction or a
+    // takeback. Keep the matching position from before that separate lift.
+    // Only king handling on the way to the centre can reuse the snapshot.
+    if(changed&&previous){
+      const diff=differences(previous,frame);
+      const last=state.lines[0]!.plies.at(-1)?.step;
+      if(state.stage==="ready"&&last&&last.after.board===previous&&diff.length===1&&
+          last.to===diff[0]&&previous[last.to]?.toLowerCase()==="k"&&frame[last.to]===".")
+        beforeSignal=state;
+      if(beforeSignal&&diff.some(i=>
+        !(previous[i]?.toLowerCase()==="k"&&frame[i]===".")&&
+        !(frame[i]?.toLowerCase()==="k"&&[27,28,35,36].includes(i))))beforeSignal=null;
+    }
     set({board:frame,at,frames:state.frames+1,changes:state.changes+Number(changed)},false);
     if(state.stage==="waiting"&&frame!==start.board)return ok(state);
     if(state.stage==="reconnect"&&frame!==current(state).board)return ok(changed?set({}):state);
     if(!changed&&state.stage!=="ready"&&state.stage!=="reconnect"&&state.stage!=="waiting")return ok(state);
+    if(changed&&centre(frame)){
+      if(beforeSignal){
+        const {lines,common,confirmed,uncertainFrom,reviewFrom,pendingCastle,possibleEnd}=beforeSignal;
+        beforeSignal=null;
+        returnTo=null;shadows=frozen([]);evidence=frozen([]);
+        set({lines,common,confirmed,uncertainFrom,reviewFrom,pendingCastle,possibleEnd,restore:0},false);
+      }
+      return ok(attempt(frame,at,previous,priorAt));
+    }
     const optional=state.possibleEnd;
     if(changed&&(returnTo===null||shadows.length)){
       const rollback=returnTo===null?null:end(returnTo.sources[0]!);
@@ -521,6 +544,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     return ok(attempt(frame,at,previous,priorAt));
   }
   function interrupt(){
+    beforeSignal=null;
     evidence=frozen([]);
     shadows=frozen([]);returnTo=null;
     if(state.stage==="waiting")return set({board:null});
@@ -580,7 +604,11 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     }
     return invalid("That decision is unavailable for the current position. Keep the score and review the visible choices.");
   }
-  return Object.freeze({view:()=>state,observe,resolve,interrupt});
+  return Object.freeze({view:()=>state,observe,interrupt,resolve:(version:number,cmd:Command)=>{
+    const chosen=resolve(version,cmd);
+    if(chosen.kind==="ok")beforeSignal=null;
+    return chosen;
+  }});
 }
 export type Recorder=ReturnType<typeof recorder>;
 export type Decision=Parameters<Recorder["resolve"]>[1];

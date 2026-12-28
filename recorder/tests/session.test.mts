@@ -278,3 +278,22 @@ test("A physical rewind works on either side of an unresolved order, without tap
     assert.ok(s.trace().events.every(e=>e.kind!=="decision"));again(s);
   }
 });
+
+test("A lifted king taken to the centre to sign cannot rewrite its previous landing",()=>{
+  for(const [fen,last,lift,first,other,both,san]of [
+    ["8/8/4K1k1/8/8/8/5P2/8 w - - 0 1",{e6:".",d6:"K"},{d6:"."},{d5:"K"},{g6:"."},{e4:"k"},"Kd6"],
+    ["8/8/4k3/8/3K4/8/5P2/8 w - - 0 1",{d4:".",e4:"K"},{e4:"."},{d4:"K"},{e6:"."},{e4:"k"},"Ke4"],
+  ]as const){
+    const start=take(position(fen)),s=session(settings(start));see(s,start.board);
+    const end=shift(start.board,last);see(s,end);see(s,end);
+    const lifted=shift(end,lift);see(s,lifted);
+    const arrival=shift(lifted,first);see(s,arrival);
+    const second=shift(arrival,other);see(s,second);
+    const signal=see(s,shift(second,both));
+    const signed=take(s.advance(signal.at+3000));
+    assert.equal(signed.decision?.through,1);
+    assert.equal(signed.game.lines[0]!.plies[0]!.step.san,san);
+    const score=new Chess();score.loadPgn(s.pgn());assert.deepEqual(score.history(),[san]);
+    again(s);
+  }
+});
