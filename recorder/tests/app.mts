@@ -6,12 +6,16 @@ import {chromium,type Page} from "playwright-core";
 import {AxeBuilder} from "@axe-core/playwright";
 import {lesson,synthetic} from "../src/examples.mts";
 import {protocol} from "../src/port.mts";
-import {encode} from "../src/trace.mts";
+import {encode,parseTrace} from "../src/trace.mts";
+import {replay} from "../src/session.mts";
 import {cells} from "../src/board.mts";
 import {shift,take} from "./trial.mts";
 
 type Logs=Readonly<{run:number;op:string;contents?:string;ext?:string;reference?:number}>;
-declare global{interface Window{calls:Logs[]}}
+declare global{interface Window{
+  calls:Logs[];
+  archiveTrial:{fault:"normal"|"aborted"|"quota";at:number;writes:number};
+}}
 const browser=await chromium.launch({executablePath:process.env.CHROME??"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",headless:true});
 const errors:string[]=[],url="https://rook.local.test/";
 const notification=(board:string)=>({kind:"data",data:Buffer.from(synthetic(take(cells(board))).buffer).toString("base64")});
@@ -156,6 +160,79 @@ try{
   await page.getByRole("button",{name:"Newest games"}).waitFor();
   await page.locator("#recent button").last().click();await page.locator("#finish").waitFor();
   assert.match(await page.innerText("#moveList"),/Bc4/);
+  // Fail the real archive transaction *after* its index request to
+  // verify index and chunk publication are atomic on the recovery path.
+  await page.addInitScript(()=>{
+    const add=IDBObjectStore.prototype.add;
+    window.archiveTrial={fault:"aborted",at:1,writes:0};
+    IDBObjectStore.prototype.add=function(value:unknown,key?:IDBValidKey){
+      const t=window.archiveTrial;
+      if(this.name==="changes"&&++t.writes>=t.at){
+        if(t.fault==="aborted"){
+          t.fault="normal";
+          throw new DOMException("Private transaction detail","AbortError");
+        }
+        if(t.fault==="quota")throw new DOMException("Private device detail","QuotaExceededError");
+      }
+      return key===undefined?add.call(this,value):add.call(this,value,key);
+    };
+  });
+  await page.reload();
+  await page.click("#connect");
+  await host(page,[{kind:"state",state:"online"},...frames,{...d,at:1000},{kind:"tick",at:1250}]);
+  await page.locator("#storage").filter({hasText:"11 of 11"}).waitFor();
+  assert.equal(await page.evaluate(()=>window.archiveTrial.writes),2);
+  assert.equal(await page.isVisible("#recovery"),false);
+  await page.evaluate(()=>{window.archiveTrial={fault:"quota",at:2,writes:0}});
+  const burst=Array.from({length:520},(_,i)=>({...frames[0],at:2000+i}));
+  await host(page,[...burst,{...d,at:2600},{kind:"tick",at:2850}]);
+  await page.locator("#storageWarning").filter({hasText:"out of space"}).waitFor();
+  assert.doesNotMatch(await page.innerText("#storageWarning"),/Private/);
+  await page.click('[data-page="games"]');
+  await page.locator("#recent button").first().filter({hasText:"Partial"}).waitFor();
+  assert.match(await page.locator("#recent button").first().innerText(),/512 entries/);
+  await page.click('[data-page="game"]');
+  await host(page,[...frames.map(f=>({...f,at:3000+f.at})),{...d,at:4000},{kind:"tick",at:4250}]);
+  await page.locator("#backups button").nth(1).waitFor();
+  assert.equal(await page.evaluate(()=>window.archiveTrial.writes),2,"A quota failure should not retry per packet.");
+  await page.setViewportSize({width:320,height:774});
+  await checks(page,"Archive recovery");
+  for(const [i,n] of [522,11].entries()){
+    await page.locator("#backups button").nth(i).click();
+    const copy=(await readCalls(page)).at(-1)!;
+    assert.equal(copy.ext,"rook");
+    const restored=take(replay(take(parseTrace(copy.contents))));
+    assert.equal(restored.view().events,n);
+    assert.equal(restored.view().decision?.result,"1/2-1/2");
+  }
+  await page.evaluate(()=>{window.archiveTrial.fault="normal"});
+  await page.click("#retryStorage");
+  await page.locator("#recovery").waitFor({state:"hidden"});
+  await page.click('[data-page="games"]');
+  const stored=page.locator("#recent button");
+  await stored.first().filter({hasText:"11 entries"}).waitFor();
+  assert.match(await stored.nth(1).innerText(),/522 entries/);
+  assert.match(await stored.nth(1).innerText(),/1\/2-1\/2/);
+  await stored.nth(1).click();await page.locator("#finish").waitFor();
+  await page.click("#back");
+  await page.evaluate(()=>{window.archiveTrial={fault:"quota",at:1,writes:0}});
+  for(let i=0;i<8;i++){
+    const t=5000+i*1000;
+    await host(page,[{...frames[0],at:t},{...d,at:t+200},{kind:"tick",at:t+450}]);
+    if(!i)await page.locator("#recovery").waitFor();
+  }
+  await page.locator("#alert").filter({hasText:"Eight games"}).waitFor();
+  assert.equal(await page.locator("#backups button").count(),8);
+  await page.locator("#connectLabel").filter({hasText:"Connect Pro"}).waitFor();
+  const writes=await readCalls(page);
+  await page.click("#connect");
+  assert.deepEqual(await readCalls(page),writes,"Keep the eight pending games until capacity is available.");
+  await page.evaluate(()=>{window.archiveTrial.fault="normal"});
+  await page.click("#retryStorage");
+  await page.locator("#recovery").waitFor({state:"hidden"});
+  assert.equal(await page.isVisible("#alert"),false);
+  await page.click("#connect");
+  assert.equal((await readCalls(page)).at(-1)!.op,"scan");
   await ctx.close();
   const local=await browser.newPage();
   local.on("pageerror",e=>errors.push(e.message));

@@ -36,7 +36,9 @@ const messages:Partial<Record<Phase,string>>=Object.freeze({
   paused:"Recording paused. The hold has stopped. If the same board cannot reconnect, use Connect Pro."
 });
 let page="game",phase:Phase="stopped",clockBase=0,clock=0,dirty=0;
-let writeFault=false,activeWrite:Promise<void>|undefined;
+let writeFault=false,writing=false,retryTimer=0,retries=0;
+const retryDelays=Object.freeze([250,1000,4000]);
+const capacityMessage="Eight games are waiting to save. Recording is paused. Save the traces, free space if needed, then retry and reconnect.";
 const savedKey="rook.score.settings.1";
 function alertUser(reason:string){text("alert",reason);show("alert",true)}
 let noticeTimer=0;
@@ -96,14 +98,63 @@ function paintBench(){
   const last=probe.errors.at(-1);
   text("probeErrors",last?probe.errors.length+" issues. Last at "+last.square+" · "+last.problem+".":"No errors recorded.");
 }
-function save(s:Session){
-  if(writeFault||s.view().events===shelf.recorded(s))return;
-  const task=shelf.sync(s);
-  if(activeWrite===task)return;
-  activeWrite=task;
-  void task.then(()=>{if(activeWrite===task){activeWrite=undefined;schedule()}},e=>{
-    writeFault=true;activeWrite=undefined;localError("The game archive could not be updated.",e);schedule();
+let backupKeys="";
+function showRecovery(){
+  show("recovery",writeFault);
+  if(!writeFault){backupKeys="";el("backups").replaceChildren();return}
+  disable("retryStorage",writing);
+  const ids=shelf.pending(),key=ids.join("-");
+  if(backupKeys===key)return;
+  backupKeys=key;
+  el("backups").replaceChildren(...ids.map((id,i)=>button("Save trace "+(i+1),()=>{
+    const trace=shelf.backup(id);
+    if(!trace){notice("This game has finished saving. Open it from Archive.");return}
+    channel.save("rook",encode(trace),"RookScore-backup-"+id);
+  })));
+}
+function flush(){
+  if(writing)return;
+  writing=true;
+  clearTimeout(retryTimer);retryTimer=0;
+  if(writeFault)showRecovery();
+  void shelf.flush().then(()=>{
+    writing=false;retries=0;
+    const recovered=writeFault;
+    writeFault=false;
+    const paused=!el("alert").hidden&&el("alert").textContent===capacityMessage;
+    if(paused)show("alert",false);
+    if(recovered)showRecovery();
+    if(paused||recovered){
+      notice(paused?"Pending games saved. Reconnect your board to resume.":"Pending recordings saved on this device.");
+      if(page==="games")void archive(++loadGeneration);
+    }
+    // A report can arrive while the last transaction is finishing.
+    if(shelf.hasPending())flush();
+    schedule();
+  },(e:unknown)=>{
+    writing=false;writeFault=true;
+    const name=e instanceof DOMException?e.name:"";
+    const retry=["AbortError","UnknownError","InvalidStateError"].includes(name)?retryDelays[retries]:undefined;
+    if(retry!==undefined){retries++;retryTimer=window.setTimeout(flush,retry)}
+    const issue=name==="QuotaExceededError"?"The archive is out of space. Free space and retry.":
+      retry===undefined?"The archive stopped saving. Retry after checking storage.":
+      "A local save was interrupted. Retrying automatically.";
+    text("storageWarning",issue+" Unsaved games are in memory. Save each trace before closing the app.");
+    showRecovery();schedule();
   });
+}
+function canStart(){
+  if(!shelf.full())return true;
+  alertUser(capacityMessage);return false;
+}
+function save(s:Session){
+  if(s.view().events===shelf.recorded(s))return;
+  if(!shelf.enqueue(s)){
+    alertUser(capacityMessage);
+    return;
+  }
+  if(writeFault)showRecovery();else flush();
+  if(shelf.full()&&connected())disconnect(capacityMessage);
 }
 function schedule(){
   if(!dirty)dirty=requestAnimationFrame(()=>{dirty=0;draw()});
@@ -158,7 +209,7 @@ function observe(input:Input,at:number){
     save(result.before);manualTicket=null;slipTicket=null;
     if(dialog("slip").open)dialog("slip").close();
     if(dialog("confirm").open)dialog("confirm").close();
-    notice("Previous game stored separately. Recording the new game.");
+    if(connected())notice("Recording the new game. The previous game has a separate trace.");
   }
   if(result.changed)save(live());
 }
@@ -250,11 +301,13 @@ const liveRadio=Object.freeze({
 const channel=link(ingest,disconnect);
 function connect(){
   if(connected()){disconnect();return}
+  if(!canStart())return;
   clockBase=clock;
   el("choices").replaceChildren();show("alert",false);previousAt=null;
   phase="searching";channel.scan();schedule();
 }
 function replace(next:Start,recording?:Session){
+  if(!canStart())return;
   if(connected())disconnect();
   save(live());
   if(recording)recording.interrupt();
@@ -278,8 +331,8 @@ async function archive(token:number,before?:number){
       const b=button("",()=>void open(item.id));
       const caption=document.createElement("span"),info=document.createElement("small"),outcome=document.createElement("b");
       caption.textContent=new Date(item.date).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
-      info.textContent=item.common+" half-moves · "+item.count.toLocaleString()+" entries";
-      caption.append(info);outcome.textContent=item.closed?item.result:"Open";b.append(caption,outcome);target.append(b);
+      info.textContent=(item.copying?"Saved portion":item.common+" half-moves")+" · "+item.count.toLocaleString()+" entries";
+      caption.append(info);outcome.textContent=item.copying?"Partial":item.closed?item.result:"Open";b.append(caption,outcome);target.append(b);
     }
     if(olderThan!==undefined)target.append(button("Older games",()=>{
       window.scrollTo(0,0);void archive(++loadGeneration,olderThan);
@@ -327,6 +380,7 @@ function setup(){
   for(const b of list("[data-result]"))b.onclick=()=>selectResult(results.find(v=>v===b.dataset.result)??null);
   for(const code of "KQRBNPkqrbnp")addChoice("testTag",code,label(code));
   el("connect").onclick=connect;
+  el("retryStorage").onclick=()=>{if(writeFault&&!writing){retries=0;flush()}};
   el("demo").onclick=()=>example("bishop");
   el("flip").onclick=()=>{screen.toggle();draw()};
   el("showRaw").onclick=()=>{screen.mode(true);draw()};
@@ -377,6 +431,7 @@ function setup(){
     const next=readSettings();
     if(typeof next==="string"){alertUser(next);return}
     if(!fresh()||connected()||testing){alertUser("Finish the game and disconnect first. Use New recording to keep an unfinished game and change settings.");return}
+    if(!canStart())return;
     try{localStorage.setItem(savedKey,header(next))}catch(e){localError("Settings will apply only in this window.",e)}
     replace(next);notice("Table settings applied.");
   };
@@ -384,7 +439,6 @@ function setup(){
     const next=readSettings();
     if(typeof next==="string"){alertUser(next);return}
     ask("Set up another recording?","This disconnects the board. Save any unfinished trace and sensor CSV first.",()=>{
-      if(writeFault&&live().view().events){alertUser("Export the current trace before replacing this recording. Local autosave is unavailable.");return}
       replace(next);
     });
   };
