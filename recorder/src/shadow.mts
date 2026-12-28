@@ -38,9 +38,10 @@ export function follow(x:Shadow,raw:Placement,at:number,engine:Engine):Shadow|nu
 
 // Keep the live move immediate. Protect the export while two different histories
 // still fit one handling episode. A later return can still revise it after this interval.
-export function contested(shadows:readonly Shadow[],plies:readonly Ply[],at:number){
+export type Alternatives=readonly Shadow[];
+export function contested(shadows:readonly Alternatives[],plies:readonly Ply[],at:number){
   let safe=Infinity;
-  for(const s of shadows){
+  for(const group of shadows)for(const s of group){
     // A fast slide can cross two cells in one handling motion. A piece which
     // rested on the earlier square remains a candidate until the board
     // distinguishes the histories, even if the repair takes several turns.

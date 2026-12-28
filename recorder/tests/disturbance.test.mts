@@ -143,3 +143,34 @@ test("Two apparent moves by White can be a real move then a bump in either file"
     read("a5");verify();
   }
 });
+
+test("Earlier ambiguous move orders survive a legal-looking bump followed by a repair",()=>{
+  const {read,s}=trial();
+  read("Nf3",{},true);read("d5",{},true);
+  assert.equal(read("e4").lines.length,2);
+  const shift={h7:".",h6:"p"};
+  read("",shift);read("Nc6",shift);
+  read("",{...shift,d2:"."});read("",{d2:"."});
+  const next=read("d4");
+  assert.equal(next.stage,"ready");
+  assert.equal(next.confirmed,0);
+  assert.deepEqual(s.view().lines.map(l=>l.plies.map(p=>p.step.san).join(" ")).sort(),
+    ["Nf3 d5 e4 Nc6 d4","e4 d5 Nf3 Nc6 d4"]);
+});
+
+test("A prior lift decides which of two apparent return trips actually happened",()=>{
+  const {read,verify}=trial("4k3/8/8/8/8/8/8/R2QK3 w - - 0 1");
+  const noise={d1:".",d2:"Q"};
+  read("Ra2");read("",noise);read("Kf7",noise);
+  read("",{...noise,a2:"."});
+  read("Ra1");verify();
+});
+
+test("An actual repair during a lift outranks an invented return of a second piece",()=>{
+  const {read,verify}=trial("8/8/4k2r/8/4p3/8/8/4K3 b - - 0 1");
+  const noise={h6:".",h7:"r"};
+  read("",noise);read("Kd7",noise);read("Kd2",noise);
+  read("",{...noise,e4:"."});
+  assert.equal(read("",{e4:"."}).stage,"moving");
+  read("e3+");verify();
+});

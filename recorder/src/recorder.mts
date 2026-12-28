@@ -1,5 +1,5 @@
 import {differences,invalid,ok,side,type Parsed,type Placement,type Position,type Step} from "./board.mts";
-import {contested,displacement,follow,type Shadow} from "./shadow.mts";
+import {contested,displacement,follow,type Shadow,type Alternatives} from "./shadow.mts";
 import {centre} from "./result.mts";
 import {reconcile} from "./reconcile.mts";
 import {landed,localNoise,masks,passing} from "./disturbance.mts";
@@ -47,7 +47,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     throw new RangeError("Search needs 1–5 plies, 1–2048 origin expansions and 1–64 histories. Choose bounded settings before recording.");
   const solver=engine();
   type Rewind=Readonly<{sources:readonly Line[];common:number;removed:number}>;
-  let shadows:readonly Shadow[]=frozen([]),returnTo:Rewind|null=null;
+  let shadows:readonly Alternatives[]=frozen([]),returnTo:Rewind|null=null;
   let state=startView(start),evidence:readonly Placement[]=frozen([]),protectedCount=0;
   const end=(x:Line)=>x.plies.at(-1)?.step.after??start;
   function previousPosition(frame:Placement,active:readonly Line[]):Rewind|null{
@@ -448,38 +448,52 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       const rollback=returnTo===null?null:end(returnTo.sources[0]!);
       const resuming=rollback&&solver.direct(rollback,frame).length>0;
       const moving=current(state);
-      const pair=optional[0];
-      const born=previous===moving.board&&state.stage==="ready"&&state.lines.length===1?
-        displacement(moving,frame,state.lines[0]!.plies,at):pair&&previous===end(pair).board&&returnTo===null?
-          displacement(end(pair),frame,pair.plies,at):null;
-      const live=shadows.map(s=>follow(s,frame,at,solver)).filter((s):s is Shadow=>!!s);
-      const inPlay=live.filter(s=>!s.restored);
-      shadows=frozen((born?[born,...inPlay]:inPlay).slice(0,6));
-      const resolved=live.find(x=>x.restored&&x.plies.length>x.baseline);
-      if(resolved&&!inPlay.some(s=>s.landed&&s.plies.length>resolved.plies.length)&&resolved.plies.length<=maximumPlies&&
-        !solver.direct(moving,frame).length&&!passing(moving,frame,solver).length){
+      const sources=previous===moving.board&&state.stage==="ready"?state.lines:
+        optional.length&&previous===end(optional[0]!).board&&returnTo===null?optional:[];
+      // A physical disturbance belongs to the full set of histories that
+      // reached this placement. Keep their turn, castling and en passant rights
+      // separate while checking each observation.
+      const valid=(group:readonly (Shadow|null)[])=>frozen(group.filter((s):s is Shadow=>!!s));
+      const born=valid(sources.map(l=>displacement(end(l),frame,l.plies,at)));
+      const live=shadows.map(group=>valid(group.map(s=>follow(s,frame,at,solver)))).filter(group=>group.length);
+      const inPlay=live.filter(group=>!group[0]!.restored);
+      shadows=frozen((born.length?[born,...inPlay]:inPlay).slice(0,6));
+      function consistent(group:Alternatives){
+        const first=group[0]!;
+        return group.every(s=>s.plies.length<=maximumPlies&&s.position.board===first.position.board);
+      }
+      const resume=live.find(group=>group[0]!.restored&&group[0]!.plies.length>group[0]!.baseline&&consistent(group));
+      const resolved=resume?.[0];
+      const restoring=resolved?.landed&&previous?.[resolved.plies.at(-1)!.step.from]===".";
+      const literal=()=>state.lines.some(l=>solver.direct(end(l),frame).length||passing(end(l),frame,solver).length);
+      if(resume&&resolved&&(restoring||!literal())){
         const changedHistory=state.lines.length!==1||state.lines[0]!.plies.some((p,i)=>p.step.uci!==resolved.plies[i]?.step.uci);
-        const settled=seen([line(resolved.plies)],at,changedHistory?"corrected":"seen");
-        if(!resolved.complete&&settled.stage!=="limit"){
+        const settled=seen(resume.map(s=>line(s.plies)),at,changedHistory?"corrected":"seen");
+        if(settled.stage==="limit")return ok(settled);
+        if(!resolved.complete){
           return ok(set({stage:"moving",note:"A displaced piece returned while the next player was lifting a piece."}));
         }
         if(changedHistory)return ok(set({note:"A displaced piece returned. Rechecked the intervening moves.",reviewFrom:null}));
         return ok(settled);
       }
-      const lift=inPlay.find(x=>!x.complete&&x.plies.length>x.baseline&&x.position.fen===moving.fen);
-      if(lift&&!resuming&&!solver.direct(moving,frame).length){
+      const lift=inPlay.some(group=>group.some(x=>!x.complete&&x.plies.length>x.baseline&&x.position.fen===moving.fen));
+      if(lift&&!resuming&&!literal()){
         // With the displaced piece restored in the hypothesis, only a lift
         // remains. Seeing the same misplaced piece again is not a new arrival.
         return ok(set({stage:"disturbed",note:"Another piece is lifted while a displaced piece is still being corrected."}));
       }
       // A more recent neighbouring move may also be a plausible bump. Prefer
       // the repair which has tracked the longest uninterrupted sequence.
-      const movingOn=!resuming&&inPlay.filter(x=>x.landed).sort((a,b)=>
-        (b.plies.length-b.baseline)-(a.plies.length-a.baseline))[0];
-      if(movingOn&&!solver.direct(moving,frame).length&&!passing(moving,frame,solver).length&&movingOn.plies.length<=maximumPlies){
+      const span=(group:Alternatives)=>group[0]!.plies.length-group[0]!.baseline;
+      const continuing=inPlay.filter(group=>group[0]!.landed&&consistent(group)).sort((a,b)=>span(b)-span(a))[0];
+      const movingOn=continuing?.[0];
+      if(continuing&&movingOn&&!resuming&&!literal()){
+        if(previous===moving.board&&limits.plies>=2&&solver.gap(moving,frame,2,limits).routes.length)
+          return ok(attempt(frame,at,previous,priorAt));
         const safe=state.uncertainFrom??Math.min(state.confirmed,movingOn.baseline);
         const changedHistory=state.lines[0]!.plies.some((p,i)=>p.step.uci!==movingOn.plies[i]?.step.uci);
-        seen([line(movingOn.plies)],at,changedHistory?"corrected":"disturbed");
+        const next=seen(continuing.map(s=>line(s.plies)),at,changedHistory?"corrected":"disturbed");
+        if(next.stage==="limit")return ok(next);
         return ok(set({stage:"disturbed",uncertainFrom:safe,note:"A piece may be one square away. Kept the moves around it provisional."}));
       }
     }
