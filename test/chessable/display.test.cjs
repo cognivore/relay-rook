@@ -342,3 +342,133 @@ test("Cancellation, capture loss, lesson changes, and dropping off the board can
   await frames(page); await settled(page);
   assert.ok(changed(before,await imageOfBoard(page))<40);
 });
+
+test("Sprites created after drop cannot paint above the board or enter the arrow layer",withGM3,async t=>{
+  const {page}=await setup(t);
+  await trainer(page);
+  await page.evaluate(()=>{
+    window.trainer.mode="accept";
+    const root=document.querySelector("#board");
+    root.addEventListener("click",e=>{
+      if (e.target.closest("[data-square]")?.dataset.square!=="c3") return;
+      // Site animation mounted *after* click, outside the hidden chessboard.
+      // Also mount a detached vector piece, without its data-piece wrapper.
+      const native=document.createElement("div");
+      native.id="released-sprite";
+      native.style.cssText="position:fixed;left:308px;top:300px;width:92px;height:92px;z-index:2147483647;background:rgb(255,0,254);pointer-events:none";
+      const drawing='<svg viewBox="0 0 92 92" style="position:absolute;left:12%;top:44%;width:92px;height:92px"><path fill="#ff00fe" d="M0 0H92V92H0Z"/></svg>';
+      requestAnimationFrame(()=>{
+        document.body.append(native);
+        root.insertAdjacentHTML("beforeend",drawing);
+      });
+    });
+  });
+  await drag(page,"b1","c3");
+  await page.locator("#released-sprite").waitFor({state:"attached"});
+  await frames(page);
+  const shot=await imageOfBoard(page);
+  let leaks=0;
+  for(let i=0;i<shot.length;i+=4) if (shot[i]>245 && shot[i+1]<8 && shot[i+2]>245) leaks++;
+  assert.equal(leaks,0,"Native sprite pixels on top of GM3 after release");
+  assert.equal(await page.locator("[data-rook-ink] use").count(),0);
+  assert.equal(await page.locator("#released-sprite").count(),1,"The site's animation must finish on its own.");
+  await settled(page);
+  assert.deepEqual(await page.evaluate(()=>window.trainer.clicks),["b1","c3"]);
+});
+
+for (const touch of [true,false]) test(touch?"A finger cannot confirm its own move":"Narrow windows use a separate destination tap",withGM3,async t=>{
+  const {page}=await setup(t,{touch,width:touch?1050:880});
+  await trainer(page);
+  const click=async key=>{
+    const [x,y]=await centre(page,key);
+    if (touch) await page.touchscreen.tap(x,y);
+    else await page.mouse.click(x,y);
+  };
+  const choice=page.locator("[data-rook-proposal]");
+  const delivered=()=>page.evaluate(()=>window.trainer.clicks);
+  await page.evaluate(()=>window.trainer.mode="accept");
+  await click("b1"); await click("c3");
+  await choice.waitFor();
+  assert.match(await choice.innerText(),/Tap c3 again to play Nc3/);
+  assert.equal(await page.locator('[data-square="b1"] [data-piece="wN"]').count(),1);
+  assert.deepEqual(await delivered(),[]);
+  const stale=await page.getByRole("button",{name:"Cancel"}).elementHandle();
+  await click("e4");
+  await choice.waitFor({state:"detached"});
+  assert.equal(await page.locator(canvas).getAttribute("data-rook-input"),"selected");
+  await click("c3");
+  await stale.evaluate(el=>el.click());
+  assert.deepEqual(await delivered(),[]);
+  assert.equal(await choice.count(),1);
+  await page.getByRole("button",{name:"Cancel"}).click();
+  await choice.waitFor({state:"detached"});
+  await click("c3"); await click("c3");
+  await page.waitForFunction(()=>window.trainer.replies===1);
+  await settled(page);
+  assert.deepEqual(await delivered(),["b1","c3"]);
+  assert.equal(await page.locator('[data-square="c3"] [data-piece="wN"]').count(),1);
+  await drag(page,"e7","e5");
+  await choice.waitFor();
+  assert.deepEqual(await delivered(),["b1","c3"]);
+  await page.keyboard.press("Escape");
+  await choice.waitFor({state:"detached"});
+  await click("e5");
+  await choice.waitFor();
+  const press=await centre(page,"e5");
+  await page.mouse.move(...press); await page.mouse.down();
+  await page.evaluate(()=>{
+    const at=s=>document.querySelector('[data-square="'+s+'"]');
+    at("a5").append(at("a7").firstElementChild);
+  });
+  await frames(page);
+  await page.mouse.up();
+  await settled(page);
+  assert.deepEqual(await delivered(),["b1","c3"],"A release from a retired proposal must do nothing.");
+});
+
+test("A replacement between activations retires the destination without touching the new board",withGM3,async t=>{
+  const {page}=await setup(t);
+  await page.evaluate(()=>{
+    window.inputs=[];
+    document.addEventListener("click",e=>{
+      const key=e.target.closest("[data-square]")?.dataset.square;
+      if (!key) return;
+      window.inputs.push(key);
+      const board=document.querySelector("#board");
+      if (key==="b1") board.replaceWith(board.cloneNode(true));
+    });
+  });
+  await drag(page,"b1","c3");
+  await page.waitForFunction(()=>window.inputs.length>0);
+  await new Promise(resolve=>setTimeout(resolve,210));
+  await settled(page);
+  assert.deepEqual(await page.evaluate(()=>window.inputs),["b1"]);
+  assert.equal(await page.locator(canvas).count(),1);
+});
+
+test("The board remains anchored during layout changes and leaves neighboring controls accessible",withGM3,async t=>{
+  const {page}=await setup(t);
+  await page.evaluate(()=>{
+    const root=document.querySelector("#board");
+    root.parentElement.style.height="2100px";
+    const gap=document.createElement("div");
+    gap.style.height="350px";
+    document.body.prepend(gap);
+    const nearby=document.createElement("button");
+    nearby.style.cssText="position:fixed;top:230px;left:840px;";
+    nearby.textContent="Other control";
+    nearby.addEventListener("click",()=>nearby.textContent="Worked");
+    document.body.appendChild(nearby);
+    window.scrollTo(0,350);
+  });
+  await frames(page);
+  const offsets=await page.evaluate(()=>{
+    const a=document.querySelector("#board").getBoundingClientRect();
+    const b=document.querySelector("[data-rook-stage]").getBoundingClientRect();
+    return ["top","left","width","height"].map(k=>Math.abs(a[k]-b[k]));
+  });
+  assert.ok(offsets.every(n=>n<1));
+  await expectSquares(page);
+  await page.getByText("Other control").click();
+  await page.getByText("Worked").waitFor();
+});

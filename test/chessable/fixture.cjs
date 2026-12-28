@@ -39,7 +39,7 @@ async function until(predicate, description, timeout=4500) {
 
 // No login, real lesson or local robot is involved. The real Manifest V3
 // worker, browser hit-testing, storage, popup, renderer and BLE HTTP client run.
-async function setup(t,{asset="installed",enabled=false,late=false}={}) {
+async function setup(t,{asset="installed",enabled=false,late=false,touch=false,width=1040}={}) {
   const posts = [], errors = [], robot = {fen:null, reads:0};
   const server = createServer(async (request,response)=>{
     let body="";
@@ -75,7 +75,7 @@ async function setup(t,{asset="installed",enabled=false,late=false}={}) {
     await writeFile(path,JSON.stringify(manifest));
   }
   ctx=await chromium.launchPersistentContext("",{
-    executablePath:process.env.BROWSER_BIN,headless:true,channel:"chromium",
+    executablePath:process.env.BROWSER_BIN,headless:true,channel:"chromium",hasTouch:touch,
     args:["--disable-extensions-except="+dir,"--load-extension="+dir,"--disable-background-networking"]
   });
   ctx.setDefaultTimeout(7500);
@@ -96,7 +96,7 @@ async function setup(t,{asset="installed",enabled=false,late=false}={}) {
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",route=>new URL(route.request().url()).origin===new URL(fixture).origin?
     route.fulfill({contentType:"text/html",body:lesson()}):route.abort());
-  await page.setViewportSize({width:780,height:780});
+  await page.setViewportSize({width,height:780});
   await page.bringToFront();
   await page.goto(fixture);
   const active=page.locator("[data-rook-plane]");

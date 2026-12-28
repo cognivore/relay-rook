@@ -91,9 +91,16 @@
       }
       const box = host.getBoundingClientRect();
       for (const source of host.querySelectorAll("svg")) {
-        if (source.closest("[data-piece],button,a") || source.ownerSVGElement) continue;
+        if (source.ownerSVGElement) continue;
         const rect = source.getBoundingClientRect();
-        if (rect.width < 1 || rect.height < 1 || getComputedStyle(source).visibility === "hidden") {
+        // A moving piece may no longer be inside its data-piece wrapper.
+        // Whole-board arrows and circles are ink. A square-sized multi-path
+        // sprite must never be reprojected onto the wood as an annotation.
+        const small=rect.width<=box.width*.16 && rect.height<=box.height*.16;
+        const outline=source.querySelector("circle,ellipse,line,polyline") &&
+          !source.querySelector("path,image,use,foreignObject");
+        if (source.closest("[data-piece],button,a") || (small && !outline) ||
+            rect.width < 1 || rect.height < 1 || getComputedStyle(source).visibility === "hidden") {
           const stale = refs.get(source);
           if (stale) forget(source,stale);
           continue;
@@ -129,6 +136,23 @@
     overlay.setAttribute("aria-hidden","true");
     const controls = element("div"), left = element("div"), right = element("div");
     controls.dataset.rookControls = "";
+    const decision=element("div");
+    decision.dataset.rookDecision="";
+    decision.setAttribute("role","status");
+    let offered;
+    function offer(move,cancel) {
+      if (offered===move) return;
+      offered=move;
+      decision.replaceChildren();
+      if (!move) { stage.removeAttribute("data-rook-proposal"); return; }
+      stage.dataset.rookProposal=move.to;
+      const hint=element("span","Tap "+move.to+" again to play "+move.name);
+      const button=element("button","Cancel");
+      button.title="Cancel or tap another square";
+      button.onpointerdown=e=>e.preventDefault();
+      button.onclick=()=>{ if (offered===move) cancel(move); };
+      decision.append(hint,button);
+    }
     const gm = element("button","GM3"), flat = element("button","2D");
     gm.setAttribute("aria-pressed","true"); gm.title = "Reset GM3 view";
     flat.title = "Show the original Chessable board";
@@ -142,10 +166,19 @@
     select.value = views.includes(camera) ? camera : "perspective";
     rotate.setAttribute("aria-pressed","false");
     left.append(gm,flat); right.append(select,rotate);
-    controls.append(left,right);
+    controls.append(left,right,decision);
     stage.append(canvas,overlay,controls);
-    if (getComputedStyle(parent).position === "static") parent.dataset.rookAnchor = "";
-    board.before(stage);
+    // Chessable may animate a copy under document.body after the second
+    // square is activated. Isolate the whole playing surface in the browser
+    // top layer. Its anchor stays in the lesson, including during scrolling.
+    // This is non-modal. The page controls remain interactive.
+    const anchored=typeof stage.showPopover==="function" &&
+      CSS.supports("top","anchor(top)") && CSS.supports("width","anchor-size(width)");
+    if (anchored) {
+      stage.popover="manual";
+      board.dataset.rookBase="";
+    } else if (getComputedStyle(parent).position==="static") parent.dataset.rookAnchor="";
+    board.after(stage);
     const vectors = annotations(board,overlay);
     let geometry, lens, matrix, layer, controlsInput;
     function align(plane) {
@@ -164,9 +197,11 @@
       const g = view.geometry;
       if (!geometry || Object.keys(g).some(key => g[key]!==geometry[key])) {
         geometry = g;
-        const style = stage.style;
-        style.left=g.x+"px"; style.top=g.y+"px";
-        style.width=g.width+"px"; style.height=g.height+"px";
+        if (!anchored) {
+          const style = stage.style;
+          style.left=g.x+"px"; style.top=g.y+"px";
+          style.width=g.width+"px"; style.height=g.height+"px";
+        }
         if (lens) align(lens);
       }
       vectors.update();
@@ -176,6 +211,7 @@
       vectors.dispose();
       if (stage.parentNode === parent || !parent.querySelector(":scope > [data-rook-stage]")) {
         board.removeAttribute("data-rook-plane");
+        board.removeAttribute("data-rook-base");
         board.removeAttribute("data-rook-gm3");
         parent.removeAttribute("data-rook-anchor");
         parent.removeAttribute("data-rook-turn");
@@ -195,13 +231,14 @@
       angle();
     }
     try {
+      if (anchored) stage.showPopover();
       layout(initial);
       layer = globalThis[Symbol.for("gm3.lesson")](canvas,fail,align);
       if (!layer || !layer.view(select.value,false)) { dispose(); return null; }
       controlsInput=input.listen(board,canvas,layer,initial,()=>{
         rotating(false);
         rotate.focus({preventScroll:true});
-      },fail);
+      },fail,offer);
     } catch (error) { dispose(); throw error; }
     rotate.onclick = () => rotating(!parent.hasAttribute("data-rook-turn"));
     gm.onclick = () => { controlsInput.cancel(); angle(true); };

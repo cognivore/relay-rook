@@ -97,6 +97,7 @@
     board.parentElement?.querySelectorAll(":scope > [data-rook-stage]").forEach(s=>s.remove());
     board.removeAttribute("data-rook-gm3");
     board.removeAttribute("data-rook-plane");
+    board.removeAttribute("data-rook-base");
     board.removeAttribute("data-rook-positioned");
     board.parentElement?.style.removeProperty("--rook-plane");
     board.parentElement?.removeAttribute("data-rook-turn");

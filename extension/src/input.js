@@ -23,31 +23,36 @@
     if (man===".") return key+" empty";
     return key+" "+(man===man.toLowerCase()?"black ":"white ")+roles[man.toLowerCase()];
   }
-  function listen(board,canvas,layer,initial,exitRotation,fail) {
+  function listen(board,canvas,layer,initial,exitRotation,fail,offer) {
     const lifetime=new AbortController();
     const on=(target,type,fn)=>target.addEventListener(type,fn,{signal:lifetime.signal});
-    let state=model.initial(initial), marks=initial.marks, painted, paintMarks, paintSelection;
-    let grip, selected, cursor, hover, timer, delivery;
+    let state=model.initial(initial), marks=initial.marks, painted, paintMarks, paintSelection, paintTarget;
+    let grip, selected, cursor, hover, timer, delivery, proposal;
+    let latestMarks=marks, feedback="";
+    const narrow=matchMedia("(pointer: coarse), (max-width: 900px)");
     let orbit=false;
     function render(next=state) {
       const scene=model.visible(next);
       const attempt=next.pending;
       let colours=marks;
       if (attempt) colours=tint(tint(colours,attempt.from,"73b688"),attempt.to,"7bc683");
-      colours=tint(colours,hover||cursor,"95d9de");
+      if (!proposal) colours=tint(colours,hover||cursor,"95d9de");
       const move=model.motion(state,next);
       state=next;
       if (lifetime.signal.aborted) return false;
       const changed=!model.same(painted,scene);
+      const target=proposal?.to;
+      const redraw=paintMarks!==colours || paintSelection!==selected || paintTarget!==target;
       const ok=changed ? layer.show(scene.raw,scene.side,move,colours) :
-        paintMarks===colours || layer.annotate(colours);
-      if (changed) paintSelection=undefined;
-      if (!ok || (paintSelection!==selected && !layer.select(selected??null))) { fail(); return false; }
-      painted=scene; paintMarks=colours; paintSelection=selected;
-      canvas.dataset.rookInput=orbit?"rotate":grip?.drag?"drag":attempt?"answer":selected?"selected":"ready";
+        !redraw || layer.annotate(colours,selected??null,target??null);
+      if (!ok) { fail(); return false; }
+      painted=scene; paintMarks=colours; paintSelection=selected; paintTarget=target;
+      offer(proposal,decline);
+      canvas.dataset.rookInput=orbit?"rotate":grip?.drag?"drag":proposal?"confirm":attempt?"answer":selected?"selected":"ready";
       const label=orbit ? "Rotate GM3 with the arrow keys. Escape to play." :
         "GM3. "+(scene.side==="white"?"White":"Black")+" at bottom. "+
-        (selected?describe(scene,selected)+" selected. ":"")+
+        (proposal?"Tap "+proposal.to+" again to play "+proposal.name+". ":
+          selected?describe(scene,selected)+" selected. ":feedback)+
         (cursor?describe(scene,cursor)+". ":"")+"Arrow keys to explore. Enter to select. Escape to cancel.";
       if (canvas.getAttribute("aria-label")!==label) canvas.setAttribute("aria-label",label);
       return true;
@@ -61,17 +66,27 @@
     }
     function reset() {
       release();
-      selected=cursor=undefined;
+      selected=cursor=proposal=undefined;
     }
-    function cancel() { reset(); render(); }
+    function cancel(message="") {
+      if (typeof message==="string" && message) feedback=message+" ";
+      reset(); render();
+    }
     function clearTimers() {
       clearTimeout(timer); clearTimeout(delivery);
       timer=delivery=undefined;
     }
     function accept(view) {
       const next=model.observe(state,view);
-      if (next!==state) { clearTimers(); reset(); }
-      marks=view.marks;
+      if (next!==state) {
+        const move=model.motion(state,next) ?? (model.same(state.pending?.preview,next.host)?state.pending.move:null);
+        feedback=move?"Last move "+move.replace(" "," to ")+". ":"";
+        clearTimers(); reset();
+      }
+      // Selection flashes between the two native activations are internal
+      // to the lesson. Publish the marks of the resulting position together.
+      latestMarks=view.marks;
+      if (!next.pending) marks=latestMarks;
       return render(next);
     }
 
@@ -94,13 +109,21 @@
     function rollback(attempt) {
       if (state.pending!==attempt) return;
       clearTimers();
+      marks=latestMarks;
+      feedback="Returned to "+attempt.from+". ";
       render(model.expire(state,attempt));
     }
-    function submit(from,to) {
+    function submit(from,to,confirm=false) {
       const next=model.propose(state,from,to);
-      if (!next || !current()) { cancel(); return false; }
+      if (!next || !current()) { cancel(from?"Cancelled from "+from+".":""); return false; }
       reset();
+      if (confirm) {
+        selected=from;
+        proposal=Object.freeze({host:state.host,from,to,name:layer.name(from,to) || from+"–"+to});
+        return render();
+      }
       const attempt=next.pending;
+      feedback="Playing "+from+" to "+to+". ";
       if (!render(next) || !click(from)) { rollback(attempt); return false; }
       // Separate tasks let the lesson finish selecting before the destination.
       delivery=setTimeout(()=>{
@@ -112,13 +135,26 @@
       },80);
       return true;
     }
-    function tap(key) {
-      if (state.pending || !current()) return;
+    function decline(move) {
+      if (!move || proposal!==move || move.host!==state.host) return;
+      reset();
+      selected=move.from;
+      render();
+      canvas.focus({preventScroll:true});
+    }
+    function tap(key,confirm) {
+      if (state.pending) return;
+      if (!current()) { cancel(); return; }
+      if (proposal) {
+        if (key===proposal.to && proposal.host===state.host) submit(proposal.from,proposal.to);
+        else decline(proposal);
+        return;
+      }
       const man=model.piece(state.host,key);
       if (!key || key===selected) selected=undefined;
       else if (!selected || model.friendly(man,model.piece(state.host,selected)))
         selected=man==="." ? undefined : key;
-      else { submit(selected,key); return; }
+      else { submit(selected,key,confirm); return; }
       render();
     }
 
@@ -134,23 +170,27 @@
       if (!orbit && (state.pending || !current())) return;
       const p=xy(e);
       if (!p) return;
-      const key=orbit?null:layer.pick(p.x,p.y,true);
+      const key=orbit?null:layer.pick(p.x,p.y,!proposal);
       canvas.dataset.rookPointing="";
       canvas.focus({preventScroll:true});
       canvas.setPointerCapture(e.pointerId);
       cursor=undefined;
-      grip={id:e.pointerId,key,orbit,x:p.x,y:p.y,clientX:e.clientX,clientY:e.clientY,drag:false};
+      grip={id:e.pointerId,key,orbit,x:p.x,y:p.y,clientX:e.clientX,clientY:e.clientY,drag:false,proposal,
+        confirm:e.pointerType==="touch" || e.pointerType==="pen" || narrow.matches};
     }
     function move(e) {
       e.stopPropagation();
       if (!grip || e.pointerId!==grip.id || !e.isTrusted) return;
       e.preventDefault();
-      if (!(e.buttons&1)) { cancel(); return; }
       const p=xy(e);
       if (!p) { cancel(); return; }
       if (grip.orbit) {
         layer.turn((grip.x-p.x)*180,(grip.y-p.y)*72);
         grip.x=p.x; grip.y=p.y;
+        return;
+      }
+      if (grip.proposal) {
+        if (layer.pick(p.x,p.y,false)!==grip.key) grip.left=true;
         return;
       }
       if (!grip.drag) {
@@ -169,16 +209,24 @@
       const held=grip, p=xy(e);
       release();
       if (held.orbit) return;
-      if (!p || !current()) { cancel(); return; }
+      if (!p || !current()) { cancel("Position changed."); return; }
+      // Only a fresh press AND release on the same proposal can play it.
+      if (held.proposal) {
+        if (held.proposal!==proposal) return;
+        const key=layer.pick(p.x,p.y,false);
+        if (held.left || held.key!==key) decline(proposal);
+        else tap(key,false);
+        return;
+      }
       const moved=Math.hypot(e.clientX-held.clientX,e.clientY-held.clientY)>=5;
       if (held.drag || moved) {
         const key=layer.pick(p.x,p.y,false);
-        if (key && key!==held.key) submit(held.key,key);
-        else cancel();
-      } else tap(held.key);
+        if (key && key!==held.key) submit(held.key,key,held.confirm);
+        else cancel(key?"Returned to "+key+".":"Dropped outside the board.");
+      } else tap(held.key,held.confirm);
     }
     function interrupt(e) {
-      if (grip && grip.id===e.pointerId) cancel();
+      if (grip && grip.id===e.pointerId) cancel("Drag cancelled.");
     }
     function keyboard(e) {
       if (!e.isTrusted || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -186,18 +234,24 @@
       const dy=Number(e.key==="ArrowDown")-Number(e.key==="ArrowUp");
       if (!dx && !dy && !["Escape","Enter"," "].includes(e.key)) return;
       e.preventDefault(); e.stopPropagation();
-      if (e.key==="Escape") { if (orbit) exitRotation(); else cancel(); return; }
+      if (e.key==="Escape") {
+        if (orbit) exitRotation();
+        else if (proposal) decline(proposal);
+        else cancel();
+        return;
+      }
       if (grip) return;
       canvas.removeAttribute("data-rook-pointing");
       if (orbit) { if (dx||dy) layer.turn(-dx*10,-dy*5); return; }
       if (state.pending) return;
       const dir=state.host.side==="white"?1:-1;
       const clamp=n=>Math.max(0,Math.min(7,n));
+      if (proposal && !dx && !dy && !e.repeat) { tap(proposal.to,false); return; }
       if (!cursor) cursor=selected || (dir===1?"e1":"e8");
       else if (dx||dy) {
         const i=grid.indexOf(cursor);
         cursor=grid.keyAt(8*clamp((i>>3)+dy*dir)+clamp(i%8+dx*dir));
-      } else { if (!e.repeat) tap(cursor); return; }
+      } else { if (!e.repeat) tap(cursor,narrow.matches); return; }
       render();
     }
     on(canvas,"pointerdown",down); on(canvas,"pointermove",move); on(canvas,"pointerup",up);
@@ -206,15 +260,18 @@
     for (const name of ["click","dblclick","dragstart","contextmenu"])
       on(canvas,name,e=>{ e.preventDefault(); e.stopPropagation(); });
     on(window,"blur",cancel);
+    on(window,"hashchange",cancel);
+    on(window,"popstate",cancel);
     on(window,"pagehide",cancel);
     on(document,"visibilitychange",()=>{ if (document.hidden) cancel(); });
-    on(canvas,"blur",()=>{
+    on(canvas,"blur",e=>{
       canvas.removeAttribute("data-rook-pointing");
+      if (proposal && e.relatedTarget?.closest?.("[data-rook-decision]")) return;
       if (grip || cursor || selected) cancel();
     });
     canvas.tabIndex=0;
     canvas.setAttribute("role","application");
-    active.set(board,(from,to)=>!grip && !state.pending && submit(from,to));
+    active.set(board,(from,to)=>!grip && !proposal && !state.pending && submit(from,to));
     function dispose() {
       lifetime.abort();
       clearTimers();
