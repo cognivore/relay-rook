@@ -12,6 +12,7 @@
     "test": "node --test tests/*.test.mts",
     "browser": "node tests/app.mts",
     "record": "node cli.mts",
+    "opening": "node tests/opening.mts",
     "stress": "node tests/stress.mts --long",
     "build": "esbuild web/app.mts --bundle --minify --charset=utf8 --target=es2022,safari16.4 --outfile=app/rook.js",
     "simulation": "esbuild web/simulator.mts --bundle --minify --format=iife --global-name=RookSimulation --charset=utf8 --target=es2021,safari16 --outfile=dist/rook-sim.js"

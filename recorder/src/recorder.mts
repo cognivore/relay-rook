@@ -1,4 +1,4 @@
-import {differences,invalid,ok,type Parsed,type Placement,type Position,type Step} from "./board.mts";
+import {differences,invalid,ok,side,type Parsed,type Placement,type Position,type Step} from "./board.mts";
 import {contested,displacement,follow,type Shadow} from "./shadow.mts";
 import {centre} from "./result.mts";
 import {reconcile} from "./reconcile.mts";
@@ -69,7 +69,10 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       pendingCastle?"The rook has moved. The king may follow.":origin==="corrected"?"Revised the previous reading to "+last?.san+".":
       origin==="gap"?"Recovered a legal sequence across missed positions. Check the highlighted moves.":"Read "+last?.san+".";
     evidence=frozen([]);
-    return set({stage:"ready",uncertainFrom:null,lines:frozen([...lines]),at,common,confirmed:Math.min(common,Math.max(0,length-1)),pendingCastle,
+    // A simultaneous inferred pair can hide an extra turn. Keep this interval
+    // provisional until the position settles or another move arrives.
+    const endOfEvidence=length-(origin==="gap"&&first.plies.at(-2)?.at===at?2:1);
+    return set({stage:"ready",uncertainFrom:null,lines:frozen([...lines]),at,common,confirmed:Math.min(common,Math.max(0,endOfEvidence)),pendingCastle,
       note,restore:0,candidates:frozen([]),gaps:state.gaps+Number(origin==="gap"),revisions:state.revisions+Number(origin==="corrected")});
   }
   function attempt(frame:Placement,at:number,previous:Placement|null,priorAt=at){
@@ -165,6 +168,46 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         }
       }
     }
+    if(corrected.length&&(active.length>1||active[0]!.plies.at(-1)?.origin!=="gap"))
+      return seen(corrected,at,"corrected");
+    // A two-square pawn advance in a gap may have taken two turns. If the next
+    // landing needs the other player to move, retry the gap at the opposite parity
+    // before inventing a three-ply return trip in the new interval.
+    if(limits.plies>=3&&active.length===1&&previous&&returnTo===null){
+      const plies=active[0]!.plies,first=plies.at(-2),last=plies.at(-1);
+      const pair=first?.origin==="gap"&&last?.origin==="gap"&&first.at===last.at&&plies.length-2>=protectedCount&&
+        (plies.at(-3)?.origin!=="gap"||plies.at(-3)?.at!==last.at);
+      const held=state.stage==="disturbed"&&previous!==anchor.board&&
+        differences(anchor.board,previous).every(i=>side(anchor.board[i]!)!==anchor.turn&&side(previous[i]!)!==anchor.turn);
+      if(pair||held){
+        const mid=pair?anchor.board:previous;
+        const diff=differences(mid,frame);
+        if(diff.length>=2&&diff.length<=4&&diff.every(i=>side(frame[i]!)!==anchor.turn)&&
+          diff.some(i=>mid[i]!=="."&&side(mid[i]!)!==anchor.turn&&frame[i]===".")){
+          const from=pair?first.step.before:anchor;
+          const gap=solver.gap(from,mid,3,limits);
+          if(gap.limited)return hold("limit","The previous interval has more possible turns than fit the live search. Keep the original readings.");
+          const base=pair?line(plies.slice(0,-2)):active[0]!;
+          const revised:Line[]=[];
+          for(const path of gap.routes){
+            const then=extend(base,path,pair?last.at:priorAt,"gap");
+            for(const reply of solver.direct(end(then),frame)){
+              if(revised.length>=limits.branches)return hold("limit","Too many possible continuations after a gap. Preserve the recording.");
+              revised.push(extend(then,[reply],at,"seen"));
+            }
+          }
+          if(revised.length){
+            if(revised.length+corrected.length>limits.branches)return hold("limit","Too many different turn counts fit. Keep the original reports.");
+            if(corrected.length)return seen([...corrected,...revised],at,"corrected");
+            const fixed=seen(revised,at,"corrected");
+            if(fixed.stage==="limit")return fixed;
+            return set({gaps:fixed.gaps+Number(!pair),note:revised.length===1?
+              "The next reply uncovered an extra turn. Replayed the earlier gap.":
+              "The reply uncovered an extra turn. Several earlier routes still fit."});
+          }
+        }
+      }
+    }
     if(corrected.length)return seen(corrected,at,"corrected");
     const options=active.flatMap(l=>[...solver.partial(end(l),frame),...passing(end(l),frame,solver)]);
     if(options.length)return hold("moving","Handling pieces. The exact position has not arrived yet.",options.map(m=>m.san));
@@ -197,6 +240,10 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         if(captures)return captures;
       }
     }
+    // Two friendly arrivals and a reply can all look like one-square bumps.
+    // Check the whole observation before accepting any single disturbed move.
+    const arrivals=differences(anchor.board,frame).filter(i=>frame[i]!==".");
+    const tryExactThrough=Math.min(limits.plies,arrivals.length>=3?3:2);
     const likely=active.flatMap(l=>landed(end(l),frame,solver).map(s=>extend(l,[s],at,"disturbed")));
     const sameBoard=(lines:readonly Line[])=>lines.length>0&&lines.length<=limits.branches&&lines.every(l=>end(l).board===end(lines[0]!).board);
     if(previous&&previous!==anchor.board&&likely.length){
@@ -279,7 +326,8 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         }
         return seen(found,at,"gap");
       }
-      if(depth===2&&likely.length){
+      if(depth<tryExactThrough)continue;
+      if(depth===tryExactThrough&&likely.length){
         if(sameBoard(likely))return visible(likely,"disturbed");
         return hold("disturbed","More than one landing fits. Correct misplaced pieces or play on.",likely.map(l=>l.plies.at(-1)!.step.san));
       }
@@ -299,7 +347,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       }
       if(sameBoard(repaired))return visible(repaired.sort((a,b)=>a.penalty-b.penalty),"gap");
       if(repaired.length)return hold("disturbed","Several board repairs would work. Check the displaced pieces.");
-      if(depth===2&&localNoise(anchor.board,frame))
+      if(depth===tryExactThrough&&localNoise(anchor.board,frame))
         return hold("disturbed","A piece may be misplaced. The previous position is preserved.");
     }
     return hold("unmatched","The board does not yet match a legal continuation. The score is intact. Complete the move or restore the last position.");

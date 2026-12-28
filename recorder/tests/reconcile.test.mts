@@ -67,3 +67,28 @@ test("Prefer the knight that was present rather than a different knight that wen
   read("",{b8:"."});read("f4",{b8:"."});read("Nfd7",{b8:"."});
   read("Kd2");verify();
 });
+
+test("One reply reveals an extra pawn turn hidden in an earlier pair",()=>{
+  const {read,verify,score}=trial();
+  read("a3",{},true);read("a6",{},true);
+  const guessed=read("a4");
+  assert.equal(guessed.confirmed,0);assert.deepEqual(score("live"),["a4","a6"]);
+  const next=read("Nc6");
+  assert.equal(next.revisions,1);assert.equal(next.lines.length,1);
+  read("Nc3");verify();
+});
+test("Four shuttles fit. Never confirm a particular returning knight on this evidence",()=>{
+  const {read,score}=trial();
+  read("Nc3",{},true);read("a6",{},true);read("Nb1");
+  const v=read("Nc6");
+  assert.equal(v.lines.length,4);
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")==="Nc3 a6 Nb1 Nc6"));
+  assert.equal(v.common,0);assert.deepEqual(score(),[]);
+});
+test("A sliding pawn and two actual consecutive pawn turns stay separate",()=>{
+  const {read,score}=trial();
+  read("a3",{},true);read("b6",{},true);read("a4");
+  const v=read("b5");
+  assert.deepEqual(v.lines.map(l=>l.plies.map(p=>p.step.san).join(" ")),["a4 b5","a3 b6 a4 b5"]);
+  assert.equal(v.confirmed,0);assert.deepEqual(score(),[]);
+});
