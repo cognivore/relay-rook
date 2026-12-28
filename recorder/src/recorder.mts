@@ -1,6 +1,6 @@
 import {differences,invalid,ok,side,type Parsed,type Placement,type Position,type Step} from "./board.mts";
 import {contested,displacement,follow,type Shadow,type Alternatives} from "./shadow.mts";
-import {centre} from "./result.mts";
+import {central,centre} from "./result.mts";
 import {reconcile} from "./reconcile.mts";
 import {landed,localNoise,masks,passing} from "./disturbance.mts";
 import {engine,score,standard,type Route,type SearchLimits} from "./search.mts";
@@ -459,18 +459,24 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     if(!Number.isFinite(at)||at<state.at||at>86_400_000)
       return invalid("Use a monotonic session clock between 0 and 86,400,000 ms. The previous score is unchanged.");
     const previous=state.board,priorAt=state.at,changed=frame!==previous;
-    // Moving the last king a second time can resemble a correction or a
-    // takeback. Keep the matching position from before that separate lift.
-    // Only king handling on the way to the centre can reuse the snapshot.
+    // A king on the way to the centre can appear to require a different
+    // reply to a check several moves ago. Preserve the last exact position
+    // through king handling, including transfers with no separate lift.
     if(changed&&previous){
-      const diff=differences(previous,frame);
-      const last=state.lines[0]!.plies.at(-1)?.step;
-      if(state.stage==="ready"&&last&&last.after.board===previous&&diff.length===1&&
-          last.to===diff[0]&&previous[last.to]?.toLowerCase()==="k"&&frame[last.to]===".")
-        beforeSignal=state;
-      if(beforeSignal&&diff.some(i=>
-        !(previous[i]?.toLowerCase()==="k"&&frame[i]===".")&&
-        !(frame[i]?.toLowerCase()==="k"&&[27,28,35,36].includes(i))))beforeSignal=null;
+      const arranging=differences(previous,frame).every(i=>
+        (previous[i]?.toLowerCase()==="k"&&frame[i]===".")||
+        (central(i)&&frame[i]?.toLowerCase()==="k"));
+      if(!arranging)beforeSignal=null;
+      else if(state.stage==="ready"&&current(state).board===previous){
+        // Preserve an ordinary legal step into the centre as a possible
+        // final move. It does not by itself confirm the step, rewrite an
+        // earlier move or choose between competing histories.
+        const plies=state.lines[0]!.plies;
+        const baseline=beforeSignal?.lines[0]!.plies;
+        if(!beforeSignal||baseline&&beforeSignal.lines.length===1&&state.lines.length===1&&
+          plies.length===baseline.length+1&&plies.at(-1)?.origin==="seen"&&
+          baseline.every((p,i)=>p===plies[i]))beforeSignal=state;
+      }
     }
     set({board:frame,at,frames:state.frames+1,changes:state.changes+Number(changed)},false);
     if(state.stage==="waiting"&&frame!==start.board)return ok(state);

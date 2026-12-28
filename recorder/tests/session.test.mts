@@ -297,3 +297,31 @@ test("A lifted king taken to the centre to sign cannot rewrite its previous land
     again(s);
   }
 });
+
+test("A king lifted to sign cannot retroactively change a reply to a check",()=>{
+  // The black king can reach d5 in one step from e6 but not f7. The
+  // observed Qxe7+ was played against Kf7, not against an invented Ke6.
+  const root=take(position("8/4qk2/6p1/3Q3p/5P1P/2K3P1/8/8 b - - 0 1"));
+  for(const lift of [true,false]){
+    const s=session(settings(root)),g=new Chess(root.fen);
+    see(s,root.board);
+    for(const m of ["Kf6","Qg5","Kf7","Qxe7+"]){
+      g.move(m);
+      see(s,take(position(g.fen())).board);
+    }
+    const played=take(position(g.fen())).board;
+    see(s,played);
+    const carried=shift(played,{f7:"."});
+    if(lift)see(s,carried);
+    const first=shift(carried,{d5:"k"});
+    see(s,first);see(s,first);
+    const lifted=shift(first,{c3:"."});see(s,lifted);
+    const signal=see(s,shift(lifted,{e4:"K"}));
+    const signed=take(s.advance(signal.at+3000));
+    const score=new Chess();score.loadPgn(s.pgn());
+    assert.deepEqual(score.history(),g.history());
+    assert.deepEqual(signed.decision,{result:"1-0",reason:"kings",through:4});
+    assert.equal(signed.signature?.incomplete,false);
+    again(s);
+  }
+});

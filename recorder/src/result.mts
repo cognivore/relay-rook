@@ -7,6 +7,7 @@ export type Declaration=Readonly<{result:Result;reason:Reason;through:number}>;
 
 // A physical gesture carries the result only. It says nothing about clocks or wrongdoing.
 // Require both kings, once each. Anyone can repair a stray reading simply by playing on.
+export const central=(i:number)=>i===27||i===28||i===35||i===36;
 export function centre(board:Placement|null):Result|null{
   if(!board)return null;
   const a=board.indexOf("K"),b=board.indexOf("k");
@@ -14,7 +15,7 @@ export function centre(board:Placement|null):Result|null{
   const low=Math.min(a,b),high=Math.max(a,b);
   if(low===27&&high===36)return "1-0";  // d5, e4
   if(low===28&&high===35)return "0-1";  // e5, d4
-  if([27,28,35,36].includes(low)&&[27,28,35,36].includes(high))return "1/2-1/2";
+  if(central(low)&&central(high))return "1/2-1/2";
   return null;
 }
 export function qualifier(decision:Declaration){
