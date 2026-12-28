@@ -5,16 +5,16 @@ import type {Ply} from "./recorder.mts";
 // Two neighbouring cells may report a perfectly legal move when someone touches the
 // previous piece. Carry the literal reading and a separate, reversible displacement.
 export type Shadow=Readonly<{
-  from:number;to:number;tag:string;baseline:number;position:Position;plies:readonly Ply[];
+  since:number;from:number;to:number;tag:string;baseline:number;position:Position;plies:readonly Ply[];
   complete:boolean;landed:boolean;restored:boolean;
 }>;
-export function displacement(p:Position,raw:Placement,plies:readonly Ply[]):Shadow|null{
+export function displacement(p:Position,raw:Placement,plies:readonly Ply[],at:number):Shadow|null{
   const diff=differences(p.board,raw);
   if(diff.length!==2)return null;
   const from=diff.find(i=>raw[i]==="."),to=diff.find(i=>p.board[i]===".");
   if(from===undefined||to===undefined||raw[to]!==p.board[from])return null;
   if(Math.abs(from%8-to%8)>1||Math.abs((from>>3)-(to>>3))>1)return null;
-  return Object.freeze({from,to,tag:raw[to]!,position:p,baseline:plies.length,plies,complete:true,landed:false,restored:false});
+  return Object.freeze({since:at,from,to,tag:raw[to]!,position:p,baseline:plies.length,plies,complete:true,landed:false,restored:false});
 }
 export function follow(x:Shadow,raw:Placement,at:number,engine:Engine):Shadow|null{
   const restored=raw[x.from]===x.tag&&raw[x.to]===".";
@@ -32,4 +32,18 @@ export function follow(x:Shadow,raw:Placement,at:number,engine:Engine):Shadow|nu
   const complete=x.position.board===frame;
   if(!complete&&!engine.partial(x.position,frame).length)return null;
   return Object.freeze({...x,complete,restored,landed:false});
+}
+
+// Keep the live move immediate. Protect the export while two different histories
+// still fit one handling episode. A later return can still revise it after this interval.
+export function contested(shadows:readonly Shadow[],plies:readonly Ply[],at:number){
+  let safe=Infinity;
+  for(const s of shadows){
+    if(at-s.since>=1000)continue;
+    const n=Math.min(s.plies.length,plies.length);
+    for(let i=Math.max(0,s.baseline-1);i<n;i++){
+      if(plies[i]!.step.uci!==s.plies[i]!.step.uci){safe=Math.min(safe,i);break}
+    }
+  }
+  return safe;
 }

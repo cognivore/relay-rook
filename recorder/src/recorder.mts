@@ -1,5 +1,5 @@
 import {differences,invalid,ok,type Parsed,type Placement,type Position,type Step} from "./board.mts";
-import {displacement,follow,type Shadow} from "./shadow.mts";
+import {contested,displacement,follow,type Shadow} from "./shadow.mts";
 import {centre} from "./result.mts";
 import {reconcile} from "./reconcile.mts";
 import {landed,localNoise,masks,passing} from "./disturbance.mts";
@@ -51,7 +51,8 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
   const end=(x:Line)=>x.plies.at(-1)?.step.after??start;
   function set(change:Partial<View>,invalidate=true){
     const next={...state,...change,version:state.version+Number(invalidate)};
-    state=Object.freeze({...next,confirmed:Math.min(next.confirmed,next.reviewFrom??Infinity,next.uncertainFrom??Infinity)});
+    const safe=contested(shadows,next.lines[0]!.plies,next.at);
+    state=Object.freeze({...next,confirmed:Math.min(next.confirmed,next.reviewFrom??Infinity,next.uncertainFrom??Infinity,safe)});
     return state;
   }
   function seen(lines:readonly Line[],at:number,origin:Origin){
@@ -108,7 +109,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     if(frame===anchor.board){
       returnTo=null;
       evidence=frozen([]);
-      const unchanged=state.stage==="ready"&&(state.confirmed===Math.min(state.common,state.reviewFrom??Infinity)||state.pendingCastle);
+      const unchanged=state.stage==="ready"&&(state.confirmed===Math.min(state.common,state.reviewFrom??Infinity,contested(shadows,active[0]!.plies,at))||state.pendingCastle);
       if(unchanged)return state;
       return set({stage:"ready",uncertainFrom:null,restore:0,candidates:frozen([]),confirmed:state.pendingCastle?state.confirmed:state.common,
         note:state.pendingCastle?"Rook move or castling. Wait for the next action or confirm the rook move.":
@@ -315,12 +316,12 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     if(changed&&returnTo===null){
       const moving=current(state);
       const born=previous===moving.board&&state.stage==="ready"&&state.lines.length===1?
-        displacement(moving,frame,state.lines[0]!.plies):null;
+        displacement(moving,frame,state.lines[0]!.plies,at):null;
       const live=shadows.map(s=>follow(s,frame,at,solver)).filter((s):s is Shadow=>!!s);
       const inPlay=live.filter(s=>!s.restored);
       shadows=frozen((born?[born,...inPlay]:inPlay).slice(0,6));
       const resolved=live.find(x=>x.restored&&x.complete&&x.plies.length>x.baseline);
-      if(resolved&&resolved.plies.length<=maximumPlies&&!solver.direct(moving,frame).length){
+      if(resolved&&!inPlay.some(s=>s.landed&&s.plies.length>resolved.plies.length)&&resolved.plies.length<=maximumPlies&&!solver.direct(moving,frame).length){
         const changedHistory=state.lines.length!==1||state.lines[0]!.plies.some((p,i)=>p.step.uci!==resolved.plies[i]?.step.uci);
         const settled=seen([line(resolved.plies)],at,changedHistory?"corrected":"seen");
         if(changedHistory)return ok(set({note:"A displaced piece returned. Rechecked the intervening moves.",reviewFrom:null}));

@@ -81,17 +81,17 @@ for(const mode of modes){
   let plies=0,landings=0,correctNow=0,wrongCommitted=0,exact=0,retained=0,bad=0,late=0;
   const times:number[]=[];
   for(const [n,line]of corpus.entries()){
-    if(detail&&detail!==mode+":"+n)continue;
+    if(detail&&detail!==mode&&detail!==mode+":"+n)continue;
     const s=session(settings(root)),truth=line.map(m=>m.uci);
     let warned=false;
     plies+=truth.length;
     const stream=output(line,mode);
     for(const [i,f]of stream.entries()){
       const begin=performance.now();
-      const status=take(s.sample(f.board,i*12,"simulation"));
+      const status=take(s.sample(f.board,i*12+(i===stream.length-1?1500:0),"simulation"));
       times.push(performance.now()-begin);
       const v=status.game;
-      if(detail){
+      if(detail&&detail!==mode){
         const truthBoard=line[f.ply-1]?.after??root.board;
         const noise=discrepancies(truthBoard,f.board).map(d=>d.square+d.expected+">"+d.reported).join(" ");
         const steps=v.lines[0]!.plies;
@@ -104,6 +104,11 @@ for(const mode of modes){
         const steps=v.lines[0]!.plies;
         const good=v.common===f.ply&&steps.slice(0,v.common).every((p,j)=>p.step.uci===truth[j]);
         const wrong=steps.slice(0,v.confirmed).some((p,j)=>p.step.uci!==truth[j]);
+        if(wrong&&detail===mode&&!warned){
+          const k=steps.findIndex((p,j)=>p.step.uci!==truth[j]);
+          console.log(mode,n,f.ply,k+1,line[k]?.uci,steps[k]?.step.uci,steps[k]?.origin,v.stage);
+          warned=true;
+        }
         if(wrong)wrongCommitted++;
         if(good)correctNow++;
         if(failed&&!good&&!warned){

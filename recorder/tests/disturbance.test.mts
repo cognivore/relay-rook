@@ -72,3 +72,13 @@ test("An ordinary legal return after a slide must not erase the outward move",()
   const {read,verify}=trial("4k3/8/8/8/8/8/8/4K2R w - - 0 1");
   read("",{h1:".",g1:"R"});read("Rf1");read("Kd7");read("Rg1");verify();
 });
+
+test("A rook nudged back along its own path doesn't overwrite a corroborated score",()=>{
+  const {read,verify,score}=trial("4k2r/8/8/8/8/8/5P2/4K3 b - - 0 1");
+  read("Rf8");const displaced={f8:".",g8:"r"};
+  read("",displaced);read("",displaced);
+  assert.deepEqual(score(),[]);
+  read("f3",displaced);read("Kd7",displaced);
+  assert.deepEqual(score(),[]);
+  read("Kd2");verify();
+});
