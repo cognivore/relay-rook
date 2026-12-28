@@ -1,7 +1,7 @@
 "use strict";
 
 // The private renderer stays outside Git and outside the page's JS world.
-const GM3_SHA256 = "5abccaf69d169c64f3922548b54ff0e0dbfed89897712024a9a33858ffff6d3c";
+const GM3_SHA256 = "53144a5b0d34ded59afb64bbeb3b072bc5730bd56fbb10fb8b2cfde8864ac504";
 const GM3_FILE = "src/gm3.local.js";
 let checkedRenderer;
 
@@ -43,7 +43,7 @@ async function attachOpenLessons() {
     try {
       await chrome.scripting.executeScript({
         target: { tabId: tab.id, allFrames: true },
-        files: ["src/boardParser.js","src/content.js","src/lesson.js","src/pieces.js"], world:"ISOLATED"
+        files: ["src/boardParser.js","src/content.js","src/broker.js","src/input.js","src/lesson.js","src/pieces.js"], world:"ISOLATED"
       });
     } catch (error) {
       console.warn("[relay-rook] Could not attach to an open lesson. Reopen it to retry.", error);

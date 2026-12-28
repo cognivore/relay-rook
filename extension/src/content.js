@@ -121,10 +121,12 @@
 
   function playMoveOnBoard(from, to) {
     const boardEl = findBoard();
-    if (!boardEl) return;
+    if (!boardEl) return false;
+    const accepted=globalThis[Symbol.for("relay-rook.input")]?.physical(boardEl,from,to);
+    if (accepted!==undefined) return accepted;
     const fromEl = boardEl.querySelector(`[data-square="${from}"]`);
     const toEl = boardEl.querySelector(`[data-square="${to}"]`);
-    if (!fromEl || !toEl) return;
+    if (!fromEl || !toEl) return false;
     awaitingSimResult = true;
     simulateClick(fromEl);
     setTimeout(() => {
@@ -134,6 +136,7 @@
       clearTimeout(settleTimer);
       settleTimer = setTimeout(() => { awaitingSimResult = false; readAndRelay(); }, SETTLE_MS);
     }, 100);
+    return true;
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -142,8 +145,7 @@
       const current = board && parseChessableBoard(board);
       const move = !document.hidden && !awaitingSimResult && lastFen===msg.expected &&
         current?.fen===lastFen && fenDiff(lastFen, msg.placement);
-      if (move) playMoveOnBoard(move.from, move.to);
-      sendResponse({ ok: !!move });
+      sendResponse({ ok: !!move && playMoveOnBoard(move.from, move.to) });
     } else if (msg.type === "RECONNECT") {
       resuming = false;
       detachBoardObserver();

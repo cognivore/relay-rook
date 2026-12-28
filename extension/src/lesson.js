@@ -4,6 +4,7 @@
   const slot = Symbol.for("relay-rook.lesson");
   if (globalThis[slot]) return;
   const grid = globalThis[Symbol.for("relay-rook.grid")];
+  const input = globalThis[Symbol.for("relay-rook.input")];
   const ns = "http://www.w3.org/2000/svg";
   const views = Object.freeze(["perspective","overhead","isometric"]);
 
@@ -43,30 +44,28 @@
   }
 
   function read(board) {
-    return grid.measure(board, () => {
-      const squares = board.querySelectorAll("[data-square]");
-      const position = grid.position(board,squares);
-      if (!position) return null;
-      const a = board.querySelector('[data-square="a1"]').getBoundingClientRect();
-      const h = board.querySelector('[data-square="h8"]').getBoundingClientRect();
-      const box = board.getBoundingClientRect();
-      const left = Math.min(a.left,h.left), top = Math.min(a.top,h.top);
-      const width = Math.max(a.right,h.right)-left, height = Math.max(a.bottom,h.bottom)-top;
-      if (!a.width || !a.height || Math.abs(width-a.width*8)>3 || Math.abs(height-a.height*8)>3 ||
-          (a.top>h.top)!==(a.left<h.left) || !box.width || !box.height) return null;
-      const parent = board.parentElement;
-      if (!parent) return null;
-      const outer = parent.getBoundingClientRect();
-      const sx = outer.width / parent.offsetWidth, sy = outer.height / parent.offsetHeight;
-      if (!(sx>0 && sy>0 && Number.isFinite(sx) && Number.isFinite(sy))) return null;
-      const geometry = Object.freeze({
-        x:(box.left-outer.left)/sx-parent.clientLeft+parent.scrollLeft,
-        y:(box.top-outer.top)/sy-parent.clientTop+parent.scrollTop,
-        width:box.width/sx,height:box.height/sy,
-        gridX:(left-box.left)/sx,gridY:(top-box.top)/sy,gridWidth:width/sx,gridHeight:height/sy
-      });
-      return Object.freeze({...position,marks:marks(squares),geometry});
+    const squares = board.querySelectorAll("[data-square]");
+    const position = grid.position(board,squares);
+    if (!position) return null;
+    const a = board.querySelector('[data-square="a1"]').getBoundingClientRect();
+    const h = board.querySelector('[data-square="h8"]').getBoundingClientRect();
+    const box = board.getBoundingClientRect();
+    const left = Math.min(a.left,h.left), top = Math.min(a.top,h.top);
+    const width = Math.max(a.right,h.right)-left, height = Math.max(a.bottom,h.bottom)-top;
+    if (!a.width || !a.height || Math.abs(width-a.width*8)>3 || Math.abs(height-a.height*8)>3 ||
+        (a.top>h.top)!==(a.left<h.left) || !box.width || !box.height) return null;
+    const parent = board.parentElement;
+    if (!parent) return null;
+    const outer = parent.getBoundingClientRect();
+    const sx = outer.width / parent.offsetWidth, sy = outer.height / parent.offsetHeight;
+    if (!(sx>0 && sy>0 && Number.isFinite(sx) && Number.isFinite(sy))) return null;
+    const geometry = Object.freeze({
+      x:(box.left-outer.left)/sx-parent.clientLeft+parent.scrollLeft,
+      y:(box.top-outer.top)/sy-parent.clientTop+parent.scrollTop,
+      width:box.width/sx,height:box.height/sy,
+      gridX:(left-box.left)/sx,gridY:(top-box.top)/sy,gridWidth:width/sx,gridHeight:height/sy
     });
+    return Object.freeze({...position,marks:marks(squares),geometry});
   }
 
   function element(tag, label) {
@@ -90,35 +89,33 @@
       for (const [source,entry] of refs) {
         if (!host.contains(source) || entry.id !== source.id) forget(source,entry);
       }
-      grid.measure(host, () => {
-        const box = host.getBoundingClientRect();
-        for (const source of host.querySelectorAll("svg")) {
-          if (source.closest("[data-piece],button,a") || source.ownerSVGElement) continue;
-          const rect = source.getBoundingClientRect();
-          if (rect.width < 1 || rect.height < 1 || getComputedStyle(source).visibility === "hidden") {
-            const stale = refs.get(source);
-            if (stale) forget(source,stale);
-            continue;
-          }
-          let entry = refs.get(source);
-          if (!entry) {
-            if (refs.size >= 64) break;
-            const owned = !source.id;
-            if (owned) source.id = "rook-" + crypto.randomUUID();
-            if (document.getElementById(source.id) !== source) continue;
-            const svg = document.createElementNS(ns,"svg");
-            const use = document.createElementNS(ns,"use");
-            use.setAttribute("href","#"+encodeURIComponent(source.id));
-            svg.appendChild(use);
-            overlay.appendChild(svg);
-            entry = {owned,id:source.id,svg};
-            refs.set(source,entry);
-          }
-          const style = entry.svg.style;
-          style.left = (rect.left-box.left)+"px"; style.top = (rect.top-box.top)+"px";
-          style.width = rect.width+"px"; style.height = rect.height+"px";
+      const box = host.getBoundingClientRect();
+      for (const source of host.querySelectorAll("svg")) {
+        if (source.closest("[data-piece],button,a") || source.ownerSVGElement) continue;
+        const rect = source.getBoundingClientRect();
+        if (rect.width < 1 || rect.height < 1 || getComputedStyle(source).visibility === "hidden") {
+          const stale = refs.get(source);
+          if (stale) forget(source,stale);
+          continue;
         }
-      });
+        let entry = refs.get(source);
+        if (!entry) {
+          if (refs.size >= 64) break;
+          const owned = !source.id;
+          if (owned) source.id = "rook-" + crypto.randomUUID();
+          if (document.getElementById(source.id) !== source) continue;
+          const svg = document.createElementNS(ns,"svg");
+          const use = document.createElementNS(ns,"use");
+          use.setAttribute("href","#"+encodeURIComponent(source.id));
+          svg.appendChild(use);
+          overlay.appendChild(svg);
+          entry = {owned,id:source.id,svg};
+          refs.set(source,entry);
+        }
+        const style = entry.svg.style;
+        style.left = (rect.left-box.left)+"px"; style.top = (rect.top-box.top)+"px";
+        style.width = rect.width+"px"; style.height = rect.height+"px";
+      }
     }
     return Object.freeze({update,dispose});
   }
@@ -128,7 +125,6 @@
     const stage = element("div"), canvas = element("canvas"), overlay = element("div");
     stage.dataset.rookStage = "";
     canvas.dataset.rookLayer = "";
-    canvas.setAttribute("aria-hidden","true");
     overlay.dataset.rookInk = "";
     overlay.setAttribute("aria-hidden","true");
     const controls = element("div"), left = element("div"), right = element("div");
@@ -151,7 +147,7 @@
     if (getComputedStyle(parent).position === "static") parent.dataset.rookAnchor = "";
     board.before(stage);
     const vectors = annotations(board,overlay);
-    let geometry, lens, matrix, layer, orbit;
+    let geometry, lens, matrix, layer, controlsInput;
     function align(plane) {
       lens = plane;
       const g = geometry;
@@ -161,7 +157,7 @@
       const next = m.toString();
       if (next !== matrix) {
         matrix = next;
-        parent.style.setProperty("--rook-plane",matrix);
+        overlay.style.setProperty("--rook-plane",matrix);
       }
     }
     function layout(view) {
@@ -176,12 +172,12 @@
       vectors.update();
     }
     function dispose() {
+      controlsInput?.dispose();
       vectors.dispose();
       if (stage.parentNode === parent || !parent.querySelector(":scope > [data-rook-stage]")) {
         board.removeAttribute("data-rook-plane");
         board.removeAttribute("data-rook-gm3");
         parent.removeAttribute("data-rook-anchor");
-        parent.style.removeProperty("--rook-plane");
         parent.removeAttribute("data-rook-turn");
       }
       stage.remove();
@@ -191,46 +187,27 @@
       if (!layer.view(select.value,parent.hasAttribute("data-rook-turn"),home)) fail();
     }
     function rotating(value) {
-      orbit = undefined;
+      controlsInput.mode(value);
       parent.toggleAttribute("data-rook-turn",value);
       rotate.setAttribute("aria-pressed",String(value));
       rotate.textContent = value ? "Done" : "Rotate";
-      canvas.tabIndex = value ? 0 : -1;
-      if (value) {
-        canvas.removeAttribute("aria-hidden");
-        canvas.setAttribute("aria-label","Rotate GM3 with the arrow keys. Escape to play.");
-        canvas.focus({preventScroll:true});
-      } else canvas.setAttribute("aria-hidden","true");
+      if (value) canvas.focus({preventScroll:true});
       angle();
     }
     try {
       layout(initial);
       layer = globalThis[Symbol.for("gm3.lesson")](canvas,fail,align);
       if (!layer || !layer.view(select.value,false)) { dispose(); return null; }
+      controlsInput=input.listen(board,canvas,layer,initial,()=>{
+        rotating(false);
+        rotate.focus({preventScroll:true});
+      },fail);
     } catch (error) { dispose(); throw error; }
     rotate.onclick = () => rotating(!parent.hasAttribute("data-rook-turn"));
-    gm.onclick = () => angle(true);
+    gm.onclick = () => { controlsInput.cancel(); angle(true); };
     flat.onclick = () => chrome.storage.local.set({chessmen:"native"});
-    select.onchange = () => { angle(); chrome.storage.local.set({rookCamera:select.value}); };
-    canvas.onpointerdown = e => {
-      if (!e.isPrimary || e.button!==0 || !parent.hasAttribute("data-rook-turn")) return;
-      canvas.setPointerCapture(e.pointerId);
-      orbit={id:e.pointerId,x:e.clientX,y:e.clientY};
-    };
-    canvas.onpointermove = e => {
-      if (!orbit || orbit.id!==e.pointerId) return;
-      const dx = orbit.x-e.clientX, dy = orbit.y-e.clientY;
-      layer.turn(dx*180/canvas.clientWidth,dy*72/canvas.clientHeight);
-      orbit.x=e.clientX; orbit.y=e.clientY;
-    };
-    canvas.onlostpointercapture = () => { orbit=undefined; };
-    canvas.onkeydown = e => {
-      if (e.key==="Escape") { rotating(false); rotate.focus(); return; }
-      const dx=Number(e.key==="ArrowLeft")-Number(e.key==="ArrowRight");
-      const dy=Number(e.key==="ArrowUp")-Number(e.key==="ArrowDown");
-      if (dx || dy) { e.stopPropagation(); e.preventDefault(); layer.turn(dx*10,dy*5); }
-    };
-    return Object.freeze({stage,canvas,layout,dispose,show:layer.show,annotate:layer.annotate,drag:layer.drag});
+    select.onchange = () => { controlsInput.cancel(); angle(); chrome.storage.local.set({rookCamera:select.value}); };
+    return Object.freeze({stage,layout,dispose,accept:controlsInput.accept});
   }
 
   Object.defineProperty(globalThis,slot,{value:Object.freeze({read,create})});

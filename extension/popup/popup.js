@@ -29,7 +29,7 @@ async function displayState(retry = false) {
   if (!tab) { chessmenStatus.textContent = "GM3 ready for a Chessable lesson."; return; }
   try {
     if (retry) await chrome.scripting.executeScript({
-      target:{tabId:tab.id,allFrames:true}, files:["src/boardParser.js","src/lesson.js","src/pieces.js"], world:"ISOLATED"
+      target:{tabId:tab.id,allFrames:true}, files:["src/boardParser.js","src/broker.js","src/input.js","src/lesson.js","src/pieces.js"], world:"ISOLATED"
     });
     const state = await chrome.tabs.sendMessage(tab.id, {type:"GM3_DISPLAY", retry}, {frameId:0});
     chessmenStatus.textContent = state.active ? "GM3 active · " + state.count + " pieces" :

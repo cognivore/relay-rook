@@ -1,0 +1,337 @@
+"use strict";
+
+const assert=require("node:assert/strict");
+const {test}=require("node:test");
+const {existsSync}=require("node:fs");
+const {join}=require("node:path");
+const {PNG}=require("pngjs");
+const {setup,frames,extension}=require("./fixture.cjs");
+
+const withGM3=existsSync(join(extension,"src/gm3.local.js"))?{}:{skip:"Install the reviewed local GM3 board for WebGL integration checks."};
+const canvas="canvas[data-rook-layer]";
+// Project using the SVG annotation plane, independently of the 3D raycast.
+async function centres(page) {
+  return page.evaluate(()=>{
+    const board=document.querySelector("#board"), box=board.getBoundingClientRect();
+    const stage=document.querySelector("[data-rook-stage]");
+    const origin=stage?.getBoundingClientRect() ?? box;
+    const matrix=stage?new DOMMatrix(getComputedStyle(stage.querySelector("[data-rook-ink]")).transform):new DOMMatrix();
+    const result={};
+    for(const el of board.querySelectorAll("[data-square]")){
+      const r=el.getBoundingClientRect();
+      const p=new DOMPoint(r.x+r.width/2-box.x,r.y+r.height/2-box.y).matrixTransform(matrix);
+      const x=origin.left+p.x/p.w, y=origin.top+p.y/p.w;
+      const top=document.elementFromPoint(x,y);
+      result[el.dataset.square]={x,y,ok:stage?top===stage.querySelector("canvas"):top?.closest("[data-square]")===el};
+    }
+    return result;
+  });
+}
+async function centre(page,key) {
+  const {x,y,ok}=(await centres(page))[key];
+  assert.ok(ok,"The current renderer must own "+key);
+  return [x,y];
+}
+async function expectSquares(page) {
+  const points=Object.entries(await centres(page));
+  assert.equal(points.length,64);
+  assert.deepEqual(points.filter(([,p])=>!p.ok),[],"Every square must reach the active board.");
+}
+
+test("A single visible board owns all projected square targets and SVG hints through a turn",withGM3,async t=>{
+  const {page,ready}=await setup(t);
+  assert.ok(ready);
+  assert.equal(await page.evaluate(()=>typeof globalThis[Symbol.for("gm3.lesson")]),"undefined");
+  const arrows=await page.evaluate(()=>{
+    const board=document.querySelector("#board");
+    if (getComputedStyle(board).opacity!=="0") return false;
+    board.insertAdjacentHTML("beforeend",'<svg viewBox="0 0 800 800" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"><path d="M 150,750 L 250,550" fill="none" stroke="#fd2156" stroke-width="19" /><circle cx="250" cy="550" r="40" fill="none" stroke="#fd2156" stroke-width="10" /></svg>');
+    return true;
+  });
+  assert.ok(arrows);
+  await page.locator("[data-rook-ink] use").waitFor({state:"attached"});
+  async function verifyArrow() {
+    const [cx,cy]=await centre(page,"c3");
+    const {data,width}=PNG.sync.read(await page.screenshot());
+    let ink=0;
+    for(let y=Math.round(cy)-5;y<=cy+5;y++)for(let x=Math.round(cx)-5;x<=cx+5;x++){
+      const i=4*(y*width+x);
+      if(data[i]>220&&data[i+1]<75&&data[i+2]<115)ink++;
+    }
+    assert.ok(ink>5,"The projected arrow must still end at c3.");
+  }
+  await verifyArrow();
+  await page.getByRole("button",{name:"Rotate"}).click();
+  await page.mouse.move(320,370);
+  await page.mouse.down();
+  await page.mouse.move(605,465,{steps:16});
+  await page.mouse.up();
+  await page.getByRole("button",{name:"Done"}).click();
+  await page.locator(canvas+"[data-rook-moving]").waitFor({state:"detached"});
+  await expectSquares(page);
+  await verifyArrow();
+  await page.evaluate(()=>document.querySelector("#board svg").remove());
+  await frames(page);
+  assert.equal(await page.locator("[data-rook-ink] use").count(),0);
+  for(const size of [760,320])for(const camera of ["overhead","isometric","perspective"])for(const flip of [true,false]){
+    await page.selectOption("select[aria-label='GM3 camera']",camera);
+    await page.evaluate(({flip,size})=>{
+      const host=document.querySelector("#board");
+      host.style.width=host.style.height=size+"px";
+      for(const sq of host.querySelectorAll("[data-square]")){
+        const key=sq.dataset.square,file=key.charCodeAt(0)-97,row=8-Number(key[1]);
+        sq.style.left=(flip?7-file:file)*12.5+"%";
+        sq.style.top=(flip?7-row:row)*12.5+"%";
+      }
+    },{flip,size});
+    await page.waitForFunction(size=>Math.abs(document.querySelector("canvas").clientWidth-size)<2,size);
+    await frames(page);
+    await expectSquares(page);
+  }
+});
+
+test("A transient lift, detached sprite and duplicate do not flash the 2D set or reset WebGL",withGM3,async t=>{
+  const {page,posts,ready}=await setup(t);
+  assert.ok(ready);
+  const result=await page.evaluate(async()=>{
+    const board=document.querySelector("#board"),first=document.querySelector("canvas[data-rook-layer]");
+    const at=s=>document.querySelector('[data-square="'+s+'"]');
+    const original=at("f7").querySelector("[data-piece]");
+    const go=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    let lost=0,swapped=0,visible=0,frames=0,moving=0,done=false;
+    function check(){
+      frames++;
+      if (!board.hasAttribute("data-rook-gm3")) lost++;
+      if (document.querySelector("canvas[data-rook-layer]")!==first) swapped++;
+      if (getComputedStyle(board).opacity!=="0") visible++;
+      if (first.hasAttribute("data-rook-moving")) moving++;
+      if (!done) requestAnimationFrame(check);
+    }
+    const floating=original.cloneNode(true);
+    board.appendChild(floating); original.remove(); check();
+    await go(230);
+    at("f5").appendChild(original); floating.remove();
+    await go(260);
+    const duplicate=original.cloneNode(true);
+    at("f5").appendChild(duplicate);
+    await go(210); duplicate.remove();
+    await go(500); done=true;
+    return {frames,lost,swapped,visible,moving};
+  });
+  assert.equal(result.lost+result.swapped+result.visible,0);
+  assert.ok(result.frames>8 && result.moving>1 && result.moving<result.frames);
+  assert.equal(posts.length,0,"Visual motion must not activate disabled BLE.");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  const motion=await page.evaluate(async()=>{
+    const root=document.querySelector("#board");
+    const at=s=>root.querySelector('[data-square="'+s+'"]');
+    const piece=at("g1").querySelector("[data-piece]");
+    const layer=document.querySelector("[data-rook-layer]");
+    function settle(){return new Promise(resolve=>requestAnimationFrame(resolve));}
+    at("f3").appendChild(piece);
+    for(let i=0;i<12;i++){
+      await settle();
+      if(layer.hasAttribute("data-rook-moving"))return true;
+    }
+    return false;
+  });
+  assert.equal(motion,false);
+});
+
+test("Only the completed square pair reaches the lesson. Graphics failure, chooser and 2D restore host input.",withGM3,async t=>{
+  const {page,active,popup,ready}=await setup(t);
+  assert.ok(ready);
+  await page.evaluate(()=>{
+    window.inputs=[];
+    for(const type of ["pointerdown","pointermove","pointerup","mousedown","mouseup","dragstart","click"])document.querySelector("#board").addEventListener(type,e=>{
+      window.inputs.push([e.type,e.isTrusted,e.target.closest("[data-square]")?.dataset.square]);
+    });
+  });
+  await page.mouse.move(...await centre(page,"b1"));
+  await page.mouse.down();
+  await page.mouse.move(...await centre(page,"c3"),{steps:9});
+  assert.deepEqual(await page.evaluate(()=>window.inputs),[]);
+  await page.mouse.up();
+  await page.waitForFunction(()=>window.inputs.length>=2);
+  assert.deepEqual(await page.evaluate(()=>window.inputs),[["click",false,"b1"],["click",false,"c3"]]);
+  await page.evaluate(()=>document.querySelector("#board").insertAdjacentHTML("beforeend",'<aside role="dialog">Choose a piece</aside>'));
+  await active.waitFor({state:"detached"});
+  assert.equal(await page.locator("#board").evaluate(el=>getComputedStyle(el).opacity),"1");
+  await page.evaluate(()=>document.querySelector("aside").remove());
+  await active.waitFor({state:"attached"});
+  await page.locator(canvas).evaluate(el=>el.dispatchEvent(new Event("webglcontextlost",{cancelable:true})));
+  await active.waitFor({state:"detached"});
+  assert.equal(await page.locator(canvas).count(),0);
+  assert.equal(await page.locator("#board").evaluate(el=>getComputedStyle(el).opacity),"1");
+  await popup.locator("[data-chessmen=gm3]").click();
+  await active.waitFor({state:"attached"});
+  await page.getByRole("button",{name:"2D"}).click();
+  await active.waitFor({state:"detached"});
+  await expectSquares(page);
+  await popup.locator("[data-chessmen=gm3]").click();
+  await active.waitFor({state:"attached"});
+  assert.equal(await page.locator(canvas).count(),1);
+  assert.equal(await page.locator("[data-piece]").count(),32);
+});
+
+// A native drag can mount a copy directly under body. Hiding #board cannot
+// suppress this. Record even a transient mount between two sampled frames.
+async function trainer(page) {
+  await page.evaluate(()=>{
+    const cell=k=>document.querySelector('[data-square="'+k+'"]');
+    const board=document.querySelector("#board");
+    window.trainer={clicks:[],presses:0,ghosts:0,replies:0,mode:"silent"};
+    const report=window.trainer;
+    let down, portal, from;
+    board.addEventListener("pointerdown",event=>{
+      report.presses++;
+      down=event.target.closest("[data-square]")?.querySelector("[data-piece]");
+    });
+    window.addEventListener("pointermove",()=>{
+      if (down && !portal) {
+        portal=down.cloneNode(true);
+        portal.id="native-floating-piece";
+        document.body.appendChild(portal);
+        report.ghosts++;
+      }
+    },true);
+    window.addEventListener("pointerup",()=>{ down=null; portal?.remove(); portal=null; },true);
+    board.addEventListener("click",e=>{
+      const square=e.target.closest("[data-square]");
+      if (!square) return; // A native cross-square drag may click the common ancestor.
+      report.clicks.push(square.dataset.square);
+      if (!from) { from=square.dataset.square; return; }
+      const source=cell(from), piece=source.querySelector("[data-piece]");
+      from=null;
+      const target=square.querySelector("[data-piece]");
+      const mode=report.mode;
+      if (mode==="silent") { report.replies++; return; }
+      target?.remove();
+      square.appendChild(piece);
+      function undo() {
+        source.appendChild(piece);
+        if (target) square.appendChild(target);
+        report.replies++;
+      }
+      if (mode==="instant") undo();
+      else if (mode==="accept") report.replies++;
+      else setTimeout(undo,mode);
+    });
+  });
+}
+async function drag(page,from,to,stop=false) {
+  const start=await centre(page,from), end=await centre(page,to);
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...end,{steps:8});
+  if (!stop) await page.mouse.up();
+}
+async function settled(page) {
+  await page.locator(canvas+'[data-rook-input="ready"]:not([data-rook-moving])').waitFor();
+  await frames(page);
+}
+async function imageOfBoard(page) {
+  return PNG.sync.read(await page.locator(canvas).screenshot()).data;
+}
+function changed(before,after) {
+  assert.equal(before.length,after.length);
+  let pixels=0;
+  for(let i=0;i<before.length;i+=4)
+    if (Math.abs(before[i]-after[i])+Math.abs(before[i+1]-after[i+1])+Math.abs(before[i+2]-after[i+2])>12) pixels++;
+  return pixels;
+}
+
+test("A real pointer never starts a native portal. Rejected answers always restore the rendered position.",withGM3,async t=>{
+  const {page,posts}=await setup(t,{enabled:true});
+  await trainer(page);
+  await settled(page);
+  const before=await imageOfBoard(page);
+  const clicks=[];
+  let replies=0;
+  for (const [from,to,mode] of [["b1","c3","silent"],["e2","e4","instant"],["g1","f3",56],["f7","f5",235]]){
+    await page.evaluate(mode=>window.trainer.mode=mode,mode);
+    await drag(page,from,to,true);
+    assert.equal(await page.locator(canvas).getAttribute("data-rook-input"),"drag");
+    assert.deepEqual(await page.evaluate(()=>window.trainer.clicks),clicks);
+    assert.ok(changed(before,await imageOfBoard(page))>200,"The GM3 piece must leave its source during drag.");
+    await page.mouse.up();
+    clicks.push(from,to);
+    await page.waitForFunction(n=>window.trainer.replies===n,++replies);
+    await settled(page);
+    const report=await page.evaluate(()=>window.trainer);
+    assert.deepEqual(report.clicks,clicks);
+    assert.equal(report.ghosts+report.presses,0);
+    const different=changed(before,await imageOfBoard(page));
+    assert.ok(different<40,"Rejected "+from+to+" left "+different+" pixels changed.");
+  }
+  assert.equal(posts.filter(p=>p.fen).length,1,"No preview or short rejection can drive the robot.");
+  // A positive control proves that the native portal detector actually fires.
+  await page.getByRole("button",{name:"2D"}).click();
+  await page.locator("[data-rook-stage]").waitFor({state:"detached"});
+  await drag(page,"b1","c3",true);
+  assert.equal(await page.locator("#native-floating-piece").count(),1);
+  await page.mouse.up();
+});
+
+test("A wrong capture restores both pieces. A correct tap attempt immediately afterwards survives.",withGM3,async t=>{
+  const {page}=await setup(t);
+  await trainer(page);
+  await page.evaluate(()=>{
+    const at=k=>document.querySelector('[data-square="'+k+'"]');
+    at("e5").append(at("e7").querySelector("[data-piece]"));
+    window.trainer.mode=167;
+  });
+  await frames(page); await settled(page);
+  const before=await imageOfBoard(page);
+  await drag(page,"d4","e5");
+  await page.waitForFunction(()=>window.trainer.replies===1);
+  await settled(page);
+  assert.ok(changed(before,await imageOfBoard(page))<40);
+  await page.evaluate(()=>window.trainer.mode="accept");
+  await page.mouse.click(...await centre(page,"d4"));
+  assert.equal(await page.locator(canvas).getAttribute("data-rook-input"),"selected");
+  assert.deepEqual(await page.evaluate(()=>window.trainer.clicks),["d4","e5"]);
+  await page.mouse.click(...await centre(page,"d5"));
+  await page.waitForFunction(()=>window.trainer.replies===2);
+  await settled(page);
+  assert.deepEqual(await page.evaluate(()=>window.trainer.clicks),["d4","e5","d4","d5"]);
+  assert.equal(await page.locator('[data-square="d5"] [data-piece="wP"]').count(),1);
+  assert.ok(changed(before,await imageOfBoard(page))>200);
+});
+
+test("Cancellation, capture loss, lesson changes, and dropping off the board cannot strand the king",withGM3,async t=>{
+  const {page}=await setup(t);
+  await trainer(page);
+  await settled(page);
+  const before=await imageOfBoard(page);
+  for(const reason of ["outside","blur","capture","escape","cancel","camera"]) {
+    await drag(page,"e1","c5",true);
+    if (reason==="outside") await page.mouse.move(779,779);
+    if (reason==="blur") await page.evaluate(()=>window.dispatchEvent(new Event("blur")));
+    if (reason==="capture") await page.locator(canvas).evaluate(el=>el.releasePointerCapture(1));
+    if (reason==="escape") await page.keyboard.press("Escape");
+    if (reason==="cancel") await page.locator(canvas).evaluate(el=>el.dispatchEvent(new PointerEvent("pointercancel",{pointerId:1})));
+    if (reason==="camera") await page.getByRole("button",{name:"Rotate"}).evaluate(el=>el.click());
+    await page.mouse.up();
+    if (reason==="camera") await page.getByRole("button",{name:"Done"}).click();
+    await settled(page);
+    assert.deepEqual(await page.evaluate(()=>window.trainer.clicks),[]);
+    const different=changed(before,await imageOfBoard(page));
+    assert.ok(different<40,reason+" left "+different+" pixels changed.");
+  }
+  await drag(page,"g1","f3",true);
+  await page.evaluate(()=>{
+    const cell=k=>document.querySelector('[data-square="'+k+'"]');
+    cell("e5").append(cell("e7").firstElementChild);
+  });
+  await frames(page);
+  await page.mouse.up();
+  await settled(page);
+  assert.deepEqual(await page.evaluate(()=>window.trainer.clicks),[]);
+  await page.evaluate(()=>{
+    const cell=k=>document.querySelector('[data-square="'+k+'"]');
+    cell("e7").append(cell("e5").firstElementChild);
+  });
+  await frames(page); await settled(page);
+  assert.ok(changed(before,await imageOfBoard(page))<40);
+});

@@ -57,15 +57,6 @@
   const validKey = key => typeof key === "string" && /^[a-h][1-8]$/.test(key);
   const find = () => document.querySelector("#board") || document.querySelector('[data-testid="boardContainer"]');
 
-  // Measure in the lesson's coordinate system. A user's camera orbit must
-  // never change the physical board orientation reported to Relay Rook.
-  function measure(board, read) {
-    const projected = board.hasAttribute("data-rook-plane") && !board.hasAttribute("data-rook-measure");
-    if (projected) board.setAttribute("data-rook-measure", "");
-    try { return read(); }
-    finally { if (projected) board.removeAttribute("data-rook-measure"); }
-  }
-
   // Both consumers use the same complete reading. During a transition
   // there may be two pieces on a square or two copies of a whole rank.
   function position(board, squares = board.querySelectorAll("[data-square]")) {
@@ -82,7 +73,7 @@
       if (code !== undefined && !Object.hasOwn(PIECE_TO_FEN,code)) return null;
       cells[i] = code === undefined ? "." : PIECE_TO_FEN[code];
     }
-    const side = measure(board, () => detectOrientation(board,squares));
+    const side = detectOrientation(board,squares);
     return Object.freeze({raw:cells.join(""),side});
   }
 
@@ -199,6 +190,6 @@
     return null;
   }
   Object.defineProperty(globalThis,slot,{value:Object.freeze({
-    find,measure,position,parseChessableBoard,fenDiff,hint,indexOf,validKey
+    find,position,parseChessableBoard,fenDiff,hint,keyAt,indexOf,validKey
   })});
 })();
