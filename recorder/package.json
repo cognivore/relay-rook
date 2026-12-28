@@ -1,0 +1,26 @@
+{
+  "name": "relay-rook-score",
+  "description": "Chessnut Pro position stream, game reconstruction and blitz test bench",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "engines": {
+    "node": ">=24.2"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test tests/*.test.mts"
+  },
+  "dependencies": {
+    "chess.js": "1.4.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@types/node": "24.19.5",
+    "@types/web-bluetooth": "0.0.22",
+    "esbuild": "0.28.2",
+    "fflate": "0.8.2",
+    "playwright-core": "1.66.1",
+    "typescript": "5.9.3"
+  }
+}

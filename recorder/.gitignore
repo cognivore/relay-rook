@@ -1,0 +1,7 @@
+node_modules/
+dist/
+evidence/
+*.part
+*.local
+.run-*/
+*.tsbuildinfo
