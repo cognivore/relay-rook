@@ -41,7 +41,7 @@ test("A pawn accidentally nudged to a legal square yields to later evidence, inc
   assert.equal(read("",noise).common,1);
   read("d4",noise);
   const v=read("d5",noise);
-  assert.equal(v.reviewFrom,0);assert.deepEqual(score(),[]);
+  assert.equal(v.uncertainFrom,0);assert.deepEqual(score(),[]);
   assert.equal(read("",noise).version,v.version);
   const fix=read("Nf3");
   assert.equal(fix.revisions,1);assert.equal(fix.reviewFrom,null);
@@ -54,4 +54,21 @@ test("A piece can move from a square that has already stopped reporting",()=>{
 test("A castling move remains legal across an unrelated missing piece",()=>{
   const {read,verify}=trial("4k3/p7/8/8/8/8/8/4K2R w K - 0 1");
   read("",{a7:"."});assert.equal(read("O-O",{a7:"."}).common,1);read("Kd7");verify();
+});
+
+test("A bumped piece and a genuine move by the same player can arrive in either order",()=>{
+  const fen="4k2r/8/8/8/8/8/3P1P2/4K2R w Kk - 0 1";
+  for(const early of [true,false]){
+    const {read,verify}=trial(fen);
+    const shifted={h1:".",g1:"R"};
+    if(early)read("",shifted);
+    read("d3",early?shifted:{});
+    if(!early)read("",shifted);
+    read("Kd7",shifted);read("f4",shifted);
+    read("Kc6");verify();
+  }
+});
+test("An ordinary legal return after a slide must not erase the outward move",()=>{
+  const {read,verify}=trial("4k3/8/8/8/8/8/8/4K2R w - - 0 1");
+  read("",{h1:".",g1:"R"});read("Rf1");read("Kd7");read("Rg1");verify();
 });

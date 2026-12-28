@@ -1,4 +1,5 @@
-import {cells,differences,invalid,ok,type Parsed,type Placement,type Position,type Step} from "./board.mts";
+import {differences,invalid,ok,type Parsed,type Placement,type Position,type Step} from "./board.mts";
+import {displacement,follow,type Shadow} from "./shadow.mts";
 import {centre} from "./result.mts";
 import {reconcile} from "./reconcile.mts";
 import {landed,localNoise,masks} from "./disturbance.mts";
@@ -40,16 +41,12 @@ function startView(start:Position):View{
 const defaults=standard;
 const maximumPlies=1024;
 export function recorder(start:Position,policy:SearchLimits=defaults){
-  return track(start,policy,true);
-}
-type Raw=Readonly<{frame:Placement;at:number;prefix:number}>;
-function track(start:Position,policy:SearchLimits,allowReplay:boolean){
   const limits=Object.freeze({...policy});
   if(![limits.nodes,limits.plies,limits.branches].every(Number.isSafeInteger)||limits.plies<1||limits.plies>5||
     limits.nodes<1||limits.nodes>2048||limits.branches<1||limits.branches>64)
     throw new RangeError("Search needs 1–5 plies, 1–2048 origin expansions and 1–64 histories. Choose bounded settings before recording.");
   const solver=engine();
-  let recent:readonly Raw[]=frozen([]);
+  let shadows:readonly Shadow[]=frozen([]);
   let state=startView(start),evidence:readonly Placement[]=frozen([]),protectedCount=0;
   const end=(x:Line)=>x.plies.at(-1)?.step.after??start;
   function set(change:Partial<View>,invalidate=true){
@@ -72,51 +69,6 @@ function track(start:Position,policy:SearchLimits,allowReplay:boolean){
     evidence=frozen([]);
     return set({stage:"ready",uncertainFrom:null,lines:frozen([...lines]),at,common,confirmed:Math.min(common,Math.max(0,length-1)),pendingCastle,
       note,restore:0,candidates:frozen([]),gaps:state.gaps+Number(origin==="gap"),revisions:state.revisions+Number(origin==="corrected")});
-  }
-  function replayCorrection(frame:Placement,at:number):View|null{
-    if(!allowReplay||state.lines.length!==1||recent.length<2)return null;
-    const plies=state.lines[0]!.plies;
-    // A displaced man can itself resemble a legal move. Rewind only if its complete footprint
-    // was restored and none of the other recorded moves needs either of those squares.
-    let tries=0;
-    for(let i=plies.length-1;i>=Math.max(0,protectedCount,plies.length-6);i--){
-      const falseMove=plies[i]!,m=falseMove.step;
-      if(m.capture||m.castle||m.promotion||!m.changed.every(k=>frame[k]===m.before.board[k]))continue;
-      const later=plies.slice(i+1);
-      if(later.some(t=>t.step.changed.some(c=>m.changed.includes(c))))continue;
-      const begin=recent.findIndex(v=>v.at===falseMove.at&&v.prefix===i&&v.frame[m.to]===m.after.board[m.to]);
-      if(begin<0||recent.length-begin>28)continue;
-      if(++tries>2)break;
-      const redo=track(m.before,{...limits,nodes:Math.min(96,limits.nodes)},false);
-      redo.observe(m.before.board,0);
-      let fits=true;
-      for(const v of recent.slice(begin)){
-        const changed=v.frame.split("");
-        for(const k of m.changed){
-          if(v.frame[k]!==m.before.board[k]&&v.frame[k]!==m.after.board[k]){fits=false;break}
-          changed[k]=m.before.board[k]!;
-        }
-        if(!fits)break;
-        const obs=cells(changed.join(""));
-        if(obs.kind==="invalid"||redo.observe(obs.value,v.at).kind!=="ok"){fits=false;break}
-      }
-      const revised=redo.view();
-      if(!fits||revised.stage!=="ready"||current(revised).board!==frame)continue;
-      const prefix=plies.slice(0,i),paths:Line[]=[];
-      for(const x of revised.lines){
-        const kept=x.plies.map(v=>v.step.uci);
-        if(!x.plies.length||!later.every(v=>{
-          const at=kept.indexOf(v.step.uci);if(at<0)return false;
-          kept.splice(at,1);return true;
-        }))continue;
-        paths.push(line([...prefix,...x.plies.map(t=>Object.freeze({...t,origin:"corrected" as const}))],x.penalty));
-      }
-      if(!paths.length)continue;
-      if(state.reviewFrom!==null&&i<=state.reviewFrom)set({reviewFrom:null},false);
-      seen(paths,at,"corrected");
-      return set({note:"The "+m.san+" reading was restored. Replayed the unaffected moves. Check the revised score."});
-    }
-    return null;
   }
   function attempt(frame:Placement,at:number,previous:Placement|null){
     const active=state.lines;
@@ -182,8 +134,8 @@ function track(start:Position,policy:SearchLimits,allowReplay:boolean){
       }
     }
 
-    const repairedHistory=replayCorrection(frame,at);
-    if(repairedHistory)return repairedHistory;
+
+
     if(!differences(anchor.board,frame).some(i=>frame[i]!=="."))
       return hold("moving","Several pieces are lifted. Waiting for a landing.");
     const overlapping=active.flatMap(l=>solver.overlap(end(l),frame).map(s=>extend(l,[s],at,"overlap")));
@@ -192,6 +144,13 @@ function track(start:Position,policy:SearchLimits,allowReplay:boolean){
     }
     const likely=active.flatMap(l=>landed(end(l),frame,solver).map(s=>extend(l,[s],at,"disturbed")));
     const sameBoard=(lines:readonly Line[])=>lines.length>0&&lines.length<=limits.branches&&lines.every(l=>end(l).board===end(lines[0]!).board);
+    if(previous&&previous!==anchor.board&&likely.length){
+      const fresh=likely.filter(l=>{
+        const m=l.plies.at(-1)!.step;
+        return previous[m.to]!==frame[m.to]&&differences(m.after.board,frame).every(k=>previous[k]===frame[k]);
+      });
+      if(sameBoard(fresh))return visible(fresh,"disturbed");
+    }
     let remaining=limits.nodes;
     const known=new Map<string,ReturnType<typeof solver.gap>>();
     const masked=masks(anchor,frame,previous);
@@ -216,7 +175,7 @@ function track(start:Position,policy:SearchLimits,allowReplay:boolean){
           remaining-=repair.visited;
           if(repair.limited)return hold("limit","Could not check every repair in time. Continue recording and review the gap.");
           for(const fix of repair.alternatives){
-            if(found.length&&fix.distance>1)continue;
+            if(found.length&&(fix.distance>1||fix.index!==l.plies.length-1||l.plies.at(-1)?.origin!=="seen"||fix.extra.length!==1))continue;
             if(fix.extra.length>shortest)continue;
             if(fix.extra.length<shortest){revisions.length=0;shortest=fix.extra.length}
             const changed=fix.after.map((step,j)=>{
@@ -295,12 +254,33 @@ function track(start:Position,policy:SearchLimits,allowReplay:boolean){
     if(state.stage==="waiting"&&frame!==start.board)return ok(state);
     if(state.stage==="reconnect"&&frame!==current(state).board)return ok(changed?set({}):state);
     if(!changed&&state.stage!=="ready"&&state.stage!=="reconnect"&&state.stage!=="waiting")return ok(state);
-    if(allowReplay&&changed)recent=frozen([...recent.slice(-47),Object.freeze({frame,at,prefix:state.common})]);
+    if(changed){
+      const moving=current(state);
+      const born=previous===moving.board&&state.stage==="ready"&&state.lines.length===1?
+        displacement(moving,frame,state.lines[0]!.plies):null;
+      const live=shadows.map(s=>follow(s,frame,at,solver)).filter((s):s is Shadow=>!!s);
+      const inPlay=live.filter(s=>!s.restored);
+      shadows=frozen((born?[born,...inPlay]:inPlay).slice(0,6));
+      const resolved=live.find(x=>x.restored&&x.complete&&x.plies.length>x.baseline);
+      if(resolved&&resolved.plies.length<=maximumPlies&&!solver.direct(moving,frame).length){
+        const changedHistory=state.lines.length!==1||state.lines[0]!.plies.some((p,i)=>p.step.uci!==resolved.plies[i]?.step.uci);
+        const settled=seen([line(resolved.plies)],at,changedHistory?"corrected":"seen");
+        if(changedHistory)return ok(set({note:"A displaced piece returned. Rechecked the intervening moves.",reviewFrom:null}));
+        return ok(settled);
+      }
+      const movingOn=inPlay.find(x=>x.landed);
+      if(movingOn&&!solver.direct(moving,frame).length&&movingOn.plies.length<=maximumPlies){
+        const safe=state.uncertainFrom??Math.min(state.confirmed,movingOn.baseline);
+        const changedHistory=state.lines[0]!.plies.some((p,i)=>p.step.uci!==movingOn.plies[i]?.step.uci);
+        seen([line(movingOn.plies)],at,changedHistory?"corrected":"disturbed");
+        return ok(set({stage:"disturbed",uncertainFrom:safe,note:"A piece may be one square away. Kept the moves around it provisional."}));
+      }
+    }
     return ok(attempt(frame,at,previous));
   }
   function interrupt(){
     evidence=frozen([]);
-    recent=frozen([]);
+    shadows=frozen([]);
     if(state.stage==="waiting")return set({board:null});
     return set({stage:"reconnect",board:null,candidates:frozen([]),restore:0,
       note:"Stream interrupted. Match the last recorded board to resume, or explicitly review a gap."});
@@ -330,7 +310,7 @@ function track(start:Position,policy:SearchLimits,allowReplay:boolean){
       }
       if((plies.at(-1)?.step.after??start).board!==state.board)
         return invalid("This correction does not reach the reported board. The previous score is intact. Check the starting ply and moves.");
-      evidence=frozen([]);recent=frozen([]);protectedCount=plies.length;
+      evidence=frozen([]);shadows=frozen([]);protectedCount=plies.length;
       return ok(set({stage:"ready",lines:frozen([line(plies)]),confirmed:plies.length,common:plies.length,candidates:frozen([]),
         pendingCastle:false,uncertainFrom:null,reviewFrom:null,note:"Operator restored the score. The original reports remain in the trace.",restore:0,revisions:state.revisions+1}));
     }
@@ -338,7 +318,7 @@ function track(start:Position,policy:SearchLimits,allowReplay:boolean){
       return ok(attempt(state.board,state.at,null));
     if(cmd.action==="takeback"&&state.stage==="takeback"&&state.restore>0){
       const remaining=state.lines[0]!.plies.slice(0,-state.restore);
-      evidence=frozen([]);protectedCount=remaining.length;
+      evidence=frozen([]);shadows=frozen([]);protectedCount=remaining.length;
       return ok(set({stage:"ready",lines:frozen([line(remaining)]),confirmed:remaining.length,common:remaining.length,
         pendingCastle:false,uncertainFrom:null,reviewFrom:null,note:"Takeback recorded. Earlier evidence remains in the trace.",restore:0,revisions:state.revisions+1}));
     }
@@ -347,13 +327,13 @@ function track(start:Position,policy:SearchLimits,allowReplay:boolean){
       const chosen=state.lines[cmd.index];
       if(chosen){
         const plies=chosen.plies.map((v,i)=>i<state.common?v:Object.freeze({...v,origin:"selected" as const}));
-        evidence=frozen([]);protectedCount=plies.length;
+        evidence=frozen([]);shadows=frozen([]);protectedCount=plies.length;
         return ok(set({reviewFrom:null,lines:frozen([line(plies)]),common:plies.length,confirmed:plies.length,pendingCastle:false,
           note:"Recorded the manually selected continuation.",revisions:state.revisions+1}));
       }
     }
     if(cmd.action==="confirm"&&state.lines.length===1){
-      protectedCount=state.common;
+      shadows=frozen([]);protectedCount=state.common;
       return ok(set({reviewFrom:null,confirmed:protectedCount,pendingCastle:false,note:"Current score confirmed by the operator."}));
     }
     return invalid("That decision is unavailable for the current position. Keep the score and review the visible choices.");

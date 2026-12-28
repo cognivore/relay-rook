@@ -31,7 +31,7 @@ export function reconcile(
     for(const alt of solver.moves(old.before,old.from)){
       if(alt.uci===old.uci||alt.castle)continue;
       const offset=distance(alt.to,old.to),observed=frame[alt.to]===alt.after.board[alt.to];
-      if(offset>1&&!observed)continue;
+      if(offset>1)continue;
       if(touched.has(alt.to)&&old.to!==alt.to)continue;
       if(old.promotion!==alt.promotion||old.capture!==alt.capture)continue;
       const path=[alt];
@@ -45,7 +45,7 @@ export function reconcile(
       }
       if(path.length!==plies.length-i)continue;
       let possibilities:readonly Route[]=[];
-      if(p.board===frame)possibilities=[[]];
+      if(p.board===frame)continue;
       else if(shortest>=1) {
         const direct=solver.direct(p,frame);
         if(direct.length)possibilities=direct.map(m=>[m]);
