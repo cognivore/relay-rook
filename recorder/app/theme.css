@@ -24,13 +24,17 @@ main{padding:0 0 calc(42px + env(safe-area-inset-bottom))}
 .boardCard{background:#172f28;color:#faf8e9;border-radius:20px;padding:10px 19px 16px 13px;box-shadow:0 8px 28px -16px #193e2f55}
 #board,#probe{aspect-ratio:532/536;display:grid;align-items:center}#board svg,#probe svg{display:block;width:100%}
 #board gm3-board{display:block;width:100%;aspect-ratio:1;min-width:0;filter:drop-shadow(0 5px 5px #001c1c70)}
-#camera{display:flex;align-items:center;justify-content:end;gap:6px;margin:0 0 0 10px}
+#camera{display:flex;align-items:center;justify-content:end;gap:6px;margin-left:9px;flex-wrap:wrap}
+#projection{color-scheme:dark;cursor:pointer;font-size:14px;min-height:38px;background:#253f36;border-color:#8da79c;color:#fff;padding:6px 8px}
 #camera button{background:#33574d;border:0;border-radius:10px;padding:7px 11px;font-size:13px;color:#fff;min-height:38px}
 #camera button[aria-pressed=true]{color:#183529;background:#c7efd3}
 #squareDetail,#boardFailure{font-size:13px;line-height:1.3;margin-right:auto}
 #boardFailure{margin:6px 12px;color:#ffdaba}
 .boardCard{container-type:inline-size}
 @container(max-width:410px){
+ #camera{margin-left:3px}
+ #camera #projection{padding-inline:6px;font-size:13px}
+ #camera button{padding-inline:9px}
  .boardCard .boardTop{gap:4px;margin-left:5px}
  .boardTop .buttons{gap:0;padding:2px}
  .boardTop .buttons button{padding:5px clamp(4px,2.2cqw,9px);min-height:36px;font-size:12px}

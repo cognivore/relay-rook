@@ -480,6 +480,14 @@ async function selfTest(){
     });
     if(node.getAttribute("position")!==source().view().game.lines[0]?.plies.at(-1)?.step.after.board)
       throw new Error("The 3D board must show the corrected bishop replay.");
+    const lens=el("projection");
+    if(!(lens instanceof HTMLSelectElement))throw new Error("The packaged board needs the camera view menu.");
+    for(const projection of ["isometric","perspective","overhead"]){
+      lens.value=projection;lens.dispatchEvent(new Event("change"));
+      await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+      if(!host.contains(node)||node.getAttribute("projection")!==projection||!node.hasAttribute("ready"))
+        throw new Error("The packaged camera did not keep the game visible in "+projection+".");
+    }
     el("flat").click();
     if(!host.querySelector("svg")||host.querySelector("gm3-board"))throw new Error("Default must remove the 3D board.");
   }

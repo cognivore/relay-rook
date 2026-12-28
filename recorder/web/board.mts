@@ -4,6 +4,9 @@ import {diagram,label,type Style} from "../src/diagram.mts";
 // Presentation only. Board gestures have no access to recorder commands or the radio.
 export function display(find:(id:string)=>HTMLElement) {
   const host=find("board");
+  const camera=find("projection");
+  if(!(camera instanceof HTMLSelectElement))throw new Error("The camera view menu is missing. Reopen a complete app package.");
+  const lens=camera;
   const enabled=!!customElements.get("gm3-board");
   let solid=false,rotating=false,revision=0;
   let surface:HTMLElement|undefined,selected:string|undefined;
@@ -50,6 +53,8 @@ export function display(find:(id:string)=>HTMLElement) {
     const step=options.step;
     surface.setAttribute("position",position);
     surface.setAttribute("orientation",options.flip?"black":"white");
+    const choice=lens.value;
+    surface.setAttribute("projection",choice==="perspective"||choice==="isometric"?choice:"overhead");
     surface.setAttribute("last",step?[squares[step.from],squares[step.to]].join(" "):"");
     surface.setAttribute("selected",selected??"");
     const compare=options.compare;
@@ -65,6 +70,7 @@ export function display(find:(id:string)=>HTMLElement) {
   }
   find("flat").onclick=()=>mode(false);
   find("solid").onclick=()=>mode(true);
+  lens.onchange=()=>{if(surface)paint()};
   find("rotate").onclick=()=>{if(surface){rotating=!rotating;paint()}};
   find("homeView").onclick=()=>{surface?.setAttribute("reset",String(++revision));rotating=false;paint()};
   return (board:Placement|undefined,style:Style)=>{

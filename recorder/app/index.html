@@ -58,7 +58,7 @@
             <div class="buttons" id="boardMode" role="group" aria-label="Board style" hidden><button id="flat" aria-pressed="true">Default</button><button id="solid" aria-pressed="false">GM3</button></div>
             <button id="flip" aria-label="Flip view" title="Flip view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9a9 9 0 0 1 16-3l2 3m0-6v6h-6M21 15a9 9 0 0 1-16 3l-2-3m0 6v-6h6"/></svg></button></div>
           <div id="board"></div>
-          <div id="camera" hidden><span id="squareDetail" aria-live="polite"></span><button id="rotate" aria-pressed="false">Rotate</button><button id="homeView" hidden>Reset view</button></div>
+          <div id="camera" hidden><span id="squareDetail" aria-live="polite"></span><select id="projection" aria-label="Camera view" title="Camera view"><option value="overhead">Overhead</option><option value="isometric">Isometric</option><option value="perspective">Perspective</option></select><button id="rotate" aria-pressed="false">Rotate</button><button id="homeView" hidden>Reset view</button></div>
           <p id="boardFailure" role="status" hidden></p>
           <div class="boardBase"><span id="turn"></span><span class="digits" id="received"></span></div>
         </div>

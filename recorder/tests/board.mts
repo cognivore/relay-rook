@@ -30,6 +30,8 @@ try{
     assert.equal(await page.locator("#board canvas").count(),1);
   }
   await flat();await solid();
+  const view=page.getByRole("combobox",{name:"Camera view"});
+  assert.equal(await view.inputValue(),"overhead");
   const initial=lesson("bishop").trace.config.start.board;
   assert.equal(await model.getAttribute("position"),initial);
   for(const width of [320,375,412,768,1366]){
@@ -39,6 +41,19 @@ try{
   const b=await model.boundingBox();assert.ok(b);
   await page.touchscreen.tap(b.x+b.width*.557,b.y+b.height*.773);
   assert.match(await page.innerText("#squareDetail"),/e2 · White pawn/);
+  for(const projection of ["isometric","perspective"]){
+    await view.selectOption(projection);
+    assert.equal(await model.getAttribute("projection"),projection);
+    assert.equal(await model.getAttribute("position"),initial);
+    assert.equal(await model.getAttribute("rotating"),null);
+    assert.match(await page.innerText("#squareDetail"),/e2 · White pawn/);
+    await page.setViewportSize({width:320,height:745});
+    await page.click("#rotate");
+    assert.ok(await model.evaluate(n=>n.hasAttribute("rotating")));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await page.click("#rotate");
+    await page.setViewportSize({width:390,height:844});
+  }
   await page.click("#rotate");
   assert.ok(await model.evaluate(n=>n.hasAttribute("rotating")));
   await page.click("#homeView");
@@ -52,6 +67,7 @@ try{
   const listed=await page.innerText("#moveList");
   await solid();
   assert.equal(await model.getAttribute("position"),final);
+  assert.equal(await model.getAttribute("projection"),"perspective");
   assert.equal(await page.innerText("#moveList"),listed);
   await model.locator("canvas").evaluate(c=>c.dispatchEvent(new Event("webglcontextlost",{cancelable:true})));
   await flat();assert.ok(await page.isVisible("#boardFailure"));
