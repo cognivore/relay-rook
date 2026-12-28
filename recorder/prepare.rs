@@ -153,7 +153,33 @@ fn icons(out: &Path) -> Result<()> {
     }
     Ok(())
 }
+// Optional, separately reviewed renderer. Never fetch executable code at runtime.
+const BOARD_SHA256: &str = "a3e6cef4a563791c91032381b2c3ac92ba28f3cedd4800a38bf2a42077db1a08";
+fn board() -> Result<Vec<u8>> {
+    let mut args = std::env::args_os().skip(1);
+    let Some(flag) = args.next() else {
+        return Ok(Vec::new());
+    };
+    let path = args.next().context("Pass --board followed by the local gm3.js release file, or omit both for the standard board.")?;
+    ensure!(
+        flag == "--board" && args.next().is_none(),
+        "Expected only --board and the path of the reviewed gm3.js file."
+    );
+    let source = fs::File::open(path).context("Open the optional GM3 board release")?;
+    let mut bytes = Vec::new();
+    use std::io::Read;
+    source
+        .take(1_750_001)
+        .read_to_end(&mut bytes)
+        .context("Read the offline GM3 board release")?;
+    let observed = format!("{:x}", Sha256::digest(&bytes));
+    ensure!(bytes.len()<=1_750_000 && observed == BOARD_SHA256,
+        "The optional renderer must be the reviewed gm3.js (SHA-256 {BOARD_SHA256}, at most 1750000 bytes). Read {} bytes with digest {observed}. No client was prepared.",bytes.len());
+    bytes.extend_from_slice(b"\n;\n");
+    Ok(bytes)
+}
 fn main() -> Result<()> {
+    let board = board()?;
     let w = manifest()?;
     let out = Path::new("native-generated");
     let ui = out.join("ui");
@@ -172,6 +198,12 @@ fn main() -> Result<()> {
     for asset in ["index.html", "theme.css", "rook.svg", "rook.js"] {
         let bytes = fs::read(Path::new("app").join(asset))
             .with_context(|| format!("Read bundled {asset}"))?;
+        let bytes = if asset == "rook.js" && !board.is_empty() {
+            [board.as_slice(), &bytes].concat()
+        } else {
+            bytes
+        };
+        ensure!(!bytes.is_empty() && bytes.len()<=2_097_152, "The native bundle needs a nonempty {asset} up to 2 MiB. Observed {} bytes. Rebuild with compatible assets.",bytes.len());
         combined.update(&bytes);
         write(ui.join(asset), &bytes)?;
     }

@@ -1,5 +1,6 @@
 import {initial,position,type Placement} from "../src/board.mts";
-import {diagram,label,glyph} from "../src/diagram.mts";
+import {display} from "./board.mts";
+import {label,glyph} from "../src/diagram.mts";
 import {discrepancies} from "../src/disturbance.mts";
 import {current,type Ply} from "../src/recorder.mts";
 import {notation} from "../src/score.mts";
@@ -80,6 +81,7 @@ function moves(line:readonly Ply[],confirmed:number){
 }
 export type Screen=Readonly<{playback:boolean;example:boolean;status:string;connected:boolean;clock:number;bench:boolean;allowResume:boolean}>;
 export function view(){
+  const board=display(el);
   let raw=false,flip=false,previous="",drawn:Session|undefined,revision=-1,previousBoard:Placement|null=null;
   function render(s:Session,x:Screen,choose:(i:number)=>void){
     const status=s.view(),v=status.game,line=v.lines[0]!.plies,p=current(v);
@@ -139,7 +141,7 @@ export function view(){
     show("board",!locked);show("showRaw",!locked);show("showScore",!locked);show("flip",!locked);
     el("showScore").setAttribute("aria-pressed",String(!sensor));el("showRaw").setAttribute("aria-pressed",String(sensor));
     disable("showRaw",!v.board);
-    el("board").innerHTML=locked?"":diagram(focus,{compare:v.board?(sensor?logical:physical):null,step:sensor?undefined:visibleLine.at(-1)?.step,flip});
+    board(locked?undefined:focus,{compare:v.board?(sensor?logical:physical):null,step:sensor?undefined:visibleLine.at(-1)?.step,flip});
     text("turn",locked?"Recording privately":signed?"Final position":!started?"Starting position":p.turn==="w"?"White to move":"Black to move");
     text("observed",locked||status.signal?"":d.slice(0,5).map(e=>e.square+" reads "+label(e.reported)+", expected "+label(e.expected)).join(" · ")+(d.length>5?" · "+(d.length-5)+" more":""));
     show("exports",!locked&&!!v.frames);show("moveList",!locked);show("legend",!locked);

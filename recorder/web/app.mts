@@ -418,6 +418,20 @@ async function selfTest(){
   example("bishop");
   if(!await playback.end())throw new Error("The packaged replay did not finish.");
   if(!source().pgn().includes("Bc4"))throw new Error("The bishop correction is absent from the score.");
+  if(customElements.get("gm3-board")){
+    draw();
+    el("solid").click();
+    const host=el("board"),node=host.querySelector("gm3-board");
+    if(!node||host.querySelector("svg"))throw new Error("Switching to the 3D board must replace the default diagram.");
+    await new Promise<void>((resolve,reject)=>{
+      node.addEventListener("gm3-ready",()=>resolve(),{once:true});
+      node.addEventListener("gm3-unavailable",()=>reject(new Error("The packaged 3D board could not render the game.")),{once:true});
+    });
+    if(node.getAttribute("position")!==source().view().game.lines[0]?.plies.at(-1)?.step.after.board)
+      throw new Error("The 3D board must show the corrected bishop replay.");
+    el("flat").click();
+    if(!host.querySelector("svg")||host.querySelector("gm3-board"))throw new Error("Default must remove the 3D board.");
+  }
   channel.tested();
 }
 setup();

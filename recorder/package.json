@@ -11,6 +11,7 @@
     "check": "tsc --noEmit",
     "test": "node --test tests/*.test.mts",
     "browser": "node tests/app.mts",
+    "browser:board": "node tests/board.mts",
     "record": "node cli.mts",
     "opening": "node tests/opening.mts",
     "stress": "node tests/stress.mts --long",

@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import {resolve} from "node:path";
+import {pathToFileURL} from "node:url";
+import {chromium} from "playwright-core";
+import {lesson} from "../src/examples.mts";
+import {protocol} from "../src/port.mts";
+
+const url=pathToFileURL(resolve("native-generated/ui/index.html")).href;
+const browser=await chromium.launch({
+  executablePath:process.env.CHROME??"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  headless:true,args:["--use-angle=swiftshader","--enable-unsafe-swiftshader"]
+});
+try{
+  const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+  const errors:string[]=[],external:string[]=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  page.on("request",r=>{if(!r.url().startsWith(new URL(".",url).href))external.push("unexpected resource")});
+  await page.goto(url);
+  assert.ok(await page.isVisible("#solid"),"Prepare a build with the optional board before running this test.");
+  const flat=async()=>{
+    assert.equal(await page.locator("#board svg").count(),1);
+    assert.equal(await page.locator("gm3-board,#board canvas").count(),0);
+    assert.equal(await page.locator("#camera").isVisible(),false);
+  };
+  const model=page.locator("gm3-board");
+  async function solid(){
+    await page.click("#solid");
+    await page.locator("gm3-board[ready]").waitFor({timeout:8000});
+    assert.equal(await page.locator("#board svg").count(),0);
+    assert.equal(await page.locator("#board canvas").count(),1);
+  }
+  await flat();await solid();
+  const initial=lesson("bishop").trace.config.start.board;
+  assert.equal(await model.getAttribute("position"),initial);
+  for(const width of [320,375,412,768,1366]){
+    await page.setViewportSize({width,height:840});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Layout overflow at "+width);
+  }
+  const b=await model.boundingBox();assert.ok(b);
+  await page.touchscreen.tap(b.x+b.width*.557,b.y+b.height*.773);
+  assert.match(await page.innerText("#squareDetail"),/e2 · White pawn/);
+  await page.click("#rotate");
+  assert.ok(await model.evaluate(n=>n.hasAttribute("rotating")));
+  await page.click("#homeView");
+  await page.click("#flip");
+  assert.equal(await model.getAttribute("orientation"),"black");
+  await page.click("#demo");await page.click("#last");
+  await page.locator("#moveList").filter({hasText:"Bxf7+"}).waitFor();
+  const final=await model.getAttribute("position");
+  assert.notEqual(final,initial);
+  await page.click("#flat");await flat();
+  const listed=await page.innerText("#moveList");
+  await solid();
+  assert.equal(await model.getAttribute("position"),final);
+  assert.equal(await page.innerText("#moveList"),listed);
+  await model.locator("canvas").evaluate(c=>c.dispatchEvent(new Event("webglcontextlost",{cancelable:true})));
+  await flat();assert.ok(await page.isVisible("#boardFailure"));
+  await solid();
+  assert.equal(await model.getAttribute("position"),final);
+  await page.click("#flat");
+  await page.reload();await flat();
+  await page.evaluate(({v})=>window.rookReceive?.(JSON.stringify({v,kind:"ready",run:0,at:0,test:false})),{v:protocol});
+  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
+  console.log("One active board, handset taps, rotation, replay, context loss, recovery and offline assets passed.");
+}finally{await browser.close()}
