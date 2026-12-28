@@ -8,13 +8,23 @@ use std::{
     thread,
 };
 
-fn trial(folder: &Path, seed: u32, long: bool) -> io::Result<()> {
+#[derive(Clone, Copy)]
+enum Scope {
+    Short,
+    Long,
+    Variable,
+}
+
+fn trial(folder: &Path, seed: u32, scope: Scope) -> io::Result<()> {
     let path = folder.join(format!("{seed}.json.partial"));
     let mut node = Command::new("node");
     node.args(["--max-old-space-size=512", "tests/stress.mts"])
         .arg(format!("--seed={seed}"));
-    if long {
+    if matches!(scope, Scope::Long | Scope::Variable) {
         node.arg("--long");
+    }
+    if matches!(scope, Scope::Variable) {
+        node.arg("--case=variable");
     }
     let status = node
         .stdin(Stdio::null())
@@ -30,12 +40,14 @@ fn trial(folder: &Path, seed: u32, long: bool) -> io::Result<()> {
 }
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let long = args.len() == 3 && args[2] == "--long";
-    if args.len() != 2 && !long {
-        return Err(Error::other(
-            "Use rust-script tests/sweep.rs FIRST_SEED WORKERS [--long] in the recorder package.",
-        ));
-    }
+    let scope = match args.as_slice() {
+        [_, _] => Scope::Short,
+        [_, _, mode] if mode == "--long" => Scope::Long,
+        [_, _, mode] if mode == "--variable" => Scope::Variable,
+        _ => return Err(Error::other(
+            "Use rust-script tests/sweep.rs FIRST_SEED WORKERS [--long|--variable] in the recorder package.",
+        )),
+    };
     let first = args[0].parse::<u32>().map_err(|e| {
         Error::other(format!(
             "The first seed must be an unsigned 32-bit decimal integer. {e}"
@@ -57,12 +69,12 @@ fn main() -> io::Result<()> {
         ))
     })?;
     let mut issues = Vec::new();
-    thread::scope(|scope| {
+    thread::scope(|pool| {
         let mut pending = Vec::new();
         for i in 0..workers {
             let seed = first.wrapping_add(i.wrapping_mul(0x9e3779b1));
             let dir = &folder;
-            match thread::Builder::new().spawn_scoped(scope, move || trial(dir, seed, long)) {
+            match thread::Builder::new().spawn_scoped(pool, move || trial(dir, seed, scope)) {
                 Ok(job) => pending.push((seed, job)),
                 Err(e) => issues.push(format!("Could not start seed {seed}. {e}")),
             }

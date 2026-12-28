@@ -2,6 +2,8 @@ import {Chess} from "chess.js";
 import assert from "node:assert/strict";
 import {cells,index,initial,placement,position,type Placement} from "../src/board.mts";
 import {settings} from "../src/trace.mts";
+import {decode} from "../src/chessnut.mts";
+import {synthetic} from "../src/examples.mts";
 import {session} from "../src/session.mts";
 import {results} from "../src/result.mts";
 import {discrepancies} from "../src/disturbance.mts";
@@ -9,7 +11,7 @@ import {summary} from "../src/metrics.mts";
 import {take} from "./trial.mts";
 
 const root=take(position(initial));
-const modes=Object.freeze(["direct","capture","handoff","missing","offset","pairs","sliding","mixed"] as const);
+const modes=Object.freeze(["direct","capture","handoff","missing","offset","pairs","sliding","mixed","variable"] as const);
 function initialSeed(){
   const arg=process.argv.find(v=>v.startsWith("--seed="))?.slice(7);
   if(arg===undefined)return 0x989311;
@@ -41,11 +43,68 @@ function games(count:number){
   }
   return Object.freeze(all.map(g=>Object.freeze(g)));
 }
-function output(line:readonly Turn[],mode:Mode){
+function noise(value:number){
+  let state=value>>>0||1;
+  return (n:number)=>{
+    state^=state<<13;state^=state>>>17;state^=state<<5;
+    return Math.floor((state>>>0)/4294967296*n);
+  };
+}
+
+function variable(line:readonly Turn[],choose:(width:number)=>number,send:(b:Placement,i:number,landed?:boolean)=>void){
+  for(let i=0;i<line.length;){
+    const first=line[i]!,k=choose(10),remaining=line.length-i;
+    if(k<3&&remaining>=3){
+      const steps=Math.min(1+choose(4),remaining-1),span=line.slice(i,i+steps+1);
+      const options:Readonly<{from:number;to:number}>[]=[];
+      for(let from=0;from<64;from++){
+        const piece=first.before[from]!;
+        if(piece==="."||piece.toLowerCase()==="k"||!span.every(m=>m.after[from]===piece))continue;
+        if(k===0){options.push(Object.freeze({from,to:-1}));continue}
+        for(const delta of [-9,-8,-7,-1,1,7,8,9]){
+          const to=from+delta;
+          if(Math.abs(to%8-from%8)<=1&&first.before[to]==="."&&span.every(m=>m.after[to]==="."))
+            options.push(Object.freeze({from,to}));
+        }
+      }
+      const option=options[choose(options.length)];
+      if(option){
+        const {from,to}=option;
+        const misplaced=(board:Placement)=>to<0?change(board,from):change(change(board,from),to,board[from]!);
+        send(misplaced(first.before),i);
+        for(const m of span.slice(0,-1))send(misplaced(m.after),++i,true);
+        const reply=span.at(-1)!;
+        send(change(misplaced(reply.before),reply.from),i);
+        if(choose(2))send(change(reply.before,reply.from),i);
+        send(reply.after,++i,true);
+        continue;
+      }
+    }
+    if(k===3&&remaining>=2){i+=2;send(line[i-1]!.after,i,true);continue}
+    if(k===4&&remaining>=2){
+      const run=Math.min(2+choose(4),remaining);
+      for(let j=1;j<run;j++){
+        const m=line[i++]!;
+        send(change(m.after,line[i]!.from),i,true);
+      }
+      send(line[i]!.after,++i,true);continue;
+    }
+    if(k<8){
+      const victim=choose(2)&&first.victim!==null?first.victim:null;
+      const ahead=victim===null?first.before:change(first.before,victim);
+      if(victim!==null)send(ahead,i);
+      const carried=change(ahead,first.from);send(carried,i);
+      if(victim===null&&first.victim!==null)send(change(carried,first.victim),i);
+    }
+    send(first.after,++i,true);
+  }
+}
+function output(line:readonly Turn[],mode:Mode,n:number){
   const samples:Array<Readonly<{board:Placement;ply:number;landed:boolean}>>=[];
   const send=(board:Placement,ply:number,landed=false)=>samples.push(Object.freeze({board,ply,landed}));
   send(root.board,0);
-  for(const [i,m]of line.entries()){
+  if(mode==="variable")variable(line,noise(seedInput^Math.imul(n+1,0x5bd1e995)),send);
+  else for(const [i,m]of line.entries()){
     const next=line[i+1];
     if(mode==="mixed"&&next){
       // The scorekeeper sees no clean position between turns. A stationary
@@ -120,11 +179,18 @@ for(const mode of modes){
     const s=session(settings(root)),truth=line.map(m=>m.uci);
     let warned=false,tracked=false;
     plies+=truth.length;
-    const stream=output(line,mode);
+    const stream=output(line,mode,n);
+    let at=0;
+    const wait=noise(seedInput+31*n);
     for(const [i,f]of stream.entries()){
+      at+=mode==="variable"?8+wait(26)+(stream[i-1]?.landed?50+wait(730):0):12;
+      if(i===stream.length-1)at+=1500;
+      const packet=mode==="variable"?synthetic(f.board):undefined;
       const begin=performance.now();
-      const status=take(s.sample(f.board,i*12+(i===stream.length-1?1500:0),"simulation"));
+      const board=packet?take(decode(packet)).board:f.board;
+      const status=take(s.sample(board,at,"simulation"));
       times.push(performance.now()-begin);
+      assert.equal(board,f.board);
       const v=status.game;
       if(detail&&detail!==mode){
         const truthBoard=line[f.ply-1]?.after??root.board;
@@ -139,7 +205,7 @@ for(const mode of modes){
         const steps=v.lines[0]!.plies;
         const good=v.common===f.ply&&steps.slice(0,v.common).every((p,j)=>p.step.uci===truth[j]);
         const wrong=v.confirmed>f.ply||steps.slice(0,v.confirmed).some((p,j)=>p.step.uci!==truth[j]);
-        if(wrong&&detail===mode&&!warned){
+        if(failed&&wrong&&detail===mode&&!warned){
           const k=steps.findIndex((p,j)=>p.step.uci!==truth[j]);
           console.log(mode,n,f.ply,k+1,line[k]?.uci,steps[k]?.step.uci,steps[k]?.origin,v.stage);
           warned=true;
