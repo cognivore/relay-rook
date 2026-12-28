@@ -268,8 +268,13 @@ test("A physical rewind works on either side of an unresolved order, without tap
     assert.equal(see(s,fork).game.stage,"takeback");
     see(s,shift(fork,{d7:"."}));
     const played=see(s,after("e4 e5 Nf3 d6"));
-    assert.equal(played.game.lines.length,2);
-    assert.ok(played.game.lines.every(l=>l.plies.at(-1)?.step.san==="d6"));
+    // Both original orders permit the physical rewind, and both also
+    // permit ...Nb8 Bf1 if the board missed the intervening position.
+    assert.deepEqual(played.game.lines.map(l=>l.plies.map(p=>p.step.san).join(" ")).sort(),[
+      "Nf3 e5 e4 Nc6 Bb5 Nb8 Bf1 d6","Nf3 e5 e4 d6",
+      "e4 e5 Nf3 Nc6 Bb5 Nb8 Bf1 d6","e4 e5 Nf3 d6"
+    ]);
+    assert.equal(played.game.confirmed,0);
     assert.equal(see(s,start.board).game.stage,"takeback");
     const next=see(s,after("d4"));
     assert.equal(next.game.lines.length,1);

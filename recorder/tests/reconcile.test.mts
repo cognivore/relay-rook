@@ -219,3 +219,31 @@ test("A visible rook advance can hide two shuttles around a repeated board",()=>
   assert.ok(last.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
   assert.deepEqual(score(),g.history().slice(0,last.confirmed));
 });
+
+test("A king triangle returns to the same pieces with the other player to move",()=>{
+  const {read,verify}=trial("4k3/8/8/8/8/8/5P2/R3K3 b - - 0 1");
+  read("Kd8");read("Ra2");read("Ke7");read("Ra1",{},true);
+  assert.equal(read("Ke8").stage,"takeback");
+  // The initial board has Black to move. Only the ongoing game allows f4.
+  assert.equal(read("f4").stage,"ready");read("Kd7");verify();
+});
+
+test("A queen trade settles which side moved after a repetition",()=>{
+  const {read,verify}=trial("4k3/8/8/2Q5/8/8/8/q5K1 w - - 0 1");
+  read("Kg2",{},true);read("Qf6");read("Kg1",{},true);read("Qa1+");
+  read("Kh2",{},true);
+  const options=read("Qf6");
+  assert.equal(options.lines.length,2);
+  read("Qc3",{},true);read("Qxc3");read("Kg1");verify();
+});
+
+test("A missed pair that visits a previous position can lead straight into another lift",()=>{
+  const {read,g,score}=trial("8/6k1/8/8/8/8/5K2/6r1 b - - 0 1");
+  read("Rc1");read("Kf3");read("Rf1+");read("Ke3");
+  read("Rg1",{},true);read("Kf2");
+  read("Rc1",{f2:"."});read("Kg2");read("Kh7");
+  const v=read();
+  assert.equal(v.stage,"ready");
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  assert.deepEqual(score(),g.history().slice(0,v.confirmed));
+});

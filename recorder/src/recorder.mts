@@ -93,6 +93,27 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     return set({stage:"ready",uncertainFrom:null,possibleEnd:frozen<Line>([]),lines:frozen([...lines]),at,common,confirmed:Math.min(common,Math.max(0,endOfEvidence)),pendingCastle,
       note,restore:0,candidates:frozen([]),gaps:state.gaps+Number(origin==="gap"),revisions:state.revisions+Number(origin==="corrected")});
   }
+  // Different histories often converge on the same FEN. Search it once.
+  // null denotes an exhausted budget, never evidence against a history.
+  function twoMoves(sources:readonly Line[],frame:Placement,at:number):readonly Line[]|null{
+    const result:Line[]=[];
+    const searched=new Map<string,readonly Route[]>();
+    let remaining=limits.nodes;
+    for(const l of sources){
+      const p=end(l);
+      let paths=searched.get(p.fen);
+      if(!paths){
+        const pair=solver.gap(p,frame,2,{...limits,nodes:remaining});
+        if(pair.limited)return null;
+        remaining-=pair.visits;
+        paths=pair.routes;
+        searched.set(p.fen,paths);
+      }
+      if(result.length+paths.length>limits.branches||paths.length&&l.plies.length+2>maximumPlies)return null;
+      for(const path of paths)result.push(extend(l,path,at,"gap"));
+    }
+    return frozen(result);
+  }
   function attempt(frame:Placement,at:number,previous:Placement|null,priorAt=at){
     const active=state.lines;
     const anchor=current(state);
@@ -165,23 +186,46 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     }
     // Do not wait for a duplicate packet. A subsequent position can still correct the last move.
     const next=active.flatMap(l=>solver.direct(end(l),frame).map(s=>extend(l,[s],at,"seen")));
-    if(next.length&&returnTo&&state.possibleEnd.length){
-      // A–B–A–C can look like a direct move B–C. The second A may
-      // instead be two real moves, even when C changes only one piece.
-      const alternatives:Line[]=[];
-      let remaining=limits.nodes;
-      for(const l of state.possibleEnd){
-        const direct=solver.direct(end(l),frame);
-        if(direct.length)alternatives.push(...direct.map(m=>extend(l,[m],at,"seen")));
-        else {
-          const pair=solver.gap(end(l),frame,2,{...limits,nodes:remaining});
-          remaining-=pair.visits;
-          if(pair.limited)return hold("limit","Too many possible repetitions. Keep the original readings.");
-          for(const path of pair.routes)alternatives.push(extend(l,path,at,"gap"));
+    if(next.length&&(!returnTo||!state.possibleEnd.length))return seen(next,at,"seen");
+    const corrected:Line[]=[];
+    for(const l of active){
+      const last=l.plies.at(-1)?.step;
+      if(!last||l.plies.length<=protectedCount)continue;
+      for(const replacement of solver.direct(last.before,frame)){
+        if(last.changed.every(i=>frame[i]===last.before.board[i])||
+           (last.from===replacement.from&&last.to!==replacement.to)||
+           (last.promotion&&replacement.promotion&&last.from===replacement.from&&last.to===replacement.to)||
+           (state.pendingCastle&&replacement.castle)){
+          corrected.push(extend(line(l.plies.slice(0,-1),l.penalty),[replacement],at,"corrected"));
         }
-        if(alternatives.length+next.length>limits.branches)return hold("limit","Too many possible move orders. Keep the original readings.");
       }
-      if(alternatives.length)return seen([...alternatives,...next],at,"gap");
+    }
+    if(returnTo&&state.possibleEnd.length){
+      // A repeated placement may have a different turn or different rights.
+      // Carry the forward line through the next landing before using a
+      // correction, rewind or lift to explain it.
+      const forward=state.possibleEnd;
+      const sources=returnTo.sources;
+      const arrivals=forward.flatMap(l=>solver.direct(end(l),frame).map(m=>extend(l,[m],at,"seen")));
+      const pairs=twoMoves(forward.filter(l=>!solver.direct(end(l),frame).length),frame,at);
+      if(!pairs)return hold("limit","The possible repetition needs more search. Keep the original readings.");
+      const repeat=[...arrivals,...pairs];
+      const fresh=sources.flatMap(l=>solver.direct(end(l),frame).map(m=>extend(l,[m],at,"restored")));
+      if(repeat.length){
+        const others=next.length?next:corrected.length?corrected:fresh;
+        if(repeat.length+others.length>limits.branches)
+          return hold("limit","Too many possible move orders after a repetition. Keep the original readings.");
+        if(others===fresh&&fresh.length){
+          protectedCount=Math.min(protectedCount,returnTo.common);
+          shadows=frozen([]);
+        }
+        return seen([...repeat,...others],at,"gap");
+      }
+      const overlap=forward.flatMap(l=>solver.overlap(end(l),frame).map(m=>extend(l,[m],at,"overlap")));
+      if(!next.length&&!fresh.length&&!corrected.length&&sameBoard(overlap)){
+        const alternate=sources.flatMap(l=>solver.overlap(end(l),frame).map(m=>extend(l,[m],at,"restored")));
+        if(!alternate.length||sameBoard([...overlap,...alternate]))return visible([...overlap,...alternate],"overlap");
+      }
     }
     if(next.length)return seen(next,at,"seen");
     if(returnTo===null&&state.possibleEnd.length){
@@ -205,26 +249,11 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         set({possibleEnd:frozen<Line>([])},false);
     }
     if(returnTo!==null){
-      const {sources,removed,common}=returnTo,base=end(sources[0]!);
+      const {sources,removed,common}=returnTo;
       const prior=active[0]!.plies;
-      if(previous===base.board&&active.length===1&&prior.at(-1)?.origin==="gap"&&limits.plies>=2){
-        const repetition=across(previous,active);
-        if(repetition)return repetition;
-      }
       const fresh=sources.flatMap(l=>solver.direct(end(l),frame)
         .filter(m=>active.length>1||state.possibleEnd.length||m.uci!==prior[common]?.step.uci)
         .map(m=>extend(l,[m],at,"restored")));
-      if(fresh.length&&state.possibleEnd.length){
-        const repeat=state.possibleEnd.flatMap(l=>solver.direct(end(l),frame).map(m=>extend(l,[m],at,"seen")));
-        if(repeat.length){
-          if(repeat.length+fresh.length>limits.branches)return hold("limit","The possible repetition needs more room. Keep the recording.");
-          protectedCount=Math.min(protectedCount,common);
-          shadows=frozen([]);
-          const matched=seen([...repeat,...fresh],at,"gap");
-          if(matched.stage==="limit")return matched;
-          return set({note:"A repetition and a takeback both fit. Play can continue. Only their shared moves are confirmed."});
-        }
-      }
       if(fresh.length){
         protectedCount=Math.min(protectedCount,common);
         shadows=frozen([]);returnTo=null;
@@ -237,31 +266,6 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       }
       if(sources.some(l=>solver.partial(end(l),frame).length))
         return hold("moving","Play may resume from the restored position. Wait for the landing.",[],Math.max(0,state.common-common));
-    }
-    const corrected:Line[]=[];
-    for(const l of active){
-      const last=l.plies.at(-1)?.step;
-      if(!last||l.plies.length<=protectedCount)continue;
-      for(const replacement of solver.direct(last.before,frame)){
-        if(last.changed.every(i=>frame[i]===last.before.board[i])||
-           (last.from===replacement.from&&last.to!==replacement.to)||
-           (last.promotion&&replacement.promotion&&last.from===replacement.from&&last.to===replacement.to)||
-           (state.pendingCastle&&replacement.castle)){
-          corrected.push(extend(line(l.plies.slice(0,-1),l.penalty),[replacement],at,"corrected"));
-        }
-      }
-    }
-    if(corrected.length&&returnTo&&state.possibleEnd.length&&limits.plies>=2){
-      const repeat:Line[]=[];
-      let remaining=limits.nodes;
-      for(const l of state.possibleEnd){
-        const trial=solver.gap(end(l),frame,2,{...limits,nodes:remaining});
-        if(trial.limited||trial.routes.length+repeat.length+corrected.length>limits.branches)
-          return hold("limit","Several repetitions and a correction fit. Keep the reports for review.");
-        remaining-=trial.visits;
-        for(const path of trial.routes)repeat.push(extend(l,path,at,"gap"));
-      }
-      if(repeat.length)return seen([...repeat,...corrected],at,"gap");
     }
     if(corrected.length&&(active.length>1||active[0]!.plies.at(-1)?.origin!=="gap"))
       return seen(corrected,at,"corrected");
@@ -324,11 +328,9 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     const earlier=previousPosition(frame,active);
     if(earlier){
       returnTo=earlier;
-      if(active.length===1&&limits.plies>=2&&best.plies.length+2<=maximumPlies){
-        const trial=solver.gap(anchor,frame,2,limits);
-        if(!trial.limited&&trial.routes.length)
-          set({possibleEnd:frozen(trial.routes.map(path=>extend(best,path,at,"gap")))},false);
-      }
+      const pairs=twoMoves(active,frame,at);
+      if(!pairs)return hold("limit","Too many ways to reach a previous position. Keep the original readings.");
+      set({possibleEnd:pairs},false);
       return hold("takeback","An earlier position is back. Continue from here or restore the latest position.",[],Math.max(0,state.common-earlier.common));
     }
     // A lift can coexist with several earlier histories. In each one an
@@ -365,6 +367,13 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     }
     const overlapping=active.flatMap(l=>solver.overlap(end(l),frame).map(s=>extend(l,[s],at,"overlap")));
     if(overlapping.length&&overlapping.every(l=>end(l).board===end(overlapping[0]!).board)&&overlapping.length<=limits.branches){
+      // A capture followed by a recapture can look like one landing and
+      // an unrelated lift when earlier histories disagree about the turn.
+      if(active.some(l=>end(l).turn!==anchor.turn)){
+        const exact=twoMoves(active,frame,at);
+        if(!exact)return hold("limit","Too many possible exchanges. Keep the original readings.");
+        if(exact.length)return seen(exact,at,"gap");
+      }
       return visible(overlapping,"overlap");
     }
     let remaining=limits.nodes;

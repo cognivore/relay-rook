@@ -175,7 +175,7 @@ const records=[];
 for(const mode of modes){
   let plies=0,landings=0,correctNow=0,wrongCommitted=0,exact=0,retained=0,bad=0,late=0,estimate=0;
   let signedExact=0,signedWrong=0,flagged=0,wrongUnmarked=0,unmarkedShort=0;
-  const faults:Readonly<{game:number;ply:number;at:number;phase:"read"|"sign"|"final"}>[]=[];
+  const faults:Readonly<{game:number;ply:number;at:number;phase:"read"|"sign"|"final"|"short"}>[]=[];
   const times:number[]=[];
   for(const {id:n,line,result}of corpus){
     if(detail&&detail!==mode&&detail!==mode+":"+n)continue;
@@ -280,7 +280,10 @@ for(const mode of modes){
       if(!signed.signature?.incomplete)wrongUnmarked++;
       faults.push(Object.freeze({game:n,ply:incorrect+1,at:truth.length,phase:"sign"}));signedWrong++;
     }else if(selected.length===truth.length)signedExact++;
-    else if(!signed.signature?.incomplete)unmarkedShort++;
+    else if(!signed.signature?.incomplete){
+      faults.push(Object.freeze({game:n,ply:selected.length+1,at:truth.length,phase:"short"}));
+      unmarkedShort++;
+    }
   }
   if(detail&&detail!==mode&&detail!==mode+":"+focus)continue;
   const t=summary(times)!;
