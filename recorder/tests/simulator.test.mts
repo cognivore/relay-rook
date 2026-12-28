@@ -57,6 +57,10 @@ test("packet layouts, clock resets, late callbacks and disconnects are visible t
   const mixed=run("storm");
   assert.equal(mixed.cuts,1);assert.equal(mixed.rejected,3);assert.equal(mixed.stale,1);
   assert.ok(mixed.dropped>=1);
+  // In this profile each scheduled update is sent once or missed during
+  // the outage. Injected corruption and echoes are extra radio callbacks.
+  assert.equal(mixed.dropped+mixed.reports,clean.reports+1,"one extra valid echo");
+  assert.equal(mixed.dropped,cut.dropped);
   assert.ok(run("echo").reports>clean.reports);
   assert.equal(run("echo").records.at(-1)?.result,"0-1");
   assert.throws(()=>simulate("ruling",0,0,0,null,"storm",Infinity),/seed/);

@@ -104,7 +104,6 @@ export function transmit(source:Scans,profile:Profile,seed:number,hold:number|nu
         emit(s,"restart","The board connected again with a fresh clock.");
       }
       if(cut){
-        if(mixed)emit(s,"drop","The board skipped this notification.");
         emit(s,"lost","The radio link dropped. Play continued.");out=true;
       }
     }
@@ -113,7 +112,10 @@ export function transmit(source:Scans,profile:Profile,seed:number,hold:number|nu
       emit(s,"stale","An old connection returned a late position.",s.at,previous);
       out=false;
     }
-    if(out){emit(s,"drop",s.visible?"This change happened while disconnected.":"");continue}
+    if(out){
+      emit(s,"drop",s.visible?"This change happened while disconnected.":"");
+      continue;
+    }
     emit(s,profile==="relay"?"relay":"data","");
     if(profile==="echo"&&s===trigger){
       emit(s,"data","An earlier report arrived out of order on this link.",s.at,previous);
