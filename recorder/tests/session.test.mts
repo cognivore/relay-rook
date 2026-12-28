@@ -162,6 +162,29 @@ test("Restore on the board and play a different line without touching the record
     again(s);
   }
 });
+
+test("Arranging the kings cannot manufacture the last pair after a possible rewind",()=>{
+  const root=take(position("8/8/8/8/8/8/4K1k1/5R2 w - - 0 1"));
+  for(const first of ["d4","d5","e4","e5"]){
+    const s=session(settings(root));
+    see(s,root.board);
+    const a=shift(root.board,{e2:".",e3:"K"});
+    see(s,a);see(s,shift(a,{g2:".",g3:"k"}));
+    const returned=see(s,root.board);
+    assert.equal(returned.game.stage,"takeback");
+    assert.equal(returned.game.possibleEnd.length,1);
+    const one=shift(root.board,{e2:"."});see(s,one);
+    const placed=shift(one,{[first]:"K"});see(s,placed);
+    const lifted=shift(placed,{g2:"."});see(s,lifted);
+    const gesture=see(s,shift(lifted,{[first==="e4"?"d4":"e4"]:"k"}));
+    const signed=take(s.advance(gesture.at+3000));
+    assert.equal(signed.decision?.through,0);
+    assert.equal(signed.signature?.incomplete,true);
+    assert.equal(signed.game.possibleEnd.length,1);
+    assert.deepEqual(signed.game.possibleEnd[0]?.plies.map(p=>p.step.san),["Ke3","Kg3","Ke2","Kg2"]);
+    again(s);
+  }
+});
 test("A glance back cannot erase play, but holding the kings after a rollback signs the restored line",()=>{
   const s=open(),e4=after("e4"),all=after("e4 e5 Nf3");
   see(s,e4);see(s,after("e4 e5"));see(s,all);

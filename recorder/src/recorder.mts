@@ -49,7 +49,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
   type Rewind=Readonly<{sources:readonly Line[];common:number;removed:number}>;
   let shadows:readonly Alternatives[]=frozen([]),returnTo:Rewind|null=null;
   let state=startView(start),evidence:readonly Placement[]=frozen([]),protectedCount=0;
-  let beforeSignal:View|null=null;
+  let beforeSignal:Readonly<{view:View;rewind:Rewind|null}>|null=null;
   const end=(x:Line)=>x.plies.at(-1)?.step.after??start;
   function previousPosition(frame:Placement,active:readonly Line[]):Rewind|null{
     const prefixes=new Map<string,Line>();
@@ -494,15 +494,19 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         (previous[i]?.toLowerCase()==="k"&&frame[i]===".")||
         (central(i)&&frame[i]?.toLowerCase()==="k"));
       if(!arranging)beforeSignal=null;
-      else if(state.stage==="ready"&&current(state).board===previous){
+      else if(!beforeSignal&&state.stage==="takeback"&&returnTo&&end(returnTo.sources[0]!).board===previous){
+        // A first king transfer can look like two new moves from the
+        // unrewound line. Reaching a gesture settles neither history.
+        beforeSignal=Object.freeze({view:state,rewind:returnTo});
+      }else if(state.stage==="ready"&&current(state).board===previous){
         // Preserve an ordinary legal step into the centre as a possible
         // final move. It does not by itself confirm the step, rewrite an
         // earlier move or choose between competing histories.
         const plies=state.lines[0]!.plies;
-        const baseline=beforeSignal?.lines[0]!.plies;
-        if(!beforeSignal||baseline&&beforeSignal.lines.length===1&&state.lines.length===1&&
+        const baseline=beforeSignal?.view.lines[0]!.plies;
+        if(!beforeSignal||!beforeSignal.rewind&&baseline&&beforeSignal.view.lines.length===1&&state.lines.length===1&&
           plies.length===baseline.length+1&&plies.at(-1)?.origin==="seen"&&
-          baseline.every((p,i)=>p===plies[i]))beforeSignal=state;
+          baseline.every((p,i)=>p===plies[i]))beforeSignal=Object.freeze({view:state,rewind:null});
       }
     }
     set({board:frame,at,frames:state.frames+1,changes:state.changes+Number(changed)},false);
@@ -511,10 +515,10 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     if(!changed&&state.stage!=="ready"&&state.stage!=="reconnect"&&state.stage!=="waiting")return ok(state);
     if(changed&&centre(frame)){
       if(beforeSignal){
-        const {lines,common,confirmed,uncertainFrom,reviewFrom,pendingCastle,possibleEnd}=beforeSignal;
-        beforeSignal=null;
-        returnTo=null;shadows=frozen([]);evidence=frozen([]);
-        set({lines,common,confirmed,uncertainFrom,reviewFrom,pendingCastle,possibleEnd,restore:0},false);
+        const {lines,common,confirmed,uncertainFrom,reviewFrom,pendingCastle,possibleEnd,restore}=beforeSignal.view;
+        returnTo=beforeSignal.rewind;beforeSignal=null;
+        shadows=frozen([]);evidence=frozen([]);
+        set({lines,common,confirmed,uncertainFrom,reviewFrom,pendingCastle,possibleEnd,restore},false);
       }
     }
     const optional=state.possibleEnd;
