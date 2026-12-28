@@ -258,3 +258,23 @@ test("A king signature never certifies an unseen capture pair",()=>{
   assert.match(s.pgn("estimate"),/cxb6 .*axb6/);
   again(s);
 });
+
+test("A physical rewind works on either side of an unresolved order, without taps",()=>{
+  for(const mode of ["casual","tournament"] as const){
+    const s=open(mode);
+    const fork=after("e4 e5 Nf3");
+    assert.equal(see(s,fork).game.lines.length,2);
+    see(s,after("e4 e5 Nf3 Nc6"));see(s,after("e4 e5 Nf3 Nc6 Bb5"));
+    assert.equal(see(s,fork).game.stage,"takeback");
+    see(s,shift(fork,{d7:"."}));
+    const played=see(s,after("e4 e5 Nf3 d6"));
+    assert.equal(played.game.lines.length,2);
+    assert.ok(played.game.lines.every(l=>l.plies.at(-1)?.step.san==="d6"));
+    assert.equal(see(s,start.board).game.stage,"takeback");
+    const next=see(s,after("d4"));
+    assert.equal(next.game.lines.length,1);
+    see(s,after("d4 d5"));see(s,after("d4 d5"));
+    assert.match(s.pgn(),/1\. d4 .*d5/);
+    assert.ok(s.trace().events.every(e=>e.kind!=="decision"));again(s);
+  }
+});
