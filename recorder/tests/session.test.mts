@@ -163,6 +163,26 @@ test("Restore on the board and play a different line without touching the record
   }
 });
 
+test("A fresh landing selects the right turn after a hidden pawn advance on either side of a break",()=>{
+  for(const firstGap of [false,true])for(const split of [false,true]){
+    const s=open();
+    if(firstGap)see(s,after("a4 a6"));
+    take(s.interrupt());
+    const mid=after(firstGap?"a4 a6 Nf3 Nc6":"a4 a6");
+    see(s,mid);
+    assert.equal(see(s,mid).game.confirmed,0);
+    const ambiguous=s.view();
+    assert.equal(ambiguous.game.lines.length,2);
+    const expected=(split?"a3 a6 a4":"a4 a6")+
+      (firstGap?(split?" Nc6 Nf3 e6":" Nf3 Nc6 e3"):(split?" e6":" e3"));
+    const selected=see(s,after(expected));
+    assert.equal(selected.game.lines.length,1);
+    assert.equal(selected.game.lines[0]?.plies.map(p=>p.step.san).join(" "),expected);
+    assert.equal(ambiguous.game.lines.length,2);
+    again(s);
+  }
+});
+
 test("A reconnect can recover a different line after a missed rollback, without revising an operator decision",()=>{
   for(const [moves,branch] of [
     ["e4 e5 Nf3 Nc6","e4 c5 Nc3"], // The home pawn is back. Both new landings arrived in one report.

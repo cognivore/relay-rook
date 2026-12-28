@@ -38,10 +38,19 @@ function startView(start:Position):View{
     reviewFrom:null,uncertainFrom:null,pendingCastle:false,note:"Set up the starting position to begin.",candidates:frozen<string>([]),
     restore:0,frames:0,changes:0,gaps:0,revisions:0});
 }
-const defaults=standard;
+function doubleAdvance(m:Step){
+  return Math.abs(m.to-m.from)===16&&m.before.board[m.from]?.toLowerCase()==="p";
+}
+function splitAdvance(route:Route){
+  return route.some((m,i)=>m.before.board[m.from]?.toLowerCase()==="p"&&Math.abs(m.to-m.from)===8&&
+    route.slice(i+2).some(t=>t.before.turn===m.before.turn&&t.from===m.to&&Math.abs(t.to-t.from)===8));
+}
 const maximumPlies=1024;
-export function recorder(start:Position,policy:SearchLimits=defaults){
-  const limits=Object.freeze({...policy});
+export function recorder(start:Position,policy?:SearchLimits){
+  const limits=Object.freeze({...policy??standard});
+  // Reserve a fifth ply solely to test a split pawn advance on reconnect.
+  // An explicit caller budget also caps this alternative.
+  const splitDepth=policy?limits.plies:5;
   if(![limits.nodes,limits.plies,limits.branches].every(Number.isSafeInteger)||limits.plies<1||limits.plies>5||
     limits.nodes<1||limits.nodes>2048||limits.branches<1||limits.branches>64)
     throw new RangeError("Search needs 1–5 plies, 1–2048 origin expansions and 1–64 histories. Choose bounded settings before recording.");
@@ -364,10 +373,10 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     // A two-square pawn advance in a gap may have taken two turns. If the next
     // landing needs the other player to move, retry the gap at the opposite parity
     // before inventing a three-ply return trip in the new interval.
+    const plies=active[0]!.plies,first=plies.at(-2),last=plies.at(-1);
+    const pair=first?.origin==="gap"&&last?.origin==="gap"&&first.at===last.at&&plies.length-2>=protectedCount&&
+      (plies.at(-3)?.origin!=="gap"||plies.at(-3)?.at!==last.at);
     if(limits.plies>=3&&active.length===1&&previous&&returnTo===null){
-      const plies=active[0]!.plies,first=plies.at(-2),last=plies.at(-1);
-      const pair=first?.origin==="gap"&&last?.origin==="gap"&&first.at===last.at&&plies.length-2>=protectedCount&&
-        (plies.at(-3)?.origin!=="gap"||plies.at(-3)?.at!==last.at);
       const held=state.stage==="disturbed"&&previous!==anchor.board&&
         differences(anchor.board,previous).every(i=>side(anchor.board[i]!)!==anchor.turn&&side(previous[i]!)!==anchor.turn);
       if(pair||held){
@@ -488,6 +497,31 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         if(trial.limited||found.length+trial.routes.length>limits.branches)
           return hold("limit","The gap needs more search than this live budget permits. Preserve the trace. Restore a known board or review the missing moves.");
         for(const route of trial.routes)found.push(extend(l,route,at,"gap",score(route,evidence)));
+      }
+      // A gap on either side of an outage can conceal an extra pawn
+      // turn. The two histories have opposite turns on the same board.
+      // Preserve them until an actual continuation decides the order.
+      if(reconnecting&&found.length&&active.length===1&&!returnTo&&depth%2===0&&depth<splitDepth){
+        const alternatives:Line[]=[];
+        if(found.some(l=>l.plies.slice(-depth).some(p=>p.step.before.turn===anchor.turn&&doubleAdvance(p.step)))){
+          const longer=solver.gap(anchor,frame,depth+1,{...limits,nodes:remaining,plies:splitDepth});
+          if(longer.limited)return hold("limit","Several pawn orders fit the missing readings. Keep the original reports.");
+          remaining-=longer.visits;
+          for(const path of longer.routes)if(splitAdvance(path))alternatives.push(extend(best,path,at,"gap"));
+        }
+        if(depth===2&&pair&&doubleAdvance(first.step)){
+          const earlier=solver.gap(first.step.before,anchor.board,3,{...limits,nodes:remaining});
+          if(earlier.limited)return hold("limit","The earlier pawn advance may have taken two turns. Keep the original reports.");
+          remaining-=earlier.visits;
+          const prefix=line(plies.slice(0,-2),best.penalty);
+          const hidden=earlier.routes.filter(splitAdvance).map(route=>extend(prefix,route,last.at,"gap"));
+          const replies=twoMoves(hidden,frame,at);
+          if(!replies)return hold("limit","Too many replies fit the earlier pawn advance. Preserve the recording.");
+          alternatives.push(...replies);
+        }
+        if(found.length+alternatives.length>limits.branches)
+          return hold("limit","The pawn orders exceed the live search. Keep the trace for review.");
+        found.push(...alternatives);
       }
       if(found.length&&resumed?.kind==="alternative"){
         if(found.length+resumed.lines.length>limits.branches)

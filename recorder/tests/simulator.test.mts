@@ -152,3 +152,16 @@ test("A takeback, an overlapping lift and a different reply can straddle a radio
     assert.equal(take(replay(trace)).pgn(),out.confirmedPgn,name);
   }
 });
+
+test("After a radio break a double pawn advance can still be two turns in either interval",()=>{
+  for(const profile of ["blackout","storm"] as const)for(const seed of [0,5]){
+    const out=simulate("turn",0,0,0,3000,profile,seed);
+    const last=out.records.at(-1)!;
+    assert.equal(last.confirmed,0);
+    const s=take(replay(take(parseTrace(out.trace))));
+    const lines=s.view().game.lines.map(l=>l.plies.map(p=>p.step.san).join(" "));
+    assert.ok(lines.includes("a3 a6 a4 Nc6 Nf3"),profile+" / "+seed);
+    assert.ok(lines.includes("a4 a6 Nf3 Nc6"));
+    assert.doesNotMatch(s.pgn(),/\ba4\b|\ba3\b/);
+  }
+});

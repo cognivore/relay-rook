@@ -123,3 +123,16 @@ test("A checkmate is recorded, PGN headers stay inside a tag, an unmatched board
   read(s,write(place(g.fen()),{e1:".",e8:"."}));assert.equal(s.view().common,4);
   assert.deepEqual(parseScore(s),g.history());
 });
+
+test("The reconnect search never exceeds an explicit cap to choose a pawn history",()=>{
+  for(const branches of [1,2]){
+    const p=pos(),s=recorder(p,{nodes:128,plies:3,branches});
+    read(s,p.board);s.interrupt();
+    const pending=read(s,play("e4 e5"));
+    const view=take(s.resolve(pending.version,{action:"bridge"}));
+    assert.equal(view.stage,branches===1?"limit":"ready");
+    assert.equal(view.lines.length,branches);
+    assert.equal(view.confirmed,0);
+    assert.deepEqual(parseScore(s),[]);
+  }
+});
