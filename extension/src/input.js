@@ -88,10 +88,7 @@
       if (!square) return false;
       const r=square.getBoundingClientRect();
       if (!(r.width && r.height)) return false;
-      // Dispatch the square action only. Never arm the native drag sensor
-      // with a press, clone a sprite or synthesize a pointer trajectory.
-      square.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,view:window,
-        detail:1,button:0,clientX:r.left+r.width/2,clientY:r.top+r.height/2}));
+      grid.activate(square);
       return true;
     }
     function rollback(attempt) {
@@ -112,7 +109,7 @@
         // No change, invalid answer, or a move undone within a single
         // observer turn. This retracts only our preview. Never retry input.
         timer=setTimeout(()=>rollback(attempt),answerMs);
-      },0);
+      },80);
       return true;
     }
     function tap(key) {

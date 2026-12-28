@@ -21,7 +21,7 @@
   // update into a live lesson, which must not force an initial robot move.
   let resuming = document.readyState !== "loading";
 
-  const {find:findBoard,parseChessableBoard,fenDiff} = globalThis[Symbol.for("relay-rook.grid")];
+  const {find:findBoard,activate,parseChessableBoard,fenDiff} = globalThis[Symbol.for("relay-rook.grid")];
 
   function readAndRelay() {
     if (!chrome.runtime?.id || awaitingSimResult || document.hidden) return;
@@ -104,21 +104,6 @@
 
   // --- Reverse sync: physical board -> chessable ---
 
-  function centerOf(el) {
-    const r = el.getBoundingClientRect();
-    return { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
-  }
-
-  function simulateClick(el) {
-    const c = centerOf(el);
-    const opts = { bubbles: true, cancelable: true, view: window, button: 0, ...c };
-    el.dispatchEvent(new PointerEvent("pointerdown", opts));
-    el.dispatchEvent(new MouseEvent("mousedown", opts));
-    el.dispatchEvent(new PointerEvent("pointerup", opts));
-    el.dispatchEvent(new MouseEvent("mouseup", opts));
-    el.dispatchEvent(new MouseEvent("click", opts));
-  }
-
   function playMoveOnBoard(from, to) {
     const boardEl = findBoard();
     if (!boardEl) return false;
@@ -128,10 +113,10 @@
     const toEl = boardEl.querySelector(`[data-square="${to}"]`);
     if (!fromEl || !toEl) return false;
     awaitingSimResult = true;
-    simulateClick(fromEl);
+    activate(fromEl);
     setTimeout(() => {
       if (chrome.runtime?.id && boardEl === findBoard() && boardEl.contains(toEl) && toEl.dataset.square === to) {
-        simulateClick(toEl);
+        activate(toEl);
       }
       clearTimeout(settleTimer);
       settleTimer = setTimeout(() => { awaitingSimResult = false; readAndRelay(); }, SETTLE_MS);

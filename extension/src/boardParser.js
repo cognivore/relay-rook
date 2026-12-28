@@ -57,6 +57,24 @@
   const validKey = key => typeof key === "string" && /^[a-h][1-8]$/.test(key);
   const find = () => document.querySelector("#board") || document.querySelector('[data-testid="boardContainer"]');
 
+  // React listens for the complete activation. Both the physical board and
+  // GM3 finish each press on the same cell, synchronously, without holding
+  // a button across frames or sending a native pointer move.
+  function centerOf(el) {
+    const r = el.getBoundingClientRect();
+    return { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+  }
+
+  function activate(el) {
+    const c = centerOf(el);
+    const opts = { bubbles: true, cancelable: true, view: window, button: 0, ...c };
+    el.dispatchEvent(new PointerEvent("pointerdown", opts));
+    el.dispatchEvent(new MouseEvent("mousedown", opts));
+    el.dispatchEvent(new PointerEvent("pointerup", opts));
+    el.dispatchEvent(new MouseEvent("mouseup", opts));
+    el.dispatchEvent(new MouseEvent("click", opts));
+  }
+
   // Both consumers use the same complete reading. During a transition
   // there may be two pieces on a square or two copies of a whole rank.
   function position(board, squares = board.querySelectorAll("[data-square]")) {
@@ -190,6 +208,6 @@
     return null;
   }
   Object.defineProperty(globalThis,slot,{value:Object.freeze({
-    find,position,parseChessableBoard,fenDiff,hint,keyAt,indexOf,validKey
+    find,activate,position,parseChessableBoard,fenDiff,hint,keyAt,indexOf,validKey
   })});
 })();

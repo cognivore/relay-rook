@@ -88,3 +88,16 @@ test("Reattach to a live lesson without refreshing it or issuing a robot command
   await until(()=>posts.some(p=>p.fen?.startsWith("r1bqkbnr/pppppppp/2n5/")),"first move after extension update");
   assert.equal(posts.filter(p=>p.fen).length,1);
 });
+
+test("The popup's visible physical sync switch works by mouse and preserves GM3", async t=>{
+  const {page,popup,ready}=await setup(t,{enabled:true});
+  const toggle=popup.getByRole("checkbox",{name:"Sync physical board"});
+  const switchFace=popup.locator(".slider");
+  await switchFace.click();
+  await popup.waitForFunction(()=>document.querySelector("#status-text").textContent==="Sync disabled");
+  assert.equal(await toggle.isChecked(),false);
+  await switchFace.click();
+  await popup.waitForFunction(()=>document.querySelector("#toggle-label").textContent==="ON");
+  assert.equal(await toggle.isChecked(),true);
+  assert.equal(await page.locator("canvas[data-rook-layer]").count(),ready?1:0);
+});

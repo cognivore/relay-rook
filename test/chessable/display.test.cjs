@@ -152,8 +152,9 @@ test("Only the completed square pair reaches the lesson. Graphics failure, choos
   await page.mouse.move(...await centre(page,"c3"),{steps:9});
   assert.deepEqual(await page.evaluate(()=>window.inputs),[]);
   await page.mouse.up();
-  await page.waitForFunction(()=>window.inputs.length>=2);
-  assert.deepEqual(await page.evaluate(()=>window.inputs),[["click",false,"b1"],["click",false,"c3"]]);
+  await page.waitForFunction(()=>window.inputs.length>=10);
+  const pulse=key=>["pointerdown","mousedown","pointerup","mouseup","click"].map(type=>[type,false,key]);
+  assert.deepEqual(await page.evaluate(()=>window.inputs),[...pulse("b1"),...pulse("c3")]);
   await page.evaluate(()=>document.querySelector("#board").insertAdjacentHTML("beforeend",'<aside role="dialog">Choose a piece</aside>'));
   await active.waitFor({state:"detached"});
   assert.equal(await page.locator("#board").evaluate(el=>getComputedStyle(el).opacity),"1");
@@ -184,7 +185,7 @@ async function trainer(page) {
     const report=window.trainer;
     let down, portal, from;
     board.addEventListener("pointerdown",event=>{
-      report.presses++;
+      if (event.isTrusted) report.presses++;
       down=event.target.closest("[data-square]")?.querySelector("[data-piece]");
     });
     window.addEventListener("pointermove",()=>{
@@ -196,8 +197,14 @@ async function trainer(page) {
       }
     },true);
     window.addEventListener("pointerup",()=>{ down=null; portal?.remove(); portal=null; },true);
+    // A click alone is insufficient on the real analysis board.
+    let pressed, released;
+    board.addEventListener("mousedown",e=>{ pressed=e.target.closest("[data-square]"); });
+    board.addEventListener("mouseup",e=>{ released=e.target.closest("[data-square]"); });
     board.addEventListener("click",e=>{
       const square=e.target.closest("[data-square]");
+      if (pressed!==square || released!==square) return;
+      pressed=released=null;
       if (!square) return; // A native cross-square drag may click the common ancestor.
       report.clicks.push(square.dataset.square);
       if (!from) { from=square.dataset.square; return; }
