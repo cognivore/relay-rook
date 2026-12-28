@@ -82,3 +82,24 @@ test("A rook nudged back along its own path doesn't overwrite a corroborated sco
   assert.deepEqual(score(),[]);
   read("Kd2");verify();
 });
+
+test("A lift during repair must not turn a displaced rook into a fresh landing",()=>{
+  const {read,score,verify}=trial("r3k3/p5p1/8/8/8/8/4PPP1/R3K3 w - - 0 1");
+  const displaced={a8:".",b8:"r"};
+  read("",displaced);read("Rb1",displaced);read("g6",displaced);read("f4",displaced);
+  read("",{...displaced,a7:"."});
+  assert.deepEqual(score("live"),["Rb1","g6","f4"]);
+  read("a6",{b1:"."});read("Rb5",{a8:"."});read("Rb8");verify();
+});
+
+test("A rook moved back along its path can return while a third hand lifts a pawn",()=>{
+  const {read,score,verify}=trial("2k4r/8/4p3/1R3p2/8/7P/8/4K3 b - - 0 1");
+  read("Rf8");
+  const shifted={f8:".",g8:"r"};
+  read("",shifted);
+  read("Rb3",shifted);read("Kd7",shifted);read("Ra3",shifted);
+  read("",{...shifted,e6:"."});
+  read("e5",{h3:"."});
+  assert.equal(score("live")[0],"Rf8");
+  read("h4",{f8:"."});read("Rd8");verify();
+});

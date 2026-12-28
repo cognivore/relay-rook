@@ -24,10 +24,12 @@ export function follow(x:Shadow,raw:Placement,at:number,engine:Engine):Shadow|nu
   const masked=cells(copy.join(""));
   if(masked.kind!=="ok")return null;
   const frame=masked.value;
-  const step=engine.direct(x.position,frame)[0];
+  const direct=engine.direct(x.position,frame)[0];
+  const overlaps=direct?null:engine.overlap(x.position,frame);
+  const step=direct??(overlaps?.length===1?overlaps[0]:undefined);
   if(step){
-    const plies=Object.freeze([...x.plies,Object.freeze({step,at,origin:restored?"seen" as const:"disturbed" as const})]);
-    return Object.freeze({...x,plies,position:step.after,complete:true,landed:true,restored});
+    const plies=Object.freeze([...x.plies,Object.freeze({step,at,origin:!direct?"overlap" as const:restored?"seen" as const:"disturbed" as const})]);
+    return Object.freeze({...x,plies,position:step.after,complete:!!direct,landed:true,restored});
   }
   const complete=x.position.board===frame;
   if(!complete&&!engine.partial(x.position,frame).length)return null;

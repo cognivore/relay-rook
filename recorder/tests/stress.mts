@@ -8,12 +8,19 @@ import {summary} from "../src/metrics.mts";
 import {take} from "./trial.mts";
 
 const root=take(position(initial));
-const modes=Object.freeze(["direct","capture","handoff","missing","offset","pairs","sliding"] as const);
+const modes=Object.freeze(["direct","capture","handoff","missing","offset","pairs","sliding","mixed"] as const);
+function initialSeed(){
+  const arg=process.argv.find(v=>v.startsWith("--seed="))?.slice(7);
+  if(arg===undefined)return 0x989311;
+  if(!/^\d{1,10}$/.test(arg)||Number(arg)>0xffffffff)throw new Error("Supply an unsigned 32-bit decimal seed for reproducible tests.");
+  return Number(arg);
+}
+const seedInput=initialSeed();
 type Mode=typeof modes[number];
 const change=(board:Placement,k:number,v=".")=>take(cells(board.slice(0,k)+v+board.slice(k+1)));
 type Turn=Readonly<{before:Placement;after:Placement;uci:string;from:number;to:number;victim:number|null}>;
 function games(count:number){
-  let seed=0x989311;
+  let seed=seedInput;
   const sample=(n:number)=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%n};
   const all:Turn[][]=[];
   for(let n=0;n<count;n++){
@@ -39,6 +46,29 @@ function output(line:readonly Turn[],mode:Mode){
   send(root.board,0);
   for(const [i,m]of line.entries()){
     const next=line[i+1];
+    if(mode==="mixed"&&next){
+      // The scorekeeper sees no clean position between turns. A stationary
+      // tag is knocked out for three plies. A reply starts before it returns.
+      const phase=i%12;
+      const span=line.slice(i-phase,i-phase+5),first=span[0]!.before;
+      const k=first.split("").findIndex((c,k)=>c!=="."&&c.toLowerCase()!=="k"&&
+        span.every(t=>t.after[k]===c)&&k%8!==7&&first[k+1]==="."&&span.every(t=>t.after[k+1]==="."));
+      if(phase<3&&k>=0){
+        const moved=(b:Placement)=>i%24<12?change(b,k):change(change(b,k),k+1,b[k]!);
+        if(!phase)send(moved(m.before),i);
+        send(moved(m.after),i+1,true);
+        if(phase===2)send(change(moved(m.after),next.from),i+1);
+        continue;
+      }
+      if(phase===3||phase===4||phase===9){
+        send(change(m.after,next.from),i+1,true);continue;
+      }
+      if(phase===6)continue;
+      if(phase===10){
+        if(m.victim!==null)send(change(m.before,m.victim),i);
+        send(change(m.before,m.from),i);
+      }
+    }
     if(mode==="capture"){
       let held=m.before;
       if(m.victim!==null&&i%2===0){held=change(held,m.victim);send(held,i)}
@@ -73,12 +103,14 @@ function output(line:readonly Turn[],mode:Mode){
   send(end,line.length);send(end,line.length);
   return Object.freeze(samples);
 }
-const corpus=games(process.argv.includes("--long")?120:12);
+const size=process.argv.includes("--long")?120:12;
 const failed=process.argv.includes("--issues");
 const detail=process.argv.find(v=>v.startsWith("--case="))?.slice(7);
+const limited=detail?.match(/:(\d{1,3})$/);
+const corpus=games(limited?Math.min(120,Number(limited[1])+1):size);
 const records=[];
 for(const mode of modes){
-  let plies=0,landings=0,correctNow=0,wrongCommitted=0,exact=0,retained=0,bad=0,late=0;
+  let plies=0,landings=0,correctNow=0,wrongCommitted=0,exact=0,retained=0,bad=0,late=0,estimate=0;
   const times:number[]=[];
   for(const [n,line]of corpus.entries()){
     if(detail&&detail!==mode&&detail!==mode+":"+n)continue;
@@ -120,17 +152,19 @@ for(const mode of modes){
     const v=s.view().game;
     const fits=v.lines.some(l=>l.plies.length===truth.length&&l.plies.every((p,i)=>p.step.uci===truth[i]));
     if(fits)retained++;
+    if(fits&&v.lines[0]!.plies.length===truth.length&&v.lines[0]!.plies.every((p,i)=>p.step.uci===truth[i]))estimate++;
     if(fits&&v.confirmed===truth.length)exact++;
     else if(!fits&&v.confirmed&&v.lines[0]!.plies.slice(0,v.confirmed).some((p,j)=>p.step.uci!==truth[j]))bad++;
     else late++;
+    if(failed&&fits&&v.confirmed!==truth.length)console.log("Pending",mode,n,v.stage,v.confirmed,v.lines.length,v.reviewFrom,v.uncertainFrom,v.note);
     if(failed&&!fits)console.log("Diverged",mode,n,v.stage,v.confirmed,v.lines[0]!.plies.findIndex((p,j)=>p.step.uci!==truth[j])+1);
     const pg=new Chess();pg.loadPgn(s.pgn());
     assert.deepEqual(pg.history({verbose:true}).map(m=>m.lan),v.lines[0]!.plies.slice(0,v.confirmed).map(p=>p.step.uci));
   }
-  if(detail)continue;
+  if(detail&&detail!==mode)continue;
   const t=summary(times)!;
   const fixed=(x:number)=>Number(x.toFixed(4));
-  records.push({mode,games:corpus.length,plies,landings,correctNow,wrongCommitted,exact,retained,bad,late,
+  records.push({mode,games:corpus.length,plies,landings,correctNow,wrongCommitted,exact,retained,bad,late,estimate,
     reports:times.length,p50:fixed(t.p50),p95:fixed(t.p95),p99:fixed(t.p99),max:fixed(t.maximum)});
 }
-console.log(JSON.stringify({seed:0x989311,node:process.version,records},null,2));
+console.log(JSON.stringify({seed:seedInput,node:process.version,records},null,2));

@@ -228,6 +228,10 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
 
 
 
+    // A lift can coexist with several earlier histories. In each one an
+    // unchanged displaced piece is still old evidence, even without a shadow.
+    if(previous&&state.stage==="disturbed"&&differences(previous,frame).every(i=>frame[i]==="."))
+      return hold("disturbed","Waiting for the landing while a piece is still displaced.");
     if(!differences(anchor.board,frame).some(i=>frame[i]!=="."))
       return hold("moving","Several pieces are lifted. Waiting for a landing.");
     // A capture and recapture on a square with an identical replacement can leave
@@ -235,7 +239,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     // evidence also fits the missing captures.
     if(previous&&previous!==anchor.board&&limits.plies>=2){
       const removed=differences(anchor.board,previous);
-      if(removed.length===2&&removed.every(k=>previous[k]==="."&&frame[k]===".")){
+      if(removed.length===2&&removed.every(k=>previous[k]===".")){
         const captures=across(previous,active);
         if(captures)return captures;
       }
@@ -300,7 +304,9 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
           revisions.sort((a,b)=>a.penalty-b.penalty);
           if(found.length){
             if(revisions.length+found.length>limits.branches)return hold("limit","Several legal histories fit. Save the reports for review.");
-            return seen([...revisions,...found],at,"corrected");
+            // Keep the literal continuation first when it needs fewer changes
+            // to previous reports. Both histories remain open to later replies.
+            return seen([...found,...revisions].sort((a,b)=>a.penalty-b.penalty),at,"corrected");
           }
           const updated=seen(revisions,at,"corrected");
           if(updated.stage==="limit")return updated;
@@ -370,21 +376,35 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     if(state.stage==="waiting"&&frame!==start.board)return ok(state);
     if(state.stage==="reconnect"&&frame!==current(state).board)return ok(changed?set({}):state);
     if(!changed&&state.stage!=="ready"&&state.stage!=="reconnect"&&state.stage!=="waiting")return ok(state);
-    if(changed&&returnTo===null){
+    if(changed&&(returnTo===null||shadows.length)){
+      const rollback=returnTo===null?null:state.lines[0]!.plies[returnTo-1]?.step.after??start;
+      const resuming=rollback&&solver.direct(rollback,frame).length>0;
       const moving=current(state);
       const born=previous===moving.board&&state.stage==="ready"&&state.lines.length===1?
         displacement(moving,frame,state.lines[0]!.plies,at):null;
       const live=shadows.map(s=>follow(s,frame,at,solver)).filter((s):s is Shadow=>!!s);
       const inPlay=live.filter(s=>!s.restored);
       shadows=frozen((born?[born,...inPlay]:inPlay).slice(0,6));
-      const resolved=live.find(x=>x.restored&&x.complete&&x.plies.length>x.baseline);
+      const resolved=live.find(x=>x.restored&&(x.complete||x.landed)&&x.plies.length>x.baseline);
       if(resolved&&!inPlay.some(s=>s.landed&&s.plies.length>resolved.plies.length)&&resolved.plies.length<=maximumPlies&&!solver.direct(moving,frame).length){
         const changedHistory=state.lines.length!==1||state.lines[0]!.plies.some((p,i)=>p.step.uci!==resolved.plies[i]?.step.uci);
         const settled=seen([line(resolved.plies)],at,changedHistory?"corrected":"seen");
+        if(!resolved.complete&&settled.stage!=="limit"){
+          return ok(set({stage:"moving",note:"A displaced piece returned while the next player was lifting a piece."}));
+        }
         if(changedHistory)return ok(set({note:"A displaced piece returned. Rechecked the intervening moves.",reviewFrom:null}));
         return ok(settled);
       }
-      const movingOn=inPlay.find(x=>x.landed);
+      const lift=inPlay.find(x=>!x.complete&&x.plies.length>x.baseline&&x.position.fen===moving.fen);
+      if(lift&&!resuming&&!solver.direct(moving,frame).length){
+        // With the displaced piece restored in the hypothesis, only a lift
+        // remains. Seeing the same misplaced piece again is not a new arrival.
+        return ok(set({stage:"disturbed",note:"Another piece is lifted while a displaced piece is still being corrected."}));
+      }
+      // A more recent neighbouring move may also be a plausible bump. Prefer
+      // the repair which has tracked the longest uninterrupted sequence.
+      const movingOn=!resuming&&inPlay.filter(x=>x.landed).sort((a,b)=>
+        (b.plies.length-b.baseline)-(a.plies.length-a.baseline))[0];
       if(movingOn&&!solver.direct(moving,frame).length&&!passing(moving,frame,solver).length&&movingOn.plies.length<=maximumPlies){
         const safe=state.uncertainFrom??Math.min(state.confirmed,movingOn.baseline);
         const changedHistory=state.lines[0]!.plies.some((p,i)=>p.step.uci!==movingOn.plies[i]?.step.uci);
