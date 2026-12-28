@@ -140,6 +140,7 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     if(frame===anchor.board){
       returnTo=null;
       evidence=frozen([]);
+      if(state.possibleEnd.length)set({possibleEnd:frozen<Line>([])},false);
       const unchanged=state.stage==="ready"&&(state.confirmed===Math.min(state.common,state.reviewFrom??Infinity,contested(shadows,active[0]!.plies,at))||state.pendingCastle);
       if(unchanged)return state;
       return set({stage:"ready",uncertainFrom:null,restore:0,candidates:frozen([]),confirmed:state.pendingCastle?state.confirmed:state.common,
@@ -169,8 +170,20 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       // from two lifts. A third lift is not evidence against the captures.
       const continuations=state.possibleEnd.flatMap(l=>solver.direct(end(l),frame).map(m=>extend(l,[m],at,"seen")));
       if(continuations.length)return seen(continuations,at,"gap");
-      if(state.possibleEnd.some(l=>solver.partial(end(l),frame).length))
+      const shared=end(state.possibleEnd[0]!).board;
+      const extra=differences(shared,frame);
+      if(extra.length<=2&&extra.every(i=>frame[i]===".")||state.possibleEnd.some(l=>solver.partial(end(l),frame).length))
         return hold("moving","A piece is lifted after a possible recapture. Waiting for the landing.");
+      const overlap=state.possibleEnd.flatMap(l=>solver.overlap(end(l),frame).map(m=>extend(l,[m],at,"overlap")));
+      if(sameBoard(overlap))return visible(overlap,"overlap");
+      if(previous&&previous!==shared){
+        const onTop=state.possibleEnd.flatMap(l=>landed(end(l),frame,solver)
+          .filter(m=>previous[m.to]!==frame[m.to]&&differences(m.after.board,frame).every(i=>previous[i]===frame[i]))
+          .map(m=>extend(l,[m],at,"disturbed")));
+        if(sameBoard(onTop))return visible(onTop,"disturbed");
+      }
+      if(!previous||!differences(previous,frame).every(i=>previous[i]?.toLowerCase()==="k"||frame[i]?.toLowerCase()==="k"))
+        set({possibleEnd:frozen<Line>([])},false);
     }
     if(returnTo!==null){
       const {sources,removed,common}=returnTo,base=end(sources[0]!);
@@ -219,6 +232,18 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
         }
       }
     }
+    if(corrected.length&&returnTo&&state.possibleEnd.length&&limits.plies>=2){
+      const repeat:Line[]=[];
+      let remaining=limits.nodes;
+      for(const l of state.possibleEnd){
+        const trial=solver.gap(end(l),frame,2,{...limits,nodes:remaining});
+        if(trial.limited||trial.routes.length+repeat.length+corrected.length>limits.branches)
+          return hold("limit","Several repetitions and a correction fit. Keep the reports for review.");
+        remaining-=trial.visits;
+        for(const path of trial.routes)repeat.push(extend(l,path,at,"gap"));
+      }
+      if(repeat.length)return seen([...repeat,...corrected],at,"gap");
+    }
     if(corrected.length&&(active.length>1||active[0]!.plies.at(-1)?.origin!=="gap"))
       return seen(corrected,at,"corrected");
     // A two-square pawn advance in a gap may have taken two turns. If the next
@@ -260,6 +285,16 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       }
     }
     if(corrected.length)return seen(corrected,at,"corrected");
+    const best=active[0]!;
+    const vacant=differences(anchor.board,frame);
+    if(active.length===1&&vacant.length===2&&vacant.every(i=>frame[i]===".")&&
+        limits.plies>=2&&best.plies.length+2<=maximumPlies){
+      const trial=solver.gap(anchor,frame,2,limits);
+      if(!trial.limited&&trial.routes.length){
+        set({possibleEnd:frozen(trial.routes.map(path=>extend(best,path,at,"gap")))},false);
+        return hold("moving","Two lifts could also be a capture and recapture. The estimate keeps that possibility.");
+      }
+    }
     const options=active.flatMap(l=>[...solver.partial(end(l),frame),...passing(end(l),frame,solver)]);
     if(options.length)return hold("moving","Handling pieces. The exact position has not arrived yet.",options.map(m=>m.san));
     if(state.pendingCastle&&active.some(l=>{
@@ -267,7 +302,6 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       return last&&solver.partial(last.before,frame).some(m=>m.castle);
     }))return hold("moving","The king and rook are moving. Waiting for the final squares.");
     // Never erase a move because of an old or out-of-order report.
-    const best=active[0]!;
     const earlier=previousPosition(frame,active);
     if(earlier){
       returnTo=earlier;
@@ -282,15 +316,6 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     // unchanged displaced piece is still old evidence, even without a shadow.
     if(previous&&state.stage==="disturbed"&&differences(previous,frame).every(i=>frame[i]==="."))
       return hold("disturbed","Waiting for the landing while a piece is still displaced.");
-    const vacant=differences(anchor.board,frame);
-    if(active.length===1&&vacant.length===2&&vacant.every(i=>frame[i]===".")&&
-        limits.plies>=2&&best.plies.length+2<=maximumPlies){
-      const trial=solver.gap(anchor,frame,2,limits);
-      if(!trial.limited&&trial.routes.length){
-        set({possibleEnd:frozen(trial.routes.map(path=>extend(best,path,at,"gap")))},false);
-        return hold("moving","Two lifts could also be a capture and recapture. The estimate keeps that possibility.");
-      }
-    }
     if(!vacant.some(i=>frame[i]!=="."))
       return hold("moving","Several pieces are lifted. Waiting for a landing.");
     // A capture and recapture on a square with an identical replacement can leave
@@ -309,7 +334,9 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     const arrivals=changes.filter(i=>frame[i]!==".");
     const tryExactThrough=Math.min(limits.plies,arrivals.length>=3?3:2);
     const likely=active.flatMap(l=>landed(end(l),frame,solver).map(s=>extend(l,[s],at,"disturbed")));
-    const sameBoard=(lines:readonly Line[])=>lines.length>0&&lines.length<=limits.branches&&lines.every(l=>end(l).board===end(lines[0]!).board);
+    function sameBoard(lines:readonly Line[]){
+      return lines.length>0&&lines.length<=limits.branches&&lines.every(l=>end(l).board===end(lines[0]!).board);
+    }
     if(previous&&previous!==anchor.board&&likely.length){
       const fresh=likely.filter(l=>{
         const m=l.plies.at(-1)!.step;
@@ -436,14 +463,6 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
     if(state.stage==="reconnect"&&frame!==current(state).board)return ok(changed?set({}):state);
     if(!changed&&state.stage!=="ready"&&state.stage!=="reconnect"&&state.stage!=="waiting")return ok(state);
     const optional=state.possibleEnd;
-    if(changed&&optional.length&&!centre(frame)&&previous){
-      // Keep the alternate ending through the middle gesture and a resumed
-      // takeback. An unrelated new placement retires the optional tail.
-      const arranging=differences(previous,frame).every(i=>previous[i]?.toLowerCase()==="k"||frame[i]?.toLowerCase()==="k");
-      const continuing=optional.some(l=>solver.partial(end(l),frame).length);
-      if(!arranging&&!continuing&&returnTo===null)
-        set({possibleEnd:frozen<Line>([])},false);
-    }
     if(changed&&(returnTo===null||shadows.length)){
       const rollback=returnTo===null?null:end(returnTo.sources[0]!);
       const resuming=rollback&&solver.direct(rollback,frame).length>0;
@@ -488,9 +507,11 @@ export function recorder(start:Position,policy:SearchLimits=defaults){
       const continuing=inPlay.filter(group=>group[0]!.landed&&consistent(group)).sort((a,b)=>span(b)-span(a))[0];
       const movingOn=continuing?.[0];
       if(continuing&&movingOn&&!resuming&&!literal()){
-        if(previous===moving.board&&limits.plies>=2&&solver.gap(moving,frame,2,limits).routes.length)
+        if(previous===moving.board&&(solver.overlap(moving,frame).length||
+          (limits.plies>=2&&solver.gap(moving,frame,2,limits).routes.length)))
           return ok(attempt(frame,at,previous,priorAt));
-        const safe=state.uncertainFrom??Math.min(state.confirmed,movingOn.baseline);
+        const safe=Math.min(state.uncertainFrom??state.confirmed,movingOn.baseline,
+          commonPrefix([state.lines[0]!,line(movingOn.plies)]));
         const changedHistory=state.lines[0]!.plies.some((p,i)=>p.step.uci!==movingOn.plies[i]?.step.uci);
         const next=seen(continuing.map(s=>line(s.plies)),at,changedHistory?"corrected":"disturbed");
         if(next.stage==="limit")return ok(next);

@@ -149,3 +149,33 @@ test("Two lifted pieces returned to their squares retire the guessed recapture",
   assert.doesNotMatch(pgn(s.view(),"estimate"),/cxb6/);
   read("f4");verify();
 });
+
+test("A recapture hidden by equal tags can be followed immediately by a handoff or a dropout",()=>{
+  for(const lost of [false,true]){
+    const {read,verify}=trial("4k3/p7/1p6/2P5/8/8/5P2/4K2R w - - 0 1");
+    read("cxb6",{},true);read("axb6");
+    if(lost)read("",{h1:"."});
+    read("f4",lost?{h1:"."}:{e8:"."});
+    read("Kd7");read("Kf2");verify();
+  }
+});
+
+test("A missed repetition and replacing the previous reply can give exactly the same board",()=>{
+  const {read,score}=trial();
+  read("Nf3");read("Nf6");
+  read("Ng1",{},true);read("Ng8");
+  read("Nf3",{},true);read("Nc6");
+  const view=read("e4");
+  assert.deepEqual(view.lines.map(l=>l.plies.map(p=>p.step.san).join(" ")).sort(),
+    ["Nf3 Nc6 e4","Nf3 Nf6 Ng1 Ng8 Nf3 Nc6 e4"]);
+  assert.deepEqual(score(),["Nf3"]);
+});
+
+test("A bump cannot retrospectively confirm a three-turn interpretation of two moves",()=>{
+  const {read,verify}=trial();
+  const noise={h7:".",h6:"p"};
+  read("d4",{},true);read("c6");
+  assert.equal(read("",noise).confirmed,0);
+  assert.equal(read("Nf3",noise).confirmed,0);
+  read("Nf6");verify();
+});

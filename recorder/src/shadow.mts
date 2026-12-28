@@ -49,7 +49,7 @@ export function contested(shadows:readonly Alternatives[],plies:readonly Ply[],a
     const glide=last&&last.step.to===s.from&&s.since-last.at<50;
     if(glide&&at-s.since>=1000)continue;
     const n=Math.min(s.plies.length,plies.length);
-    for(let i=Math.max(0,s.baseline-1);i<n;i++){
+    for(let i=0;i<n;i++){
       if(plies[i]!.step.uci!==s.plies[i]!.step.uci){safe=Math.min(safe,i);break}
     }
   }
