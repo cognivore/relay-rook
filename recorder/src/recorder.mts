@@ -120,8 +120,8 @@ export function recorder(start:Position,policy?:SearchLimits){
   // Retain an owned prefix so a revision before the break shortens the
   // supported score too. Only an accepted human review can release it.
   let unresolved:Line|null=null;
-  function preserveGap(view:View){
-    const n=Math.min(view.confirmed,unresolved?commonPrefix([unresolved,view.lines[0]!]):Infinity);
+  function preserveGap(view:View,through=view.confirmed){
+    const n=Math.min(through,view.common,unresolved?commonPrefix([unresolved,view.lines[0]!]):Infinity);
     unresolved=line(view.lines[0]!.plies.slice(0,n));
   }
   function reviewed(change:Partial<View>){
@@ -734,7 +734,33 @@ export function recorder(start:Position,policy?:SearchLimits){
   // While two plausible reconstructions disagree about a piece in hand,
   // keep both histories behind the live board. Never let a duplicate
   // notification decide which piece was really on the board.
-  type Window=Readonly<{anchor:View;lines:readonly Line[];changes:number}>;
+  // A legal return changes the game history even if all 64 squares
+  // look the same. Verify both reverse moves against the current rights.
+  function canReturn(first:Step,reply:Step){
+    if(first.capture||reply.capture||first.castle||reply.castle||first.promotion||reply.promotion)return false;
+    const back=solver.moves(reply.after,first.to).find(m=>m.to===first.from&&!m.capture);
+    return !!back&&solver.direct(back.after,first.before.board).length>0;
+  }
+  // The first message after an outage can hide a check by a lifted
+  // piece. A restored attacker and a lifted defender then resemble a
+  // simple adjustment. Never add a trip the board did not witness.
+  function hiddenCheck(p:Position,first:Placement,next:Placement){
+    const second=differences(p.board,next),from=second[0];
+    if(second.length!==1||from===undefined||next[from]!=="."||first[from]!=="."||
+       p.board[from]!.toLowerCase()!=="k"||side(p.board[from]!)===p.turn)return false;
+    const changed=differences(p.board,first);
+    if(changed.length!==3)return false;
+    const to=changed.find(i=>first[i]===p.board[from]);
+    const lifted=changed.find(i=>first[i]==="."&&side(p.board[i]!)===p.turn);
+    if(to===undefined||lifted===undefined)return false;
+    for(const move of solver.moves(p,lifted)){
+      if(!move.san.endsWith("+")||move.capture)continue;
+      const reply=solver.moves(move.after,from).find(m=>m.to===to);
+      if(reply&&canReturn(move,reply))return true;
+    }
+    return false;
+  }
+  type Window=Readonly<{anchor:View;lines:readonly Line[];changes:number;absent:number|null}>;
   let recovery:Window|null=null;
   let exchange:View|null=null;
   let landing:Readonly<{prefix:Line;until:number}>|null=null;
@@ -753,6 +779,16 @@ export function recorder(start:Position,policy?:SearchLimits){
     const pending=recovery;
     recovery=null;
     const normal=attempt(frame,at,null);
+    if(pending&&normal.stage==="takeback"&&normal.restore>=3){
+      // Repeating a pair of moves with a pawn knocked back towards
+      // home can reproduce an older position from before the pawn moved.
+      const moves=pending.anchor.lines[0]!.plies;
+      const first=moves.at(-2)?.step,last=moves.at(-1)?.step;
+      if(first&&last&&displacement(first.before,frame,frozen(moves.slice(0,-2)),at)&&canReturn(first,last)){
+        preserveGap(pending.anchor);
+        return set({note:"Both a repetition and a rewind fit the return. The score before the gap is available for review."});
+      }
+    }
     if(!pending||returnTo||normal.stage==="signal"||normal.stage==="limit")return normal;
     if(normal.pendingCastle&&normal.revisions===pending.anchor.revisions)return normal;
     // Complete castling and explicit physical takebacks have their own
@@ -762,6 +798,13 @@ export function recorder(start:Position,policy?:SearchLimits){
   }
   function track(pending:Window,frame:Placement,at:number,previous:Placement|null,normal?:View):View{
     const {anchor,changes}=pending;
+    let absent=pending.absent;
+    if(!previous){
+      const p=current(anchor),missing=differences(p.board,frame);
+      const square=missing[0];
+      if(missing.length===1&&square!==undefined&&frame[square]==="."&&p.board[square]!.toLowerCase()!=="p")
+        absent=square;
+    }
     if(changes===1&&previous){
       // When just the opponent's man is absent on return, and then just
       // ours, a four-ply shuttle can look exactly like two adjustments.
@@ -772,6 +815,11 @@ export function recorder(start:Position,policy?:SearchLimits){
       if(first.length===1&&next.length===1&&a!==undefined&&b!==undefined&&
           previous[a]==="."&&frame[b]==="."&&side(p.board[a]!)!==p.turn&&side(p.board[b]!)===p.turn&&
           !/[pP]/.test(p.board[a]!+p.board[b]!))preserveGap(anchor);
+      const earlier=anchor.lines[0]!.plies;
+      const move=earlier.at(-2)?.step,reply=earlier.at(-1)?.step;
+      if(absent!==null&&!next.length&&move&&reply&&absent===reply.to&&canReturn(move,reply))
+        preserveGap(anchor,anchor.common);
+      if(pending.lines.some(l=>hiddenCheck(end(l),previous,frame)))preserveGap(anchor);
     }
     const paths=new Map<string,Line>();
     const add=(candidate:Line)=>{
@@ -817,6 +865,16 @@ export function recorder(start:Position,policy?:SearchLimits){
     const board=end(all[0]!).board;
     const leaders=all.filter(l=>end(l).board===board);
     const settled=leaders.length===all.length&&board===frame;
+    if(absent!==null&&changes>=3){
+      // An unrelated missing piece can mask an entire repetition. If
+      // the first mover returns and the reply can also be reversed,
+      // later turns cannot tell how often the same shuttle was played.
+      const offset=anchor.lines[0]!.plies.length;
+      const plies=leaders[0]!.plies;
+      const a=plies[offset]?.step,b=plies[offset+1]?.step,c=plies[offset+2]?.step;
+      if(a&&b&&c&&a.from!==absent&&a.from===c.to&&a.to===c.from&&canReturn(a,b))
+        preserveGap(anchor,anchor.common);
+    }
     // Never silently replace already witnessed moves on the strength of a
     // gap hypothesis. A piece in hand can also imitate a lost exchange.
     if(settled&&leaders.some(l=>commonPrefix([anchor.lines[0]!,l])<anchor.confirmed)&&
@@ -827,7 +885,7 @@ export function recorder(start:Position,policy?:SearchLimits){
     const unchanged=normal?.stage==="ready"&&normal.lines.length===leaders.length&&normal.lines.every((l,i)=>l===leaders[i]);
     const result=unchanged?(unresolved||landing?set({},false):normal):seen(leaders,at,previous||normal&&normal.gaps>anchor.gaps?"seen":"gap");
     if(result.stage==="limit"||settled)return result;
-    recovery=Object.freeze({anchor,lines:all,changes:changes+1});
+    recovery=Object.freeze({anchor,lines:all,changes:changes+1,absent});
     return set({stage:"disturbed",uncertainFrom:Math.min(anchor.confirmed,commonPrefix([...all,anchor.lines[0]!])),
       note:"A piece may still be in hand after reconnecting. Checking the next landing before confirming the moves."});
   }
@@ -881,6 +939,11 @@ export function recorder(start:Position,policy?:SearchLimits){
       // back from the neighbouring square during a break.
       const pending=recovery;
       recovery=null;
+      if(pending?.anchor.stage==="ready"&&pending.anchor.lines.some(l=>l.plies.at(-4)?.step.before.board===frame)){
+        // The most recent four plies already returned here. An identical
+        // fresh report cannot distinguish a quiet link from another cycle.
+        preserveGap(pending.anchor,pending.anchor.common);
+      }
       if(pending?.anchor.board && pending.anchor.stage==="moving" && !returnTo){
         const changed=differences(frame,pending.anchor.board);
         const from=changed[0];
@@ -1004,7 +1067,7 @@ export function recorder(start:Position,policy?:SearchLimits){
   function interrupt(){
     if(state.stage!=="reconnect"&&state.stage!=="waiting"&&!state.pendingCastle&&(!returnTo||state.possibleEnd.length||shadows.length)){
       const lines=recovery?.lines??frozen([...state.lines,...state.possibleEnd,...shadows.flatMap(group=>group.map(s=>line(s.plies)))]);
-      recovery=Object.freeze({anchor:recovery?.anchor??state,lines,changes:0});
+      recovery=Object.freeze({anchor:recovery?.anchor??state,lines,changes:0,absent:null});
     }
     beforeSignal=null;
     evidence=frozen([]);

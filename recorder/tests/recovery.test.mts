@@ -307,3 +307,47 @@ test("A second pawn push is genuine if the other lifted piece returns",()=>{
   assert.deepEqual(read().lines[0]!.plies.map(p=>p.step.san),g.history());
   sign();
 });
+
+test("A check and retreat can disappear behind an overlapping king lift",()=>{
+  const {g,s,read,play,sign}=interrupted("4k3/R7/3K1Bp1/7p/p3r2P/P2p4/1P4b1/8 w - - 0 41");
+  play("Bc3");read({d3:"."});take(s.interrupt());
+  g.move("d2");g.move("Ra8+");play("Kf7",{a8:"."});
+  play("Ra7+",{f7:"."});play("Ke8");
+  play("Ra8+");play("Kf7");play("Ra7+");play("Kf8");play("Ra8+");play("Re8");read();
+  sign("partial");
+});
+
+test("A missing bishop on return can hide four moves by other pieces",()=>{
+  const {g,s,read,play,sign}=interrupted("8/4kp2/2b1r3/2q3p1/2Pp4/p2BrPQP/P5P1/3R1R1K w - - 0 32");
+  take(s.interrupt());
+  for(const m of ["Rfe1","Qa5","Rf1","Qc5"])g.move(m);
+  read({d3:"."});play("Rfe1",{d3:"."});play("Qa5",{d3:"."});read({e1:".",d3:"."});
+  play("Rf1");play("Ba4");play("Rb1");play("Rxd3");read();
+  sign("partial");
+});
+
+test("The last piece can come back alone after two players reverse their last moves",()=>{
+  const {g,s,read,play,sign}=interrupted("1r6/2k4p/5pp1/p1pPp3/1n2P2P/1P2PPP1/3R1K2/5B2 b - - 0 41");
+  play("Kd6");play("Bc4");play("Ra8");play("Bb5");
+  take(s.interrupt());
+  g.move("Rb8");g.move("Bc4");play("Ra8",{c4:"."});play("Bb5");read();
+  sign("partial");
+});
+
+test("A pawn bumped home can imitate a rewind while both kings repeat",()=>{
+  const {g,s,read,play,sign}=interrupted("8/b5p1/P7/4k1p1/2K4p/5P1P/4N3/8 b - - 0 56");
+  play("g6");play("Kd3");play("Kf5");read({d3:"."});take(s.interrupt());
+  const bump={g6:".",g7:"p"};
+  g.move("Kc4");play("Ke5",bump);read({...bump,c4:"."});read({c4:"."});play("Kd3");
+  read({f3:"."});play("Kf5",{f3:"."});read({f3:".",d3:"."});read({d3:"."});
+  play("Kc4");play("Ke5");read();sign("partial");
+});
+
+test("A silent round trip on a repeated board cannot certify the number of repetitions",()=>{
+  const {g,s,read,play,sign}=interrupted();
+  const cycle=["Nf3","Nc6","Ng1","Nb8"];
+  for(const m of cycle)play(m);
+  take(s.interrupt());
+  for(const m of cycle)g.move(m);
+  read();read();sign("partial");
+});
