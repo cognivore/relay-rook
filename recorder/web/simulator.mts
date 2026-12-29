@@ -56,7 +56,7 @@ export function simulate(name:Example,period=0,place=0,clear=0,holdMs:number|nul
       (s.signal.due===null?"Manual signing. The gesture proposes a result and leaves the slip open.":
         "The same kings need to stay in place for "+((s.signal.due-at)/1000).toFixed(2)+" more seconds."):v.note;
     return Object.freeze({at,timer,note:e.why||demo.notes[index]!,event:index,action,phase,run,outcome,reason,stale:s.latest===null,
-      fen:review.fen,marked:last?.changed??Object.freeze([]),
+      fen:review.fen,line:shown.map(p=>p.step.uci).join(" "),marked:last?.changed??Object.freeze([]),
       physical:e.board,reported:signal,reconstructed:predicted,alerts:differences.map(d=>d.square).join(" "),
       last:last?[squares[last.from],squares[last.to]].join(" "):"",
       observed:diagram(signal,{compare:predicted}),expected:diagram(predicted,{compare:signal,step:last}),

@@ -9,6 +9,7 @@ type Preferences=Readonly<{
   value:Saved;save:(change:Partial<Saved>,moving?:boolean)=>boolean;flush:()=>void;
   listen:(adopt:(v:Saved)=>void,blocked:()=>void)=>void;
 }>;
+type BoardStyle=Style & Readonly<{line?:string}>;
 type Model=HTMLElement&{readonly cameraView?:Saved["pose"];setCamera?:(v:unknown)=>boolean};
 type Renderer=CustomElementConstructor&{
   siteView?:()=>Preferences;
@@ -27,7 +28,7 @@ export function display(find:(id:string)=>HTMLElement) {
   let prefs:Preferences|undefined;
   let flipped=false,solid=enabled,rotating=false,revision=0;
   let surface:Model|undefined,selected:Square|undefined;
-  let position:Placement|undefined,options:Style=Object.freeze({});
+  let position:Placement|undefined,options:BoardStyle=Object.freeze({});
   const pressed=(id:string,value:boolean)=>find(id).setAttribute("aria-pressed",String(value));
   function controls(){
     const visible=!!position&&solid;
@@ -79,6 +80,8 @@ export function display(find:(id:string)=>HTMLElement) {
     }
     const step=options.step;
     surface.setAttribute("position",position);
+    if(options.line===undefined)surface.removeAttribute("line");
+    else surface.setAttribute("line",options.line);
     surface.setAttribute("orientation",flipped?"black":"white");
     const choice=lens.value;
     surface.setAttribute("projection",choice==="perspective"||choice==="isometric"?choice:"overhead");
@@ -124,7 +127,7 @@ export function display(find:(id:string)=>HTMLElement) {
     if(!position)return;
     flipped=!flipped;prefs?.save({bottom:flipped?"black":"white"});paint();
   }
-  function render(board:Placement|undefined,style:Style){
+  function render(board:Placement|undefined,style:BoardStyle){
     if(board!==position||style.review?.fen!==options.review?.fen)selected=undefined;
     if(!board){
       rotating=false;

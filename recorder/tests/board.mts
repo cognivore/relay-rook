@@ -80,11 +80,14 @@ try{
   await page.click("#demo");await page.click("#last");
   await page.locator("#moveList").filter({hasText:"Bxf7+"}).waitFor();
   const final=await model.getAttribute("position");
+  const line=await model.getAttribute("line");
+  assert.match(line??"",/f1c4 .*c4f7/,"The path to the diagram must include the corrected bishop move.");
   assert.notEqual(final,initial);
   await page.click("#flat");await flat();
   const listed=await page.innerText("#moveList");
   await solid();
   assert.equal(await model.getAttribute("position"),final);
+  assert.equal(await model.getAttribute("line"),line);
   assert.equal(await model.getAttribute("projection"),"perspective");
   assert.equal(await page.innerText("#moveList"),listed);
   await model.locator("canvas").evaluate(c=>c.dispatchEvent(new Event("webglcontextlost",{cancelable:true})));
