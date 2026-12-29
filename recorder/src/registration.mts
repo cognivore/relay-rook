@@ -39,8 +39,12 @@ export function registration(solver:Engine){
     for(let i=plies.length-2;i>=Math.max(0,plies.length-3);i--){
       const a=plies[i]!,b=plies[i+1]!;
       if(at-b.at>=1000)break;
-      if(a.origin==="gap"&&a.at===b.at&&!a.step.capture&&b.step.capture&&a.step.to===b.step.to)
-        safe=Math.min(safe,i);
+      if(a.origin==="gap"&&a.at===b.at&&!a.step.capture&&b.step.capture&&a.step.to===b.step.to){
+        const via=plies[i-1];
+        const crossing=via?.origin==="disturbed"&&via.step.to===b.step.from&&
+          sameRay(via.step,b.step.to)&&sameRay(via.step,a.step.from);
+        safe=Math.min(safe,crossing?i-1:i);
+      }
     }
     return safe;
   }

@@ -1,6 +1,6 @@
 import {differences,side,type Placement,type Step} from "./board.mts";
 import {sameRay} from "./drag.mts";
-import type {Engine,Route} from "./search.mts";
+import {score,type Engine,type Route,type SearchLimits} from "./search.mts";
 import type {View} from "./recorder.mts";
 
 export type RouteMatch=Readonly<{prior:View;from:number;routes:readonly Route[];follow?:boolean;lifted?:boolean}>;
@@ -172,5 +172,162 @@ export function deferred(history:readonly View[],frame:Placement,at:number,solve
       const routes=afterSlide(ply.step,frame,history.slice(i+1),solver,k);
       if(routes.length)return Object.freeze({prior,from:prior.common-1,routes:Object.freeze(routes)});
     }
+  }
+}
+
+// A gap ending in a capture can hide a quiet reply. The missing
+// piece may reappear on another square, or the capturing slider
+// may still be on the way to the actual exchange.
+function missedLanding(prior:View,frame:Placement,solver:Engine,protectedCount:number):RouteMatch|undefined{
+  const plies=prior.lines[0]!.plies,n=plies.length-2;
+  const a=plies[n],b=plies[n+1];
+  if(n<protectedCount||!a||!b||a.origin!=="gap"||a.at!==b.at||a.step.capture||
+    plies[n-1]?.at===a.at||
+    !b.step.capture||a.step.to!==b.step.to||prior.lines.length!==1)return;
+  const crossing=plies[n-1];
+  if(crossing?.origin==="disturbed"){
+    // The victim left before the approaching slider was halfway
+    // across. Its absence looked like a move onto the crossing.
+    const m=crossing.step;
+    if(n<=protectedCount||m.capture||m.to!==b.step.from||!sameRay(m,b.step.to)||
+      !sameRay(m,a.step.from)||Math.abs(a.step.from-m.from)<=Math.abs(b.step.to-m.from)||
+      !"rbq".includes(m.after.board[m.to]!.toLowerCase()))return;
+    const take=solver.direct(m.before,frame).find(r=>r.capture&&r.from===m.from&&r.to===a.step.from);
+    if(take)return Object.freeze({prior,from:n-1,routes:Object.freeze([Object.freeze([take])])});
+    return;
+  }
+  const delta=differences(b.step.after.board,frame);
+  if(delta.length===1&&frame[delta[0]!]===a.step.after.board[a.step.to]&&
+     b.step.after.board[delta[0]!]==="."){
+    const first=solver.moves(a.step.before,a.step.from).find(m=>m.to===delta[0]&&!m.capture&&!m.promotion);
+    const second=first&&solver.direct(first.after,frame).find(m=>m.uci===b.step.uci);
+    if(first&&second)return Object.freeze({prior,from:n,routes:Object.freeze([Object.freeze([first,second])])});
+  }
+  if(delta.length!==2||frame[b.step.to]!=="."||!"rbq".includes(b.step.after.board[b.step.to]!.toLowerCase()))return;
+  const dest=delta.find(i=>frame[i]===b.step.after.board[b.step.to]);
+  if(dest===undefined||!sameRay(b.step,dest)||Math.abs(dest-b.step.from)<=Math.abs(b.step.to-b.step.from))return;
+  const first=solver.moves(a.step.before,a.step.from).find(m=>m.to===dest&&m.capture&&!m.promotion);
+  const reply=first&&solver.direct(first.after,frame).find(m=>m.from===b.step.from&&m.to===dest&&m.capture);
+  if(first&&reply)return Object.freeze({prior,from:n,routes:Object.freeze([Object.freeze([first,reply])])});
+}
+
+// A, B, A back, B back and a takeback leave the same pieces on
+// the board. Require both B away before A returns and B still away
+// afterwards. The two reports need not be free of duplicate tags.
+function reversals(first:Step,points:readonly View[],solver:Engine):readonly Route[]{
+  const result:Route[]=[];
+  const at=first.after;
+  if(first.capture||first.castle||first.promotion||points.length<2)return Object.freeze(result);
+  const tried=new Set<string>();
+  for(const [i,v] of points.entries()){
+    const board=v.board!;
+    if(board[first.to]!==at.board[first.to]||board[first.from]!==".")continue;
+    for(const from of differences(at.board,board)){
+      if(board[from]!=="."||side(at.board[from]!)!==at.turn)continue;
+      for(const second of solver.moves(at,from)){
+        if(second.capture||second.castle||second.promotion||tried.has(second.uci)||
+          board[second.to]!==at.board[from])continue;
+        tried.add(second.uci);
+        const third=solver.moves(second.after,first.to).find(m=>m.to===first.from);
+        if(!third||!points.slice(i+1).some(p=>moved(second,[p])&&moved(third,[p])))continue;
+        const last=solver.direct(third.after,first.before.board).find(m=>m.from===second.to&&m.to===from);
+        if(last)result.push(Object.freeze([second,third,last]));
+      }
+    }
+  }
+  return Object.freeze(result);
+}
+
+export function returned(history:readonly View[],frame:Placement,solver:Engine,protectedCount:number):RouteMatch|undefined{
+  let i=history.length-1;
+  while(i>=0&&history[i]!.stage!=="ready")i--;
+  const prior=history[i];
+  if(!prior||prior.lines.length!==1||prior.common<protectedCount||prior.pendingCastle)return;
+  const first=prior.lines[0]!.plies.at(-1)?.step;
+  if(!first||first.before.board!==frame||first.after.board!==prior.board)return;
+  const routes=reversals(first,history.slice(i+1),solver);
+  if(routes.length)return Object.freeze({prior,from:prior.common,routes});
+}
+
+// When reports for different moves interleave, an early guess can
+// leave the recorder following a misplaced piece long after it has
+// actually landed. Recheck the last exact board against the new one.
+// Require a witnessed route and retain any other legal ordering.
+export function joined(history:readonly View[],state:View,frame:Placement,solver:Engine,protectedCount:number,limits:SearchLimits):RouteMatch|undefined{
+  if(state.possibleEnd.length||state.stage==="ready"||state.pendingCastle||state.reviewFrom!==null)return;
+  const previous=history.at(-1);
+  if(previous&&state.at-previous.at<1000){
+    const missed=missedLanding(previous,frame,solver,protectedCount);
+    if(missed)return missed;
+  }
+  if(!["disturbed","unmatched","limit"].includes(state.stage)&&state.uncertainFrom===null)return;
+  if(!previous?.board)return;
+  const changed=differences(previous.board,frame);
+  if(!changed.length||changed.length>6)return;
+  let remaining=limits.nodes;
+  for(let i=history.length-1;i>=0;i--){
+    const prior=history[i]!;
+    if(!prior.board||state.at-prior.at>2200||prior.stage==="takeback")return;
+    if(prior.stage!=="ready")continue;
+    if(prior.pendingCastle||prior.reviewFrom!==null||prior.lines.length!==1||prior.common<protectedCount)return;
+    const moves=prior.lines[0]!.plies,start=moves.at(-1)?.step.after??prior.start;
+    if(start.board!==prior.board||frame===start.board)return;
+    const later=state.lines[0]!.plies.length-prior.common;
+    // A displacement hypothesis may already have rewritten an earlier
+    // landing. Start from the last exact position if the handover is
+    // still the same move in every provisional line.
+    if(later>0&&later<=4&&state.lines.every(l=>!prior.common||
+        l.plies[prior.common-1]?.step.uci===moves[prior.common-1]!.step.uci)){
+      const points=history.slice(i+1);
+      const reports=points.map(v=>v.board!);
+      for(const depth of [2,3] as const){
+        if(depth>limits.plies)break;
+        const found=solver.gap(start,frame,depth,{...limits,nodes:remaining});
+        if(found.limited)return;
+        remaining-=found.visits;
+        if(!found.routes.length)continue;
+        // Do not split a single slide just to make the turn count fit.
+        // A real return can revisit its ray after a witnessed stop.
+        if(found.routes.some(r=>r.length===3&&r[0]!.to===r[2]!.from&&sameRay(r[0]!,r[2]!.to)&&
+          (Math.sign(r[2]!.to-r[2]!.from)===Math.sign(r[0]!.to-r[0]!.from)||
+           !reports.some(b=>b[r[0]!.to]===r[0]!.after.board[r[0]!.to]&&b[r[2]!.to]!==frame[r[2]!.to]))))return;
+        // A doubled tag farther along the same slide arrived before
+        // the opponent's turn. Let the lag repair pair it with its
+        // delayed lift instead of inserting a second slider move.
+        const last=moves.at(-1)?.step;
+        if(last&&"rbq".includes(last.after.board[last.to]!.toLowerCase())&&found.routes.some(([a,b])=>
+          a&&b&&b.from===last.to&&sameRay(last,b.to)&&reports.some(board=>
+            board[last.to]===board[b.to]&&board[b.to]===frame[b.to]&&board[a.from]===start.board[a.from]&&
+            board[a.to]===start.board[a.to])))return;
+        const supported=found.routes.some(route=>route.every((m,k)=>{
+          if(k===route.length-1)return changed.some(n=>m.changed.includes(n))||reports.some(b=>b[m.to]===m.after.board[m.to]);
+          const tag=m.after.board[m.to]!;
+          const arrived=reports.some(b=>b[m.to]===tag&&m.before.board[m.to]!==tag);
+          if(route[k+1]!.to===m.to&&route[k+1]!.capture)return arrived;
+          return arrived||reports.some(b=>b[m.from]===".")&&frame[m.to]===tag;
+        }));
+        if(supported){
+          const rows=found.routes.map(r=>({r,cost:score(r,reports)}));
+          rows.sort((a,b)=>a.cost-b.cost);
+          const routes=rows.map(row=>row.r);
+          // A delayed exchange may obscure a complete repetition.
+          // The early provisional turns must be legal again after
+          // replaying the exchange on the corrected position.
+          const a=state.lines[0]!.plies[prior.common]?.step;
+          if(depth===2&&a&&!a.capture&&a.before.board===start.board){
+            for(const {r} of rows){
+              const first=solver.moves(r[1]!.after,a.from).find(m=>m.uci===a.uci);
+              if(!first)continue;
+              for(const tail of reversals(first,points,solver))routes.unshift(Object.freeze([...r,first,...tail]));
+            }
+          }
+          return Object.freeze({prior,from:prior.common,routes:Object.freeze(routes)});
+        }
+      }
+    }
+    // The latest two inferred turns can themselves be a mistaken
+    // exchange at an intermediate square. Do not skip a witnessed turn.
+    const a=moves.at(-2),b=moves.at(-1);
+    if(!a||!b||a.at!==b.at||a.origin!=="gap"||!b.step.capture||b.step.to!==a.step.to)return;
   }
 }

@@ -41,7 +41,14 @@ export function lagged(history:readonly View[],frame:Placement,at:number,solver:
     const delta=differences(previous,board);
     const opposite=delta.filter(n=>landing?previous[n]===tag&&board[n]===".":board[n]===tag);
     if(opposite.length!==1||delta.some(n=>landing?board[n]===tag:previous[n]===tag))continue;
-    if(i===history.length-1)continue;
+    if(i===history.length-1){
+      // Pair an adjacent lift and landing first. Only an unsettled
+      // source or a gap that may have misidentified a second piece
+      // of the same type justifies crossing a fresh movement.
+      const started=history[i-1]!;
+      if(landing?started.stage==="ready":started.lines.every(l=>l.plies.at(-1)?.origin!=="gap"))return;
+      continue;
+    }
     let base=i-1;
     while(base>=0&&history[base]!.stage!=="ready")base--;
     const anchor=history[base];

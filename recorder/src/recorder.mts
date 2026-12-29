@@ -5,6 +5,7 @@ import {invisibleReturn,lagged} from "./retiming.mts";
 import {followsCrossing,hidden,pastVictim,recapture,staleSource,transit,unseenTarget} from "./hidden.mts";
 import {continuationsAfterBreak,hiddenTurns} from "./recovery.mts";
 import {reconcile} from "./reconcile.mts";
+import {joined,returned} from "./deferred.mts";
 import {registration} from "./registration.mts";
 import {landed,localNoise,masks,passing} from "./disturbance.mts";
 import {answeredSlide,crossing,crossingCapture,handover,lateLanding,missedTarget,resumeSlide,sweptCapture,sameRay,trail} from "./drag.mts";
@@ -624,9 +625,10 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       const held=state.stage==="disturbed"&&previous!==anchor.board&&
         differences(anchor.board,previous).every(i=>side(anchor.board[i]!)!==anchor.turn&&side(previous[i]!)!==anchor.turn);
       const overshoot=pair&&delta.length===2&&last.step.before.board[last.step.from]!.toLowerCase()==="p"&&
-        frame[last.step.to]==="."&&!homePawn(last.step.before.board,last.step.from)&&
-        !last.step.capture&&Math.abs(last.step.to-last.step.from)===8&&
-        frame[2*last.step.to-last.step.from]===anchor.board[last.step.to];
+        frame[last.step.to]==="."&&!last.step.capture&&
+        (doubleAdvance(last.step)||!homePawn(last.step.before.board,last.step.from))&&
+        frame[last.step.to+Math.sign(last.step.to-last.step.from)*8]===anchor.board[last.step.to];
+      if(overshoot&&doubleAdvance(last.step))return hold("unmatched","The pawn slid beyond a double advance. Waiting for the release.");
       if((pair||held)&&!overshoot){
         const mid=pair?anchor.board:previous;
         const diff=differences(mid,frame);
@@ -911,6 +913,9 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       const to=arrivals[0]!,from=changes.find(i=>frame[i]===".")!;
       const pawn=anchor.board[from]!;
       if((pawn==="p"||pawn==="P")&&frame[to]===pawn&&anchor.board[to]==="."&&
+          to-from===(pawn==="P"?-24:24)&&homePawn(anchor.board,from))
+        return hold("unmatched","A pawn appeared three ranks ahead. Waiting for a correction or a missing reply.");
+      if((pawn==="p"||pawn==="P")&&frame[to]===pawn&&anchor.board[to]==="."&&
           to-from===(pawn==="P"?-16:16)&&!homePawn(anchor.board,from)){
         const last=active[0]!.plies.at(-1)?.step;
         const moves=side(pawn)===anchor.turn?solver.moves(anchor,from):
@@ -1072,7 +1077,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         if(depth===2&&answered){revisions.push(answered);shortest=1}
         for(const l of active){
           const repair=reconcile(l.plies,frame,protectedCount,solver,{...limits,nodes:remaining,plies:found.length?1:depth},
-            found.length?null:landing?.prefix.plies.length??null);
+            found.length?null:landing?.prefix.plies.length??null,evidence);
           remaining-=repair.visited;
           if(repair.limited)return hold("limit","Could not check every repair in time. Continue recording and review the gap.");
           for(const fix of repair.alternatives){
@@ -1705,7 +1710,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     recent=frozen([...recent.slice(-15),before]);
     if(before.stage==="ready"&&state.stage==="ready"&&state.lines.length===1)return result;
     if(state.stage==="takeback"&&returnTo&&state.possibleEnd.length===0){
-      const crossed=transit(recent,frame,at,solver,protectedCount);
+      const crossed=returned(recent,frame,solver,protectedCount)??transit(recent,frame,at,solver,protectedCount);
       // A late tag can reveal a legal reversal by both players. Other
       // routes may invent an extra stop for the same sliding piece.
       const returns=crossed?.routes.filter(route=>route.length===2&&crossed.from>=2&&route.every((m,i)=>{
@@ -1721,7 +1726,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       }
     }
     if(state.stage!=="takeback"&&state.stage!=="signal"&&!state.pendingCastle){
-      const crossed=transit(recent,frame,at,solver,protectedCount);
+      const crossed=transit(recent,frame,at,solver,protectedCount)??joined(recent,state,frame,solver,protectedCount,limits);
       if(crossed){
         const {prior,from,routes}=crossed;
         // A slide can bend around a corner over several turns. Keep

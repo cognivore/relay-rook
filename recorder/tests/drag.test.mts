@@ -776,3 +776,233 @@ test("The overshoot tag remains present through a rook capture, then clears befo
   show(59,"Qxc8");
   verify();
 });
+
+test("Overshooting c4 after two turns in one scan does not invent a bishop stop on e7",()=>{
+  const {show,verify}=game("rnbqkbnr/ppp2ppp/8/3p4/3P4/5N2/PPP2PPP/RNBQKB1R b KQkq - 0 4");
+  show(216,"",{f8:"."});
+  show(108,"Bd6",{c3:"P"});
+  show(108,"c4");
+  const excess=show(108,"",{c4:".",c5:"P"});
+  assert.deepEqual(moves(excess),["Bd6","c4"]);
+  show(108);
+  show(108,"dxc4");
+  show(540,"",{c4:"B",e2:"B"});
+  show(108,"Bxc4");
+  verify();
+});
+
+test("A home pawn crossing three ranks and coming back delivers check without an extra king trip",()=>{
+  const {show,verify}=game("2b1rr2/1p5Q/2p1q3/p1n3k1/2P1p3/1P2b3/P3P2P/5R1K w - - 0 39");
+  show(98,"",{h3:"P"});
+  const over=show(49,"",{h2:".",h5:"P"});
+  assert.equal(over.stage,"unmatched");
+  assert.equal(over.common,0);
+  show(49,"h4+");
+  show(98,"",{g5:"."});
+  show(49,"Kg4");
+  show(196,"",{h7:".",f7:"Q"});
+  show(49,"Qg7+");
+  verify();
+});
+
+test("A knight arriving after the rook rules out an apparent recapture on e7",()=>{
+  const {show,verify}=game("5r2/pr4kp/2qnppp1/2pN4/p1P5/2QP2P1/P3PP1P/1R3RK1 w - - 0 24");
+  show(300,"",{d5:".",e4:"N"});
+  show(261,"Nf4",{f4:"."});
+  show(261,"",{b7:".",f4:"."});
+  show(87,"Re7",{f4:"."});
+  assert.deepEqual(moves(show(48)),["Nf4","Re7"]);
+  show(300,"Rb2");
+  show(210,"g5");
+  verify();
+});
+
+test("The destination of a hidden exchange can change as the recapturing rook crosses f2",()=>{
+  const {show,verify}=game("r1q1r1k1/2p2p2/1p1p1np1/p2PPb1p/P1N2B1P/1PPn4/6BP/R2Q1RK1 b - - 4 31");
+  show(246,"Nxf4",{f4:"B"});
+  show(228,"",{f4:"B",f1:".",f2:"R"});
+  show(56,"",{f4:"B",f1:".",f3:"R"});
+  show(50,"",{f4:"B",f1:"."});
+  show(67,"Rxf4");
+  show(228,"dxe5");
+  verify();
+});
+
+test("An earlier knight lift can identify the moving knight when its twin is the next victim",()=>{
+  const {show,verify}=game("r1q2rk1/pb1n1pp1/1p2p2p/2bn4/7B/P1NBPN2/1PQ2PPP/R4RK1 b - - 3 13");
+  show(388,"",{d7:"."});
+  show(97,"N7f6",{d5:"."});
+  show(97,"Nxd5");
+  show(485,"",{d5:"."});
+  show(97,"Nxd5");
+  show(300,"Rac1");
+  verify();
+});
+
+test("A knight landing through h6's check line can separate a bishop capture and return",()=>{
+  const {show,verify}=game("4q2k/4np2/4p2p/3pP2P/3P4/4BN2/2Q2PK1/8 w - - 8 52");
+  show(107,"",{h6:".",e3:"."});
+  show(107,"Bxh6",{f5:"n"});
+  show(107,"Nf5",{g5:"B"});
+  show(107,"Bg5");
+  show(107,"Qg8");
+  show(320,"Qd2");
+  verify();
+});
+
+test("A frozen square mid-exchange does not justify an extra bishop move",()=>{
+  const {read,verify}=trial("r4rk1/ppq2pp1/2n1bn1p/3pp3/P3P3/BP3NP1/2P1QPBP/R2R2K1 w - - 2 16");
+  read("",{f8:"."});
+  for(const sq of ["b4","c5","d6"])read("",{f8:".",a3:".",[sq]:"B"});
+  read("",{a3:".",d6:"B",e7:"B",f8:"."});
+  read("Bxf8",{d6:"B"});
+  read("",{f8:".",d6:"B"});
+  for(const sq of ["b8","c8","d8","e8"])read("",{f8:".",a8:".",d6:"B",[sq]:"r"});
+  read("Rxf8");read("exd5");
+  verify();
+});
+
+test("Two delayed pawn changes around a bishop move outrank phantom knight trips",()=>{
+  const {show}=game("rnbqk2r/ppp2ppp/4pn2/3P4/1b1P4/2N5/PPQ1PPPP/R1B1KBNR b KQkq - 0 5");
+  show(182,"exd5",{d5:"P"});
+  show(91,"",{d5:"P",c1:".",d2:"B"});
+  show(91,"Bg5",{d5:"P"});
+  show(364,"",{h6:"p",d5:"P"});
+  show(32,"",{h6:"p"});
+  show(59,"h6",{h5:"p"});
+  const clean=show(91);
+  assert.deepEqual(clean.lines.map(l=>l.plies.map(p=>p.step.san)),[["exd5","Bg5","h6"],["h6","Bg5","exd5"]]);
+  show(273,"Bh4");
+  const v=show(400,"g5");
+  assert.equal(v.confirmed,0);
+  assert.deepEqual(moves(v),["exd5","Bg5","h6","Bh4","g5"]);
+});
+
+test("A pawn lifted before Nd5 can reappear as the next push registers",()=>{
+  const {show}=game("rnbqkb1r/pp1p1ppp/4pn2/2p5/4P3/2P2N2/PP1P1PPP/RNBQKB1R w KQkq - 1 4");
+  show(192,"e5",{e5:"."});
+  show(384,"Nd5",{e5:"."});
+  show(192,"",{e5:".",d4:"P"});
+  show(58,"",{d4:"P"});
+  show(38,"d4");
+  show(192,"cxd4");
+  const v=show(280,"cxd4");
+  assert.equal(v.confirmed,0);
+  assert.deepEqual(moves(v),["e5","Nd5","d4","cxd4","cxd4"]);
+});
+
+test("A knight and a bishop sharing a delayed tag can lead into both sides castling without invented captures",()=>{
+  const {show}=game("r2qk2r/pp1n1ppp/2pbp3/3p4/1PPPb3/P3PN1P/1B3PP1/R2QKB1R w KQkq - 0 11");
+  show(280,"",{f3:".",e2:"N"});
+  show(56,"Nd2",{e2:"N"});
+  show(336,"",{e2:"N",g6:"b"});
+  show(56,"Bg6",{e2:"N"});
+  show(224,"",{e2:"N",f1:"."});
+  show(77,"Be2");
+  show(147,"O-O");
+  const v=show(309,"O-O");
+  assert.equal(v.stage,"ready");
+  assert.equal(v.lines.length,2);
+  assert.deepEqual(moves(v),["Nd2","Bg6","Be2","O-O","O-O"]);
+});
+
+test("A queen and a rook echoing on adjacent squares do not split the queen's slide",()=>{
+  const {show,verify}=game("6k1/5pb1/1p2p2p/p2r4/P2NR2Q/2Pq1P2/1P4P1/7K b - - 2 36");
+  show(30,"",{c2:"q"});
+  show(60,"Qb1+",{c2:"q"});
+  show(90,"",{e3:"R"});
+  show(60,"",{e4:".",e3:"R"});
+  show(30,"",{e4:".",e3:"R",e2:"R"});
+  show(30,"",{e4:".",e2:"R"});
+  show(30,"Re1",{e2:"R"});
+  show(60);
+  show(420,"Qxb2");
+  verify();
+});
+
+test("A duplicate knight tag during a rook reversal preserves the round trip and the takeback",()=>{
+  const {show}=game("r3n1k1/3R1p1p/1p2p1p1/1N2b3/2P5/B5P1/P4P1P/6K1 b - - 1 26");
+  show(95,"Rc8");
+  show(190,"Na7",{a6:"N"});
+  show(95,"",{b8:"r"});
+  show(95,"Ra8",{b8:"r"});
+  show(95,"",{a6:"N"});
+  show(95,"Nb5",{a6:"N"});
+  assert.equal(show(95).possibleEnd.length,1);
+  show(95,"",{g7:"k"});
+  show(95,"Kg7");
+  const v=show(1500);
+  assert.deepEqual(v.lines.map(l=>l.plies.map(p=>p.step.san)),[["Rc8","Na7","Ra8","Nb5","Kg7"],["Kg7"]]);
+  assert.equal(v.confirmed,0);
+});
+
+test("A delayed exchange does not erase a witnessed round trip by two bishops",()=>{
+  const {show}=game("rR6/P7/1Bb2p2/4pk1p/5P1P/6K1/8/8 w - - 3 67");
+  show(93,"",{f4:"."});
+  show(93,"fxe5",{d6:"P"});
+  show(93,"fxe5",{f6:"p"});
+  show(93,"",{c5:"B",f6:"p"});
+  show(93,"",{c5:"B"});
+  show(93,"Bc5");
+  show(279,"",{d5:"b"});
+  show(93,"Bd5");
+  show(279,"Bb6");
+  show(279,"Bc6");
+  show(372,"Bf2");
+  const v=show(1500);
+  assert.deepEqual(v.lines.map(l=>l.plies.map(p=>p.step.san)),[
+    ["fxe5","fxe5","Bc5","Bd5","Bb6","Bc6","Bf2"],["fxe5","fxe5","Bf2"]]);
+  assert.equal(v.confirmed,2);
+});
+
+test("A rook tag beyond a crossing arrived before a capture on a different file",()=>{
+  const {show,verify}=game("6R1/6P1/8/2p1p1r1/8/1pk1K3/8/8 w - - 1 63");
+  for(const square of ["f8","e8","d8"])show(40,"",{g8:".",[square]:"R"});
+  show(30,"Rc8",{d8:"R"});
+  show(216,"",{g7:".",d8:"R"});
+  show(74,"",{g7:".",d8:"R",g5:".",g6:"r"});
+  show(45,"Rxg7",{d8:"R"});
+  show(85);
+  show(475,"Rxc5+");
+  verify();
+});
+
+test("A bishop continues past a three-turn gap while two more pieces move",()=>{
+  const {show,verify}=game("r1bq1rk1/ppp2ppp/2n1pn2/3p4/1bPP4/2N1PN2/PPQ2PPP/R1B1KB1R b KQ - 2 7");
+  show(430,"",{e8:"r"});
+  show(86,"Re8",{d2:"B"});
+  show(86,"Bd2",{c5:"b"});
+  show(86,"",{b4:".",d6:"b"});
+  show(86,"",{b4:".",d6:"b",e7:"b"});
+  show(86,"Bf8",{e7:"b"});
+  show(86,"",{a3:"P"});
+  show(86,"a3",{e5:"p"});
+  show(172,"e5");
+  show(344,"dxe5");
+  verify();
+});
+
+test("The queen's successive crossings reveal a rook captured beyond its last report",()=>{
+  const {read,verify}=trial("r3r1k1/5p1p/4b1p1/p7/2pQP3/1q3PP1/1P1R2BP/2R4K b - - 3 27");
+  read("",{a8:".",c8:"r"});
+  read("",{a8:"."});
+  for(const rank of [6,7])read("",{a8:".",d4:".",["d"+rank]:"Q"});
+  read("Rad8",{},true);
+  read("Qxd8");
+  read("Rxd8");
+  read("Rxd8+");
+  verify();
+});
+
+test("A removed pawn and a lingering queen tag do not split one rook capture into three turns",()=>{
+  const {show,verify}=game("4rbk1/1pp2ppp/8/rP3q2/p2Qb3/P3P1P1/1B3PBP/2RR2K1 w - - 7 27");
+  show(80,"",{e6:"q"});
+  show(400,"",{e6:"q",c7:".",c3:"R",c2:"R",c1:"."});
+  show(80,"",{e6:"q",c7:".",c4:"R",c1:"."});
+  show(80,"",{e6:"q",c7:".",c5:"R",c1:"."});
+  show(62,"",{c7:".",c5:"R",c1:"."});
+  show(18,"",{c7:".",c6:"R",c1:"."});
+  show(80,"Rxc7");
+  show(240,"Rxb5");
+  verify();
+});

@@ -1,3 +1,4 @@
+import {sameRay} from "./drag.mts";
 import {differences,type Placement} from "./board.mts";
 import type {Ply} from "./recorder.mts";
 import type {Engine,Route,SearchLimits} from "./search.mts";
@@ -11,7 +12,7 @@ const distance=(i:number,j:number)=>Math.max(Math.abs((i%8)-(j%8)),Math.abs((i>>
 // intermediate move must still be legal, with SAN and position rights recomputed.
 export function reconcile(
   plies:readonly Ply[],frame:Placement,locked:number,solver:Engine,capacity:SearchLimits,
-  unsettled:number|null=null
+  unsettled:number|null=null,points:readonly Placement[]=[]
 ):Repairs{
   const candidates:Repair[]=[];
   let visited=0,limited=false;
@@ -32,7 +33,12 @@ export function reconcile(
     for(const alt of solver.moves(old.before,old.from)){
       if(alt.uci===old.uci||alt.castle)continue;
       const offset=distance(alt.to,old.to),observed=frame[alt.to]===alt.after.board[alt.to];
-      if(offset>1)continue;
+      const sliding=i===plies.length-1&&observed&&!old.capture&&!alt.capture&&frame[old.to]==="."&&
+        plies[i]!.origin==="gap"&&"rbq".includes(end.board[old.to]!.toLowerCase())&&
+        sameRay(old,alt.to)&&Math.abs(alt.to-old.from)>Math.abs(old.to-old.from)&&
+        points.some(b=>b[old.to]==="."&&b[alt.to]===frame[alt.to]&&
+          differences(alt.after.board,b).every(n=>b[n]===frame[alt.to]&&sameRay(old,n)));
+      if(offset>1&&!sliding)continue;
       if(touched.has(alt.to)&&old.to!==alt.to)continue;
       if(old.promotion!==alt.promotion||old.capture!==alt.capture)continue;
       const path=[alt];
@@ -76,7 +82,7 @@ export function reconcile(
         if(!observed&&!route.some(m=>m.changed.includes(alt.to)))continue;
         if(route.length<shortest){candidates.length=0;shortest=route.length}
         if(candidates.length>=capacity.branches){limited=true;break outer}
-        candidates.push(Object.freeze({index:i,after:Object.freeze(path),extra:Object.freeze(route),distance:offset}));
+        candidates.push(Object.freeze({index:i,after:Object.freeze(path),extra:Object.freeze(route),distance:sliding?0:offset}));
       }
     }
   }

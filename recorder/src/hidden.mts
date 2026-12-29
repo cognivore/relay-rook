@@ -147,13 +147,18 @@ export function hidden(history:readonly View[],frame:Placement,at:number,solver:
       (j===via&&history.slice(i+1).some(v=>v.board![k]===frame[k])||
        j!==via&&Math.abs(k-m.from)<Math.abs(m.to-m.from)&&adjacent(j,k));
     if(p[m.to]!.toLowerCase()==="p"&&!inbound)continue;
+    // The first slider vanished one square short. Two successive
+    // crossings along the reply's ray can reveal a capture on k even
+    // when k never registered the victim.
+    const approach=via!==undefined&&lost&&adjacent(m.to,k)&&adjacent(via,k)&&!sameRay(m,via)&&
+      adjacent(2*via-k,via)&&history.slice(i+2,-1).some(v=>v.board![2*via-k]===frame[k]&&v.board![via]===".");
     if(via!==undefined){
       if(!lost||p[via]!=="."&&via!==j&&!duplicate)continue;
       // A moving reply may cross the same ray. Only treat an empty
       // target as hidden when the first piece crossed it unseen.
       if(p[k]==="."&&(Math.abs(k-m.from)>=Math.abs(m.to-m.from)||
         history.slice(0,i).some(v=>v.common===prior.common&&v.board![k]===p[m.to]))&&
-        !duplicate&&!inbound)continue;
+        !duplicate&&!inbound&&!approach)continue;
     }
     if(!lost&&(m.to!==k||p[j]!=="."||b[j]!==p[k]||p[k]!==last[k]))continue;
     if(lost&&history.slice(i+1).some(v=>{
@@ -167,7 +172,7 @@ export function hidden(history:readonly View[],frame:Placement,at:number,solver:
       if(!sameRay(m,alt.to))continue;
       const reply=solver.direct(alt.after,frame).find(r=>r.to===k&&r.capture===lost)??
         (alt.capture&&p[k]===last[k]?solver.overlap(alt.after,frame).find(r=>r.to===k&&r.capture):undefined);
-      if(reply&&(!inbound||sameRay(reply,via)))return Object.freeze({source,alt,reply,inbound});
+      if(reply&&(!inbound&&!approach||via!==undefined&&sameRay(reply,via)))return Object.freeze({source,alt,reply,inbound});
     }
   }
 }
