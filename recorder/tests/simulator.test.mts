@@ -41,6 +41,22 @@ test("The manufacturing consumer only gets a simulator with a bounded fixture in
   assert.ok(simulate("bishop").records.some(v=>v.changed&&v.moves.includes("Bc4")));
 });
 
+test("The simulated board marks a silent estimate. Even a legal choice can differ from the hidden game",()=>{
+  const run=simulate("unknown"),last=run.records.at(-1)!;
+  assert.equal(last.choice?.method,"Rook search");
+  assert.ok(Object.isFrozen(last.choice));
+  assert.equal(last.options[last.choice.index],"1. Nf3 e5 2. e4");
+  assert.equal(run.trueLine,"e4 e5 Nf3");
+  assert.equal(run.choiceMatches,false);
+  assert.equal(last.moves,"");
+  assert.equal(last.confirmed,0);
+  assert.ok(run.records.every(frame=>!frame.warn&&(!frame.choice||frame.result)));
+  assert.match(run.estimate,/Rook search chose Nf3\. Also possible e4/);
+  assert.doesNotMatch(run.confirmedPgn,/RookEngine|Nf3|e4/);
+  assert.equal(run.resolution,"ambiguous");
+  assert.ok(simulate("rights").records.every(x=>x.choice===null));
+});
+
 test("A change-only simulation signs on the timer, honours manual mode and never assigns blame",()=>{
   const fast=simulate("gesture",0,0,0,1000),long=simulate("gesture",0,0,0,5000);
   assert.ok(fast.records.some(r=>r.timer&&r.result==="1-0"));

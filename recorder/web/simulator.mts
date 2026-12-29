@@ -3,7 +3,8 @@ import {examples,lesson,type Example} from "../src/examples.mts";
 import {diagram,label} from "../src/diagram.mts";
 import {discrepancies} from "../src/disturbance.mts";
 import {current} from "../src/recorder.mts";
-import {notation} from "../src/score.mts";
+import {notation,rankable} from "../src/score.mts";
+import {portable} from "../src/ranking.mts";
 import {cells,position,squares} from "../src/board.mts";
 import {defaultHold,settings,validHold,type Sample} from "../src/trace.mts";
 import {laboratory} from "../src/lab.mts";
@@ -53,7 +54,9 @@ export function simulate(name:Example,period=0,place=0,clear=0,holdMs:number|nul
     const warn=blocked.tick(at,at)==="warn";
     if(!e.visible&&!signed&&!warn)return null;
     const v=s.game,plies=v.lines[0]!.plies;
-    const shown=s.decision?plies.slice(0,s.decision.through):plies;
+    const ranking=s.decision&&rankable(v,s.decision)?portable(v):undefined;
+    const choice=ranking?Object.freeze({index:v.lines.indexOf(ranking.line),method:ranking.method}):null;
+    const shown=ranking?.line.plies??(s.decision?plies.slice(0,s.decision.through):plies);
     const review=s.decision?(shown.at(-1)?.step.after??config.start):current(v);
     const predicted=review.board;
     const last=shown.at(-1)?.step;
@@ -71,7 +74,7 @@ export function simulate(name:Example,period=0,place=0,clear=0,holdMs:number|nul
       observed:diagram(signal,{compare:predicted}),expected:diagram(predicted,{compare:signal,step:last}),
       confirmed:s.decision?.through??v.confirmed,common:v.common,partial:s.signature?.incomplete??false,
       moves:notation(plies.slice(0,s.decision?.through??v.common)),options:Object.freeze(v.lines.map(l=>notation(l.plies))),
-      stage:v.stage,explanation,changed,
+      stage:v.stage,explanation,choice,changed,
       differences:Object.freeze(differences.map(d=>d.square+" · read "+label(d.reported)+", expected "+label(d.expected))),
       result:s.decision?.result??null,hold:s.signal?at-s.signal.since:null});
   };
@@ -100,10 +103,14 @@ export function simulate(name:Example,period=0,place=0,clear=0,holdMs:number|nul
   advance(Infinity);
   const simulated=lab.session(),final=simulated.view(),v=final.game;
   const match=v.common===demo.truth.length&&v.lines[0]!.plies.every((p,i)=>p.step.san===demo.truth[i]);
-  const fits=v.lines.some(l=>l.plies.length===demo.truth.length&&l.plies.every((p,i)=>p.step.san===demo.truth[i]));
+  // Consult the fixture only after the recorder and ranking have finished.
+  const played=(l:typeof v.lines[number])=>l.plies.length===demo.truth.length&&l.plies.every((p,i)=>p.step.san===demo.truth[i]);
+  const fits=v.lines.some(played);
+  const choice=records.at(-1)?.choice;
+  const choiceMatches=choice?played(v.lines[choice.index]!):null;
   const {stale,dropped,faults}=lab.counts();
   return Object.freeze({name,version,holdMs,profile,seed,latency,partial:final.signature?.incomplete??false,records:Object.freeze(records),
-    trueLine:demo.truth.join(" "),match,fits,stale,dropped,faults,cuts:final.cuts,rejected:final.rejected,format:final.format,
+    trueLine:demo.truth.join(" "),match,fits,choiceMatches,stale,dropped,faults,cuts:final.cuts,rejected:final.rejected,format:final.format,
     resolution:match?"exact":fits?"ambiguous":"incomplete",changes:v.changes,reports:final.reports,revised:v.revisions,
     pgn:simulated.pgn("live"),confirmedPgn:simulated.pgn(),estimate:simulated.pgn("estimate"),trace:lab.trace()});
 }
