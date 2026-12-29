@@ -1,7 +1,7 @@
 "use strict";
 
 // The private renderer stays outside Git and outside the page's JS world.
-const GM3_SHA256 = "385f27ad08f197a485b9463709c1edf70c794af53ca6fd8c54082a0a47c989ea";
+const GM3_SHA256 = "33363336497de3f9a104e13615c722bb01c3cb215208a7124b435272dd41bfe5";
 const GM3_FILE = "src/gm3.local.js";
 let checkedRenderer;
 
