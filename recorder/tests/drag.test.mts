@@ -212,3 +212,50 @@ test("A bishop picked up and placed again cannot reuse the other bishop's captur
   assert.equal(v.stage,"ready");
   assert.deepEqual(score("live"),g.history());
 });
+
+test("Heartbeats during a slow, unbroken slide cannot confirm the squares along an open file",()=>{
+  const {show,verify}=game(rook);
+  for(const sq of ["a2","a3","a4"]){
+    const board={a1:".",[sq]:"R"};
+    show(50,"",board);
+    const pause=show(850,"",board);
+    assert.equal(pause.confirmed,0);
+    assert.deepEqual(moves(pause),["R"+sq]);
+  }
+  show(50,"Ra5");
+  assert.deepEqual(moves(show(120,"h5")),["Ra5","h5"]);
+  show(25,"Rxh5+");verify();
+});
+
+test("A quiet rook landing on an open ray settles after one second or the opponent’s reply",()=>{
+  for(const reply of [true,false]){
+    const {show,verify}=game(rook);
+    show(20,"Ra2");
+    assert.equal(show(80).confirmed,0);
+    if(reply){
+      assert.equal(show(40,"h5").confirmed,1);
+    }else{
+      assert.equal(show(919).confirmed,0);
+      assert.equal(show(1).confirmed,1);
+    }
+    verify();
+  }
+});
+
+test("The last legal pawn square can be an overshoot even when the nearer sensor never lit up",()=>{
+  for(const via of [true,false]){
+    const {show,verify}=game();
+    const lifted={b2:"."};
+    if(via)show(30,"",{...lifted,b3:"P"});
+    show(20,"",lifted);
+    const tooFar={...lifted,b4:"P"};
+    show(50,"",tooFar);
+    const duplicate=show(5,"",tooFar);
+    assert.deepEqual(moves(duplicate),["b4"]);
+    assert.equal(duplicate.confirmed,0);
+    show(40,"",lifted);
+    show(26,"b3");
+    show(60,"Nf6");
+    verify();
+  }
+});

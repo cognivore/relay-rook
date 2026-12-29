@@ -1,5 +1,4 @@
 import {differences,side,type Placement,type Position,type Step} from "./board.mts";
-import {passing} from "./disturbance.mts";
 import type {Ply} from "./recorder.mts";
 import type {Engine} from "./search.mts";
 
@@ -14,9 +13,17 @@ const slider=(m:Step)=>!m.capture&&"rbq".includes(m.before.board[m.from]!.toLowe
 // square, but let the next move or a longer pause settle the confirmation.
 export function crossing(ply:Ply,previous:Placement,at:number,solver:Engine){
   const {step:m}=ply;
-  return at-ply.at<500&&(ply.origin==="seen"||ply.origin==="corrected")&&previous!==m.after.board&&
-    !m.capture&&"rbqp".includes(m.before.board[m.from]!.toLowerCase())&&
-    passing(m.before,m.after.board,solver).length>0;
+  const elapsed=at-ply.at;
+  if(elapsed>=1000||m.capture||previous===m.after.board||
+      !(ply.origin==="seen"||ply.origin==="corrected"||ply.origin==="gap")||
+      !"rbqp".includes(m.before.board[m.from]!.toLowerCase()))return false;
+  // A piece can come back from the very end of a legal ray. The
+  // penultimate square is still a candidate even on a double pawn move.
+  const inFlight=ply.origin==="corrected"||previous[m.from]==="."||previous[m.to]===m.after.board[m.to];
+  if(!inFlight&&ply.origin==="gap")return false;
+  const alternatives=solver.moves(m.before,m.from).filter(s=>s.to!==m.to&&sameRay(m,s.to)&&
+    (inFlight||Math.abs(s.to-m.from)>Math.abs(m.to-m.from)));
+  return alternatives.length>0&&(elapsed<500||ply.origin==="corrected"||alternatives.length>1);
 }
 
 // A tag can reappear after the opponent has played. Its return can be
