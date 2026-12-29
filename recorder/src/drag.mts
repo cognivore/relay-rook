@@ -1,0 +1,126 @@
+import {differences,side,type Placement,type Position,type Step} from "./board.mts";
+import {passing} from "./disturbance.mts";
+import type {Ply} from "./recorder.mts";
+import type {Engine,Route} from "./search.mts";
+
+function sameRay(m:Step,to:number){
+  const dx=m.to%8-m.from%8,dy=(m.to>>3)-(m.from>>3);
+  const x=to%8-m.from%8,y=(to>>3)-(m.from>>3);
+  return dx*y===dy*x&&dx*x+dy*y>0;
+}
+const slider=(m:Step)=>!m.capture&&"rbq".includes(m.before.board[m.from]!.toLowerCase());
+
+// Repeated samples at a crossing do not establish a release. Keep the live
+// square, but let the next move or a longer pause settle the confirmation.
+export function crossing(ply:Ply,previous:Placement,at:number,solver:Engine){
+  const {step:m}=ply;
+  const adjacent=Math.max(Math.abs(m.to%8-m.from%8),Math.abs((m.to>>3)-(m.from>>3)))===1;
+  return at-ply.at<500&&(ply.origin==="seen"&&(adjacent||m.before.board===previous||previous[m.to]===m.after.board[m.to])||ply.origin==="corrected")&&
+    !m.capture&&"rbqp".includes(m.before.board[m.from]!.toLowerCase())&&
+    passing(m.before,m.after.board,solver).length>0;
+}
+
+// A tag can reappear after the opponent has played. Its return can be
+// either a fresh move or the end of the original overshoot. Recompute
+// both plies to verify the reply, including check and castling rights.
+export function lateLanding(first:Ply,reply:Ply,now:Step,solver:Engine):Route|undefined{
+  const m=first.step;
+  if(first.origin!=="corrected"||reply.origin!=="disturbed"||!slider(m)||now.capture||now.from!==m.to||!sameRay(m,now.to))return;
+  const landing=solver.moves(m.before,m.from).find(s=>s.to===now.to&&!s.capture);
+  if(!landing)return;
+  const replay=solver.direct(landing.after,now.after.board).find(s=>s.uci===reply.step.uci);
+  if(replay)return Object.freeze([landing,replay]);
+}
+
+export function resumeSlide(m:Step,frame:Placement,solver:Engine){
+  if(!slider(m)||frame[m.to]!==".")return;
+  return solver.direct(m.before,frame).find(alt=>!alt.capture&&alt.from===m.from&&sameRay(m,alt.to));
+}
+
+// A stale crossing and the real landing may be visible together until the
+// next capture. Retry witnessed squares on the same ray. Two successive
+// vacancies can also hide the landing itself. Replay the other move and
+// require the missing tag to arrive exactly under the slider.
+type Exchange=readonly [Step,Step,Step];
+export function sweptCapture(prior:Ply,reply:Step|undefined,frame:Placement,seen:readonly Placement[],solver:Engine):readonly Exchange[]|"moving"{
+  const m=prior.step;
+  const routes:Exchange[]=[];
+  if(!slider(m)||frame[m.to]!==".")return Object.freeze(routes);
+  const tag=m.before.board[m.from]!;
+  const changes=differences(m.before.board,frame);
+  const from=changes.find(i=>frame[i]==="."&&side(m.before.board[i]!)===m.after.turn);
+  const to=changes.find(i=>frame[i]===tag);
+  if(changes.length!==3||from===undefined||to===undefined||frame[m.from]!==".")return Object.freeze(routes);
+  const held=!reply&&prior.origin==="corrected"&&seen.some(b=>b[m.to]==="."&&b[from]===m.before.board[from])&&
+    seen.some(b=>b[m.to]==="."&&b[from]===".");
+  for(const alt of solver.moves(m.before,m.from)){
+    if(alt.to===m.to||alt.capture||!sameRay(m,alt.to)||!held&&!seen.some(b=>b[alt.to]===tag&&b[m.from]==="."))continue;
+    for(const target of solver.moves(alt.after,from)){
+      if(target.capture||target.promotion||target.castle||reply&&target.uci!==reply.uci)continue;
+      if(target.to!==to&&!reply&&!seen.some(b=>b[from]==="."&&b[target.to]===target.after.board[target.to]))continue;
+      if(crossingCapture(target.after,frame,solver,alt.to))return "moving";
+      const capture=solver.direct(target.after,frame).find(s=>s.capture&&s.from===alt.to&&s.to===target.to);
+      if(capture)routes.push(Object.freeze([alt,target,capture]));
+    }
+  }
+  return Object.freeze(routes);
+}
+
+// A fast set-down sensor and a slow release sensor can paint a whole row
+// of rooks. Require an actual surplus of matching tags on consecutive cells.
+// A second, stationary rook on the same file is not part of this evidence.
+export function trail(board:Placement,frame:Placement,diff:readonly number[]){
+  if(diff.length<2||diff.length>9)return false;
+  const added=diff.filter(i=>frame[i]!==".");
+  if(added.length<2)return false;
+  const first=added[0]!,tag=frame[first]!;
+  if(!"rbqp".includes(tag.toLowerCase())||added.some(i=>frame[i]!==tag))return false;
+  const removed=diff.filter(i=>board[i]===tag);
+  if(removed.length>1||diff.length>added.length+removed.length+1)return false;
+  const dx=added[1]!%8-first%8,dy=(added[1]!>>3)-(first>>3);
+  if(Math.abs(dx)>1||Math.abs(dy)>1||!added.every((sq,i)=>sq%8===first%8+i*dx&&(sq>>3)===(first>>3)+i*dy))return false;
+  const aligned=(i:number)=>(i%8-first%8)*dy===((i>>3)-(first>>3))*dx;
+  if(removed.length)return aligned(removed[0]!);
+  for(let i=0;i<64;i++)if(board[i]===tag&&aligned(i))return true;
+  return false;
+}
+
+// The victim may be taken off first. Only explain the three changed cells
+// when a legal capture from the original position accounts for both empty
+// squares and the tag is on its ray, including one square of overshoot.
+export function crossingCapture(p:Position,frame:Placement,solver:Engine,origin?:number):Step|undefined{
+  const diff=differences(p.board,frame);
+  if(diff.length!==3)return;
+  const from=diff.find(i=>side(p.board[i]!)===p.turn&&frame[i]===".");
+  const via=diff.find(i=>p.board[i]===".");
+  const target=diff.find(i=>i!==from&&frame[i]===".");
+  if(from===undefined||via===undefined||target===undefined||origin!==undefined&&origin!==from||
+    p.board[from]!==frame[via]||!"rbq".includes(p.board[from]!.toLowerCase()))return;
+  const dx=target%8-from%8,dy=(target>>3)-(from>>3);
+  const x=via%8-from%8,y=(via>>3)-(from>>3);
+  if(x*dy!==y*dx||x*dx+y*dy<=0||Math.max(Math.abs(x),Math.abs(y))>Math.max(Math.abs(dx),Math.abs(dy))+1)return;
+  return solver.moves(p,from).find(m=>m.to===target&&m.capture);
+}
+
+// A slow scan may miss the landing of the piece now being captured.
+// Reopen one observed lift, and only while its opponent is on the way
+// to a legal capture. The complete two-ply board takes priority.
+export function missedTarget(p:Position,frame:Placement,previous:Placement,solver:Engine){
+  const diff=differences(p.board,frame);
+  if(diff.length!==3)return false;
+  const from=diff.find(i=>side(p.board[i]!)===p.turn&&previous[i]==="."&&frame[i]===".");
+  if(from===undefined||!diff.some(i=>side(frame[i]!)!==p.turn&&"rbq".includes(frame[i]!.toLowerCase())))return false;
+  return solver.moves(p,from).some(m=>!m.capture&&crossingCapture(m.after,frame,solver));
+}
+
+// Re-evaluate the same piece from its original square. A staggered scan
+// may see either end of the reply first. Require a legal partial reply.
+export function handover(m:Step,frame:Placement,solver:Engine):Step|undefined{
+  if(m.capture||m.castle||frame[m.to]!=="."||!"rbqp".includes(m.before.board[m.from]!.toLowerCase()))return;
+  return solver.moves(m.before,m.from).find(alt=>{
+    if(alt.to===m.to||!alt.changed.every(i=>frame[i]===alt.after.board[i]))return false;
+    const extra=differences(alt.after.board,frame);
+    return extra.length===1&&extra.every(i=>side(frame[i]==="."?alt.after.board[i]!:frame[i]!)===alt.after.turn)&&
+      solver.partial(alt.after,frame).length>0;
+  });
+}

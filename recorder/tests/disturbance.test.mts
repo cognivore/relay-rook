@@ -69,8 +69,25 @@ test("A bumped piece and a genuine move by the same player can arrive in either 
   }
 });
 test("An ordinary legal return after a slide must not erase the outward move",()=>{
-  const {read,verify}=trial("4k3/8/8/8/8/8/8/4K2R w - - 0 1");
-  read("",{h1:".",g1:"R"});read("Rf1");read("Kd7");read("Rg1");verify();
+  for(const reply of [false,true]){
+    const {s,read,verify,score}=trial("4k3/8/8/8/8/8/8/4K2R w - - 0 1");
+    read("",{h1:".",g1:"R"});read("Rf1");read("Kd7");
+    const back=read("Rg1");
+    assert.deepEqual(score("live"),["Rf1","Kd7","Rg1"]);
+    read();
+    assert.deepEqual(score("live"),["Rf1","Kd7","Rg1"]);
+    assert.deepEqual(score(),["Rf1","Kd7"]);
+    if(reply){
+      read("Kc6");
+      assert.deepEqual(score(),["Rf1","Kd7","Rg1"]);
+    }else{
+      take(s.observe(back.board!,back.at+499));
+      assert.deepEqual(score(),["Rf1","Kd7"]);
+      take(s.observe(back.board!,back.at+500));
+      assert.deepEqual(score(),["Rf1","Kd7","Rg1"]);
+    }
+    verify();
+  }
 });
 
 test("A rook nudged back along its own path doesn't overwrite a corroborated score",()=>{

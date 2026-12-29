@@ -1,0 +1,137 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {Chess} from "chess.js";
+import {initial,placement,position} from "../src/board.mts";
+import {recorder,type View} from "../src/recorder.mts";
+import {pgn} from "../src/score.mts";
+import {shift,take} from "./trial.mts";
+
+const rook="7k/7p/8/8/8/8/8/R5K1 w - - 0 1";
+const moves=(v:View)=>v.lines[0]!.plies.map(p=>p.step.san);
+function game(fen=initial){
+  const g=new Chess(fen),s=recorder(take(position(fen)));
+  function show(ms:number,move="",patch:Readonly<Record<string,string>>={}){
+    if(move)g.move(move);
+    const frame=shift(take(placement(g.fen().split(" ")[0])),patch);
+    const v=take(s.observe(frame,s.view().at+ms));
+    assert.equal(v.board,frame);
+    assert.deepEqual(moves(v).slice(0,v.confirmed),g.history().slice(0,v.confirmed),"A crossing square entered the confirmed score.");
+    return v;
+  }
+  function verify(){
+    const v=show(1500),exported=new Chess();
+    exported.loadPgn(pgn(v));
+    assert.equal(v.lines.length,1);
+    assert.deepEqual(moves(v),g.history());
+    assert.deepEqual(exported.history(),g.history());
+  }
+  show(0);
+  return {show,verify};
+}
+
+test("An overshooting rook comes back as Black lifts a pawn. The sliding capture has no extra king moves",()=>{
+  for(const pace of [5,38,120,300]){
+    const {show,verify}=game(rook);
+    for(const sq of ["a2","a3","a4","a5","a6"]){
+      const slide={a1:".",[sq]:"R"};
+      const v=show(pace,"",slide);
+      assert.deepEqual(moves(v),["R"+sq]);
+      if(pace>5)show(12,"",slide);
+    }
+    const fixed=show(pace,"Ra5",{h7:"."});
+    assert.deepEqual(moves(fixed),["Ra5"]);
+    assert.equal(fixed.stage,"moving");
+    assert.deepEqual(moves(show(20,"h5")),["Ra5","h5"]);
+    show(20,"",{h5:"."});
+    for(const sq of ["b5","c5","d5","e5","f5","g5"]){
+      const v=show(pace,"",{h5:".",a5:".",[sq]:"R"});
+      assert.equal(v.stage,"moving");
+      assert.deepEqual(moves(v),["Ra5","h5"]);
+    }
+    assert.deepEqual(moves(show(16,"Rxh5+")),["Ra5","h5","Rxh5+"]);
+    verify();
+  }
+});
+
+test("A pawn can cross e3, briefly overshoot to e5 and come back without a lift",()=>{
+  const {show,verify}=game();
+  const via={e2:".",e3:"P"};
+  assert.deepEqual(moves(show(120,"",via)),["e3"]);
+  show(210,"",via);
+  show(80,"",{e2:".",e4:"P"});
+  show(90,"",{e2:".",e5:"P"});
+  show(30,"e4",{b8:"."});
+  show(30,"Nc6");
+  verify();
+});
+
+test("A diagonal capture can start before the victim leaves its square, then run one square past it",()=>{
+  const {show,verify}=game("7k/8/8/8/5p2/8/8/K1B5 w - - 0 1");
+  show(70,"",{c1:".",d2:"B"});
+  show(80,"",{c1:".",e3:"B",f4:"."});
+  show(70,"",{c1:".",g5:"B",f4:"."});
+  show(100,"Bxf4");
+  show(50,"Kg7");
+  verify();
+});
+
+test("A pawn lifted in line with a genuine rook move can land on its own turn",()=>{
+  const {show,verify}=game("7k/8/8/R6p/8/8/8/6K1 w - - 0 1");
+  show(75,"Rb5",{h5:"."});
+  show(40,"h4");
+  show(65,"Rb7");
+  verify();
+});
+
+test("Crossing the overshoot square again during a later capture does not rewrite the first landing",()=>{
+  const {show,verify}=game("3r3k/8/8/8/8/8/7P/3Q2K1 b - - 0 1");
+  for(const sq of ["d7","d6","d5","d4"])show(30,"",{d8:".",[sq]:"r"});
+  show(21,"Rd5");show(70,"h3");show(70,"",{d1:"."});
+  for(const sq of ["d4","d3","d2"]){
+    const v=show(20,"",{d5:".",d1:".",[sq]:"r"});
+    assert.deepEqual(moves(v),["Rd5","h3"]);
+  }
+  show(20,"Rxd1+");verify();
+});
+
+test("A sensor stuck on the crossing square can outlast a reply and the start of a capture",()=>{
+  const {show,verify}=game(rook);
+  show(100,"",{a1:".",a2:"R"});show(100,"",{a1:".",a3:"R"});
+  show(20,"",{a1:".",a3:"R",a5:"R"});
+  show(55,"Ra5",{h7:".",a3:"R"});
+  show(70,"h5",{h5:".",a3:"R"});
+  show(30,"",{h5:".",a3:"R",a5:"."});
+  show(40,"",{h5:".",a5:"."});
+  show(70,"Rxh5+");verify();
+});
+
+test("A later move can settle whether a reappearing rook was a new move or an adjusted landing",()=>{
+  const {show,verify}=game(rook);
+  show(100,"",{a1:".",a4:"R"});show(100,"",{a1:".",a6:"R"});
+  show(70,"Ra5",{a5:".",h7:"."});
+  show(50,"h5",{a5:"."});
+  const v=show(60);
+  assert.deepEqual(v.lines.map(l=>l.plies.map(p=>p.step.san)),[["Ra5","h5"],["Ra6","h5","Ra5"]]);
+  assert.equal(v.confirmed,0);
+  show(80,"Rxh5+");verify();
+});
+
+test("A fully hidden landing and a pair of extra turns stay separate despite an identical capture",()=>{
+  const {show}=game(rook);
+  show(90,"",{a1:".",a2:"R"});show(80,"",{a1:".",a3:"R"});
+  show(30,"",{a1:"."});
+  show(70,"Ra5",{a5:".",h7:"."});
+  show(80,"h5",{a5:".",h5:"."});
+  const v=show(100,"Rxh5+");
+  assert.deepEqual(moves(v),["Ra5","h5","Rxh5+"]);
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")==="Ra3 h6 Ra5 h5 Rxh5+"));
+  assert.equal(v.common,0);
+  assert.equal(show(650).confirmed,0);
+});
+
+test("Two reports in the same burst cannot confirm a crossing after an apparent lift",()=>{
+  const {show,verify}=game(rook);
+  show(120,"",{a1:".",a2:"R"});show(120,"",{a1:".",a3:"R"});
+  show(0,"",{a1:"."});show(0,"",{a1:".",a3:"R"});show(0,"",{a1:".",a3:"R"});
+  show(40,"Ra5");show(90,"h5");verify();
+});
