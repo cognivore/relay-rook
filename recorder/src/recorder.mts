@@ -6,6 +6,7 @@ import {followsCrossing,hidden,pastVictim,recapture,staleSource,transit,unseenTa
 import {continuationsAfterBreak,hiddenTurns} from "./recovery.mts";
 import {reconcile} from "./reconcile.mts";
 import {excursion,joined,returned} from "./deferred.mts";
+import {witnessed} from "./witnessed.mts";
 import {registration,twoSlides} from "./registration.mts";
 import {landed,localNoise,masks,passing} from "./disturbance.mts";
 import {answeredSlide,crossing,crossingCapture,delayedCapture,frozenOvershoot,handover,lateLanding,missedTarget,passingStop,resumeSlide,sweptCapture,sameRay,trail} from "./drag.mts";
@@ -1965,6 +1966,22 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
   function checked(frame:Placement,at:number):Parsed<View>{
     const previous=state;
     const result=observed(frame,at);
+    if(!restore&&!policy&&result.kind==="ok"&&previous.board!==frame&&!state.pendingCastle&&
+       !state.possibleEnd.length&&!recovery&&!landing&&!unresolved&&state.reviewFrom===null&&
+       ["disturbed","limit","unmatched","moving"].includes(state.stage)){
+      const fit=witnessed(recent,frame,at,solver,limits);
+      const last=fit?.anchor.lines[0]!.plies.at(-1)?.step;
+      // A stationary knock can itself look like a legal turn. Do not
+      // reinstall that guess after the live line has already revised it.
+      if(fit&&fit.anchor.common>=protectedCount&&(!last||frame[last.to]!==last.after.board[last.to]||
+        commonPrefix([state.lines[0]!,fit.anchor.lines[0]!])>=fit.anchor.common)){
+        const options=fit.anchor.lines.flatMap(l=>fit.routes.map(r=>extend(l,r,at,"gap")));
+        if(options.every(l=>l.plies.length<=maximumPlies)){
+          recent=frozen([]);delayed=undefined;shadows=frozen([]);beforeSignal=null;
+          return ok(seen(frozen(options),at,"gap"));
+        }
+      }
+    }
     if(result.kind!=="ok"||previous.board===frame||restore||policy||state.stage!=="ready"||
        previous.stage==="reconnect"||state.lines.length!==1||state.pendingCastle||
        state.reviewFrom!==null||state.possibleEnd.length||recovery||landing)return result;
@@ -1980,8 +1997,8 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       const unit=m.before.turn==="w"?-8:8;
       if((m.from>>3)!==(m.before.turn==="w"?6:1)||reply.step.to!==m.from+unit)continue;
       const long=doubleAdvance(m);
-      if(long?!(sensors.possiblePawnReturn(pawn,at)||reply.origin==="gap"):
-        !sensors.pawnContact(pawn,at,m.from+2*unit)&&!sensors.pawnContact(pawn,at,m.from+3*unit))continue;
+      if(long?!(sensors.possiblePawnReturn(pawn,reply.step,at)||reply.origin==="gap"):
+        !sensors.pawnContact(pawn,reply.step,at,m.from+2*unit)&&!sensors.pawnContact(pawn,reply.step,at,m.from+3*unit))continue;
       const other=solver.moves(m.before,m.from).find(p=>p.to===m.from+unit*(long?1:2));
       const take=other&&solver.direct(other.after,reply.step.after.board).find(p=>p.uci===reply.step.uci);
       if(!other||!take||take.after.fen!==reply.step.after.fen)continue;
@@ -1996,6 +2013,15 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         const start=back.prior.lines[0]!;
         return ok(seen(frozen([...back.routes.map(r=>extend(start,r,at,"gap")),match]),at,"corrected"));
       }
+    }
+    // The opening move of a round trip can be inferred with the
+    // preceding exchange. Its first position was never read on its
+    // own, so a return to it can also be a physical rollback.
+    const n=match.plies.length-4;
+    if(n>=protectedCount&&n>0){
+      const first=match.plies[n]!;
+      if(first.origin==="gap"&&first.at===match.plies[n-1]!.at&&first.step.before.board===frame)
+        return ok(seen(frozen([match,line(match.plies.slice(0,n),match.penalty)]),at,"corrected"));
     }
     const swap=sensors.knights(match.plies,at,protectedCount);
     if(swap){

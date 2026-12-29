@@ -1053,3 +1053,88 @@ test("A bishop can leave its first stop to recapture before the pawn registers",
   show("b3");
   finish(0);
 });
+
+test("A fresh short landing after a full overshoot still resolves a direct capture",()=>{
+  const {show,finish}=moving("6k1/5pp1/p1pNp2p/P1rqP2P/5Q2/6P1/5P1K/8 b - - 4 38");
+  show("f6");
+  show("",{f5:"p",f6:"."});
+  show();
+  show("",{f6:"."});
+  show("exf6");
+  show("Qxh5+");
+  finish();
+});
+
+test("A pawn appearing later on the same file is not the pawn that was just captured",()=>{
+  const {show,finish}=moving("rn1qkb1r/1b3ppp/p3pn2/1p6/P1pP4/4PN2/1P2BPPP/RNBQ1RK1 w kq - 2 10");
+  show("b3");
+  show("",{b3:"."});
+  show("cxb3");
+  show("",{b5:"."});
+  show("axb5");
+  show("Be7");
+  finish();
+});
+
+test("A late scan of a rook checking and returning while the king moves",()=>{
+  const {show,finish}=moving("4b1kb/2n4p/2pp1npB/6N1/2PP4/1q3NPP/r2Q1P1K/4RB2 w - - 0 27");
+  show("Qf4");
+  show("",{f2:"."});
+  show("",{f2:".",a2:".",b2:"r",c2:"r"});
+  show("",{f2:".",a2:".",c2:"r",d2:"r"});
+  show("Rxf2+",{d2:"r",e2:"r"});
+  show("",{d2:"r"});
+  show("Kg1",{d2:"r",h2:"K"});
+  show("",{d2:"r"});
+  show("",{d2:"r",e2:"r"});
+  show("",{c2:"r",d2:"r",f2:"."});
+  show("",{b2:"r",c2:"r",f2:"."});
+  show("Ra2");
+  show("Qxd6");
+  finish();
+});
+
+test("Both queens can disappear from a disputed crossing before the recapture arrives",()=>{
+  const {show,finish}=moving("2r2rk1/pb1n1ppp/1p2p3/8/P2P1q2/2PB1N1P/4QPP1/R3R1K1 w - - 0 17");
+  show("Qe3");
+  show("",{e3:".",e4:"Q"});
+  show("",{e4:"Q"});
+  show("",{e3:"."});
+  show("Qxe3",{f4:"q"});
+  show("",{e3:"."});
+  show("",{e3:".",e2:"R"});
+  show("",{e3:".",e1:"."});
+  show("Rxe3",{e4:"R"});
+  show();
+  show("Nf6");
+  finish();
+});
+
+test("A clearing scan preserves exd4 and e5 through three more captures",()=>{
+  const {show,finish}=moving("r2q1rk1/pb1n1ppp/2pb1n2/1p2p1B1/3PP3/2NB1N2/PPQ2PPP/R4RK1 b - - 1 12");
+  show("",{e5:"."});
+  show("exd4",{e5:"P"});
+  show("e5");
+  show("",{e5:"."});
+  show("Nxe5");
+  show("Nxe5",{f3:"N"});
+  show();
+  show("Bxe5");
+  show("f4");
+  finish();
+});
+
+test("A displaced pawn held through a rook transfer still belongs to its home square",()=>{
+  const {show,finish}=moving("4rbn1/8/nkpp2p1/1p3P2/3K4/7N/P1P5/R4R2 w - - 0 25");
+  const bumped={d6:".",d5:"p"};
+  show("fxg6");
+  show("",bumped);
+  show("Re7",bumped);
+  show("c4",bumped);
+  show("Re2",bumped);
+  show("cxb5",bumped);
+  show("",{...bumped,e2:"."});
+  show("Rxa2");
+  show("Kc3");
+  finish();
+});

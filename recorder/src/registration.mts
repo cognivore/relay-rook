@@ -54,21 +54,25 @@ export function registration(solver:Engine){
         solver.moves(m.before,m.from).some(s=>s.to===i&&!s.capture)))
       contact=Object.freeze({move:m,index:plies.length-1,at});
   }
-  function pawnContact(pawn:Ply,at:number,square:number){
+  function pawnContact(pawn:Ply,reply:Step,at:number,square:number){
     const m=pawn.step,tag=m.before.board[m.from];
+    if(m.before.board[square]===tag)return false;
     for(let j=points.length-1;j>=0;j--){
-      const p=points[j]!;
+      const p=points[j]!,prior=points[j-1]?.board;
       if(at-p.at>1100||p.board[m.from]===tag)return false;
-      if(p.board[square]===tag)return true;
+      if(p.board[square]===tag&&p.board[reply.from]===reply.before.board[reply.from])return true;
+      // A fresh arrival at the nearer stop after the far square
+      // clears explains the overshoot. A continuously lit tag does not.
+      if(p.board[m.to]===tag&&prior?.[m.to]==="."&&prior[m.from]===".")return false;
     }
     return false;
   }
-  function possiblePawnReturn(pawn:Ply,at:number){
+  function possiblePawnReturn(pawn:Ply,reply:Step,at:number){
     // A duplicate along the outward path is routine. Suspect a
     // return only if the crossing lit again or the full advance
     // disappeared as quickly as its preceding contact cleared.
     const move=pawn.step;
-    if(pawn.origin==="disturbed"&&pawnContact(pawn,at,(move.from+move.to)/2))return true;
+    if(pawn.origin==="disturbed"&&pawnContact(pawn,reply,at,(move.from+move.to)/2))return true;
     return contact!==undefined&&at-contact.at<=1100&&contact.move.from===move.from&&
       contact.move.before.fen===move.before.fen&&
       (contact.move.to===move.to||vacantSince[move.to]!-pawn.at<=pawn.at-contact.at);
