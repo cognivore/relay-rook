@@ -38,9 +38,15 @@ export function sampleOf(level:string){
   const group=Number(selected[1]),sample=Number(selected[2]??1);
   return Object.freeze({group,sample,from:(sample-1)*count,until:sample*count});
 }
+export function ratingSource(level:string,split?:string){
+  const {part,parts}=partitionOf(split),{group,sample,from}=sampleOf(level);
+  const {digest}=sample<=3?original:extended;
+  return Object.freeze({group,sample,from,band:bands[group]!,part,parts,digest,count});
+}
 export async function rated(level:string,split:string|undefined,focus?:number){
-  const {part,parts}=partitionOf(split),{group,sample,from,until}=sampleOf(level);
-  const {file,mib,digest}=sample<=3?original:extended;
+  const source=ratingSource(level,split);
+  const {part,parts,group,sample,from,digest}=source,until=from+count;
+  const {file,mib}=sample<=3?original:extended;
   const hash=createHash("sha256");
   const games:Match[]=[];
   const decoder=new TextDecoder("utf-8",{fatal:true});
@@ -65,6 +71,5 @@ export async function rated(level:string,split:string|undefined,focus?:number){
   if(actual!==digest)throw new Error("The "+mib+" MiB December 2025 PGN prefix in "+file+" must match "+digest+". Got "+actual+". No games selected.");
   if(seen!==until)throw new Error("Sample "+sample+" requires "+until+" complete same-band blitz games. Found "+seen+". Discard this batch.");
   if(!games.length)throw new Error("The requested game is outside the selected 1,024-game group or partition.");
-  const source=Object.freeze({group,sample,from,band:bands[group]!,part,parts,digest,count});
   return Object.freeze({source,games:Object.freeze(games)});
 }
