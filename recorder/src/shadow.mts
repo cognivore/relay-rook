@@ -5,7 +5,7 @@ import type {Ply} from "./recorder.mts";
 // Two neighbouring cells may report a perfectly legal move when someone touches the
 // previous piece. Carry the literal reading and a separate, reversible displacement.
 export type Shadow=Readonly<{
-  since:number;from:number;to:number;tag:string;baseline:number;position:Position;plies:readonly Ply[];
+  since:number;from:number;to:number|null;tag:string;baseline:number;position:Position;plies:readonly Ply[];
   complete:boolean;landed:boolean;restored:boolean;
 }>;
 export function displacement(p:Position,raw:Placement,plies:readonly Ply[],at:number):Shadow|null{
@@ -16,11 +16,20 @@ export function displacement(p:Position,raw:Placement,plies:readonly Ply[],at:nu
   if(Math.abs(from%8-to%8)>1||Math.abs((from>>3)-(to>>3))>1)return null;
   return Object.freeze({since:at,from,to,tag:raw[to]!,position:p,baseline:plies.length,plies,complete:true,landed:false,restored:false});
 }
+// A nearby capture can hide the loss of a single tag. Track the
+// uncaptured piece on its observed square until it actually reappears.
+export function lifted(p:Position,raw:Placement,plies:readonly Ply[],at:number,from:number):Shadow|null{
+  const tag=p.board[from];
+  if(!plies.length||!tag||tag==="."||raw[from]!=="."||differences(p.board,raw).length!==1)return null;
+  return Object.freeze({since:at,from,to:null,tag,position:p,baseline:plies.length-1,plies,complete:true,landed:false,restored:false});
+}
 export function follow(x:Shadow,raw:Placement,at:number,engine:Engine):Shadow|null{
-  const restored=raw[x.from]===x.tag&&raw[x.to]===".";
-  if(!restored&&(raw[x.to]!==x.tag||raw[x.from]!=="."))return null;
+  const restored=raw[x.from]===x.tag&&(x.to===null||raw[x.to]===".");
+  if(!restored&&(x.to!==null&&raw[x.to]!==x.tag||raw[x.from]!=="."))return null;
+  if(x.to===null&&x.plies.length-x.baseline>6)return null;
   const copy=raw.split("");
-  copy[x.from]=x.tag;copy[x.to]=".";
+  copy[x.from]=x.tag;
+  if(x.to!==null)copy[x.to]=".";
   const masked=cells(copy.join(""));
   if(masked.kind!=="ok")return null;
   const frame=masked.value;

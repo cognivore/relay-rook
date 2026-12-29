@@ -1,5 +1,5 @@
 import {cells,differences,invalid,ok,side,type Parsed,type Placement,type Position,type Step} from "./board.mts";
-import {contested,displacement,follow,type Shadow,type Alternatives} from "./shadow.mts";
+import {contested,displacement,follow,lifted,type Shadow,type Alternatives} from "./shadow.mts";
 import {central,centre} from "./result.mts";
 import {invisibleReturn,lagged} from "./retiming.mts";
 import {followsCrossing,hidden,pastVictim,recapture,staleSource,transit,unseenTarget} from "./hidden.mts";
@@ -705,13 +705,23 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       if(revised.length===active.length&&sameBoard(revised)){
         // A tag seen before the lift can identify an immediate capture.
         // Check that evidence before moving an earlier landing.
-        if(evidence.length&&limits.plies>=2){
+        if(limits.plies>=2&&(evidence.length||vacant.length===3)){
           const exact=inferred(active,frame,at);
           if(!exact)return hold("limit","Too many replies to verify the revised placement. Keep the trace.");
           if(exact.some(l=>{
             const first=l.plies.at(-2)!.step,take=l.plies.at(-1)!.step;
             return take.capture&&take.to===first.to&&evidence.some(b=>b[first.to]===first.after.board[first.to]);
           }))return seen(exact,at,"gap");
+          // The slider can also take a new arrival before its tag
+          // registers. Wait for the reply to distinguish that turn.
+          const alternatives=exact.filter(l=>{
+            const stop=l.plies.at(-3)!.step,reply=l.plies.at(-2)!.step,take=l.plies.at(-1)!.step;
+            return take.capture&&take.from===stop.to&&reply.to===take.to;
+          });
+          if(alternatives.length){
+            set({possibleEnd:frozen(alternatives),uncertainFrom:Math.min(state.uncertainFrom??Infinity,best.plies.length-1)},false);
+            return hold("moving","A slide and an immediate capture fit. Waiting for the next landing.");
+          }
         }
         const changed=seen(revised,at,"corrected");
         if(changed.stage==="limit")return changed;
@@ -856,6 +866,12 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     const overlapping=active.flatMap(l=>solver.overlap(end(l),frame).map(s=>extend(l,[s],at,"overlap")));
     if(overlapping.length&&overlapping.every(l=>end(l).board===end(overlapping[0]!).board)&&overlapping.length<=limits.branches){
       if(answered&&adjusted?.[1].capture&&adjusted[1].to===adjusted[0].to){
+        // A just-landed piece may instead have dropped out while the
+        // opponent moved to the neighbouring square without taking it.
+        if(last&&previous?.[last.step.to]==="."){
+          const missing=overlapping.map(l=>lifted(end(l),frame,l.plies,at,last.step.to)).filter(s=>s!==null);
+          if(missing.length)shadows=frozen([frozen(missing),...shadows].slice(0,6));
+        }
         set({possibleEnd:frozen([answered])},false);
         return hold("moving","A sliding piece may already have been captured. Waiting for the next reading.");
       }
@@ -1418,7 +1434,8 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     const optional=state.possibleEnd;
     // A surplus tag can be an old square that has yet to clear. It
     // cannot by itself establish the return of a displaced piece.
-    if(changed&&(returnTo===null||optional.length||shadows.length)&&!lostMaterial(frame,current(state).board)){
+    const restoredLift=shadows.some(group=>group.some(s=>s.to===null&&frame[s.from]===s.tag));
+    if(changed&&(returnTo===null||optional.length||shadows.length)&&(restoredLift||!lostMaterial(frame,current(state).board))){
       const rollback=returnTo===null?null:end(returnTo.sources[0]!);
       const resuming=rollback&&solver.direct(rollback,frame).length>0;
       const moving=current(state);
@@ -1499,7 +1516,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       // A more recent neighbouring move may also be a plausible bump. Prefer
       // the repair which has tracked the longest uninterrupted sequence.
       const span=(group:Alternatives)=>group[0]!.plies.length-group[0]!.baseline;
-      const continuing=inPlay.filter(group=>group[0]!.landed&&consistent(group)).sort((a,b)=>span(b)-span(a))[0];
+      const continuing=inPlay.filter(group=>group[0]!.to!==null&&group[0]!.landed&&consistent(group)).sort((a,b)=>span(b)-span(a))[0];
       const movingOn=continuing?.[0];
       if(continuing&&movingOn&&!resuming&&!literal()){
         // A lift at the handover does not favour a displaced piece over
@@ -1555,8 +1572,16 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         const prefix=line(prior.lines[0]!.plies.slice(0,from),prior.lines[0]!.penalty);
         const options=routes.map(route=>extend(prefix,route,at,"gap"));
         const fresh=options.filter(a=>!state.lines.some(b=>commonPrefix([a,b])===a.plies.length&&a.plies.length===b.plies.length));
-        const exact=state.stage==="ready"&&state.lines.some(l=>l.plies.length<=options[0]!.plies.length)?
-          state.lines.filter(l=>commonPrefix([l,prior.lines[0]!])>=Math.min(prior.confirmed,from)):[];
+        // The piece may really have moved again after a reply. An
+        // observed first stop and a fresh lift support that turn order.
+        const exact=state.stage==="ready"?state.lines.filter(l=>{
+          if(commonPrefix([l,prior.lines[0]!])<Math.min(prior.confirmed,from))return false;
+          if(l.plies.length<=options[0]!.plies.length)return true;
+          const stop=l.plies[from],reply=l.plies[from+1],last=l.plies[from+2];
+          return l.plies.length===from+3&&stop&&reply&&last&&last.origin==="seen"&&
+            stop.step.to===last.step.from&&stop.at<reply.at&&reply.at<last.at&&
+            routes.some(r=>r.length===2&&r[0]!.from===stop.step.from&&r[0]!.to===last.step.to&&r[1]!.uci===reply.step.uci);
+        }):[];
         if(fresh.length&&fresh.length+exact.length<=limits.branches){
           recent=frozen([]);shadows=frozen([]);beforeSignal=null;
           return ok(seen([...exact,...fresh],at,"corrected"));
@@ -1594,7 +1619,10 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     const crossing=alternate.stage==="moving"&&alternate.lines.length===1?
       crossingCapture(current(alternate),frame,solver):undefined;
     if((alternate.stage!=="ready"&&!lift&&!crossing)||alternate.board!==frame||alternate.pendingCastle||alternate.uncertainFrom!==null){
-      if((alternate.stage==="moving"||alternate.stage==="disturbed")&&alternate.lines.length===1&&
+      // A repaired piece can disprove the very position used as a
+      // timing reference. Do not carry that stale guess into a new turn.
+      const repaired=state.stage==="ready"&&state.lines.every(l=>commonPrefix([l,guess.anchor.lines[0]!])<guess.anchor.common);
+      if(!repaired&&(alternate.stage==="moving"||alternate.stage==="disturbed")&&alternate.lines.length===1&&
         alternate.lines[0]!.plies.length>=guess.anchor.common&&alternate.reviewFrom===null)delayed=guess;
       return result;
     }

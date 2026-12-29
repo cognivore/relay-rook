@@ -361,3 +361,42 @@ test("The same missing queen can still be the target of a sliding capture",()=>{
   assert.equal(show(430,"",{a3:".",a4:"R",a5:"."}).confirmed,0);
   show(500,"Rxa5");verify();
 });
+
+test("A missing bishop can return while the reply and check are already on the board",()=>{
+  const {show,verify}=game("1k6/R7/8/8/2B5/8/2q5/6K1 w - - 0 1");
+  show(140,"",{c4:"."});show(8,"Bb3");
+  show(417,"",{b3:"."});show(13,"Qa2",{b3:"."});
+  assert.equal(show(306,"Rb7+",{b3:"."}).confirmed,0);
+  show(271,"",{b8:".",b3:"."});
+  show(16,"Ka8");verify();
+});
+
+test("An unseen knight can land and be taken between two reports of the same bishop",()=>{
+  const {read,verify}=trial("1n2k3/8/8/8/8/8/8/2R1KB2 w - - 0 1");
+  read("Be2");read("Na6",{},true);
+  const capture=read("Bxa6");
+  assert.equal(capture.confirmed,0);
+  assert.deepEqual(capture.possibleEnd[0]?.plies.map(p=>p.step.san),["Be2","Na6","Bxa6"]);
+  read("Ke7",{c1:"."});read("Rc3");read("Kd6");verify();
+});
+
+test("A real stop and a second move survive an unrelated pawn being straightened",()=>{
+  const {show,verify}=game();
+  show(32,"g4");show(521,"",{a7:"."});show(23,"a6");
+  const bump={e3:"P",d2:"."};
+  show(87,"",bump);show(12,"Nf3",bump);
+  show(547,"",{...bump,a6:"."});show(19,"",{a6:"."});
+  const v=show(31,"a5");
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")==="g4 a6 Nf3 a5"));
+  show(705,"e3",{d7:"."});show(200,"d6");verify();
+});
+
+test("Repaired tags do not revive a disproved timing guess on the next bump",()=>{
+  const {show,verify}=game("2kr3r/2pb3p/8/P5p1/2p5/4P3/1B1P1PPP/RN3RK1 b - - 0 16");
+  const pawn={h7:".",h6:"p"};
+  show(633,"",pawn);show(29,"Rde8",pawn);show(283,"",{...pawn,b2:"."});
+  show(25,"",{b2:"."});show(11,"Bc1");
+  const rook={f1:".",e1:"R"};
+  show(495,"",rook);show(20,"h6",rook);show(407,"Kh1",rook);
+  show(118,"",{...rook,c4:"."});show(8,"",{c4:"."});show(20,"c3");verify();
+});
