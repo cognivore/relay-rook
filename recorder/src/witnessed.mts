@@ -102,3 +102,44 @@ export function witnessed(history:readonly View[],frame:Placement,at:number,solv
   }
   if(continuations.length)return Object.freeze({anchor,continuations:Object.freeze(continuations)});
 }
+
+// A displaced piece returning during another turn also admits literal
+// play from the position the players had already reached. Keep such
+// routes only if they use that particular piece and exactly reproduce
+// the whole new placement, including any responding capture.
+export function secondTrip(history:readonly View[],current:View,locked:number,solver:Engine,limits:SearchLimits):Match|undefined{
+  const line=current.lines[0]!.plies,frame=current.board;
+  if(!frame||line.length<locked+2)return;
+  for(let k=history.length-1;k>=0;k--){
+    const anchor=history[k]!;
+    if(current.at-anchor.at>3000)return;
+    if(anchor.stage!=="ready"||anchor.lines.length!==1||anchor.reviewFrom!==null||anchor.pendingCastle)continue;
+    const source=anchor.lines[0]!,old=source.plies;
+    const extra=line.length-old.length;
+    if(extra<1||extra>3||old.length<=locked||anchor.board!==old.at(-1)!.step.after.board)continue;
+    const floor=Math.max(locked,old.length-8);
+    let i=old.length;
+    while(i>floor&&old[i-1]!.step.uci===line[i-1]!.step.uci)i--;
+    if(i===floor||i===old.length)continue;
+    const first=old[i-1]!,revised=line[i-1]!.step,a=first.step;
+    const tag=a.after.board[a.to]!;
+    if(first.origin==="gap"||a.from!==revised.from||a.before.fen!==revised.before.fen||
+      a.capture||revised.capture||a.to===revised.to||!"prbq".includes(tag.toLowerCase())||
+      Math.abs(a.to%8-revised.to%8)>1||Math.abs((a.to>>3)-(revised.to>>3))>1||
+      anchor.board[a.to]!==tag||frame[a.to]===tag)continue;
+    // Do not promote a simple sideways knock followed by a return.
+    // A shortened reply also needs evidence of a second arrival on
+    // the disputed square before the intervening turn was played.
+    const returned=history.some(v=>v.at<first.at&&v.board?.[a.to]===tag&&v.board[a.from]===".");
+    const inward=sameRay(a,revised.to)&&Math.abs(revised.to-a.from)<Math.abs(a.to-a.from);
+    if(!returned&&(extra===1||!inward&&tag.toLowerCase()!=="p"))continue;
+    if(!old.every((p,j)=>j===i-1||p.step.uci===line[j]!.step.uci))continue;
+    const depth=Math.max(2,extra);
+    const result=solver.gap(old.at(-1)!.step.after,frame,depth,limits);
+    if(result.limited)return;
+    const routes=result.routes.filter(route=>route.some(m=>m.from===a.to&&
+      (m.to===revised.to||sameRay(m,revised.to))));
+    if(!routes.length)return;
+    return Object.freeze({anchor,continuations:Object.freeze(routes.map(route=>Object.freeze({source,route})))});
+  }
+}

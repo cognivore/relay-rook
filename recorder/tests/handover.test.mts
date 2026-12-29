@@ -369,3 +369,32 @@ test("An actual knight bump can return from the same corner, immediately or duri
     assert.deepEqual(score(),g.history().slice(0,4));
   }
 });
+
+test("The crossing on a bishop's second trip can register during the victim lift",()=>{
+  const {read,score,g}=trial("r2r2k1/pp2qpp1/4b2p/2Pnp3/2n5/1NB3P1/P1Q1PPBP/2R2RK1 w - - 5 20");
+  read("",{c3:".",d2:"B"});
+  read("Be1");read("",{d5:"."});read("Nf6");read("Na5");
+  read("",{c4:"."});
+  const moving=read("",{c4:".",e1:".",d2:"B"});
+  read("",{c4:".",a5:".",e1:".",d2:"B"});
+  read("Nxa5",{},true);
+  read("",{a5:".",e1:".",c3:"B"});
+  read("",{a5:".",e1:".",b4:"B"});
+  const v=read("Bxa5");
+  assert.ok(histories(v).includes(g.history().join(" ")),histories(v).join(" / "));
+  assert.equal(moving.confirmed,0);
+  assert.deepEqual(score(),g.history().slice(0,v.confirmed));
+});
+
+test("A rook can play onto an earlier overshoot when a reply lands in the same frame",()=>{
+  const {read,g,score}=trial("7r/2nkb1p1/3npp2/7p/RPP2P2/4PR1P/1B1N2P1/6K1 b - - 0 23");
+  read("",{h8:".",b8:"r"});
+  read("",{h8:".",a8:"r"});
+  read("Rb8");read("b5");read("f5");
+  read("e4",{},true);
+  const v=read("Ra8");
+  assert.ok(histories(v).includes(g.history().join(" ")),histories(v).join(" / "));
+  read("Rxa8");const reply=read("Nxa8");
+  assert.ok(reply.confirmed>=5);
+  assert.deepEqual(score(),g.history().slice(0,reply.confirmed));
+});

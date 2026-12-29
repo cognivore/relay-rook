@@ -6,7 +6,7 @@ import {followsCrossing,hidden,pastVictim,recapture,staleSource,transit,unseenTa
 import {continuationsAfterBreak,hiddenTurns} from "./recovery.mts";
 import {reconcile} from "./reconcile.mts";
 import {excursion,joined,returned} from "./deferred.mts";
-import {witnessed} from "./witnessed.mts";
+import {secondTrip,witnessed} from "./witnessed.mts";
 import {corner,directCapture,registration,twoSlides} from "./registration.mts";
 import {landed,localNoise,masks,passing} from "./disturbance.mts";
 import {answeredSlide,crossing,crossingCapture,delayedCapture,frozenOvershoot,handover,lateLanding,missedTarget,passingStop,resumeSlide,sweptCapture,sameRay,trail} from "./drag.mts";
@@ -1815,10 +1815,11 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         if(!resolved.complete&&changedHistory&&state.lines.length===1&&
           commonPrefix([state.lines[0]!,line(resolved.plies)])<state.confirmed)
           return ok(attempt(frame,at,previous,priorAt));
+        const former=state.lines[0]!;
         const settled=seen(resume.map(s=>line(s.plies)),at,changedHistory?"corrected":"seen");
         if(settled.stage==="limit")return ok(settled);
         if(!resolved.complete){
-          return ok(set({stage:"moving",note:"A displaced piece returned while the next player was lifting a piece."}));
+          return ok(set({stage:"moving",confirmed:Math.min(settled.confirmed,commonPrefix([former,line(resolved.plies)])),note:"A displaced piece returned while the next player was lifting a piece."}));
         }
         if(changedHistory)return ok(set({note:"A displaced piece returned. Rechecked the intervening moves.",reviewFrom:null}));
         return ok(settled);
@@ -2091,6 +2092,11 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       return ok(seen(frozen([...pairs,...state.lines]),at,"corrected"));
     if(state.lines.length!==1)return result;
     const match=state.lines[0]!;
+    const trip=secondTrip(recent,state,protectedCount,solver,limits);
+    if(trip&&trip.continuations.length<limits.branches){
+      const options=trip.continuations.map(({source,route})=>extend(source,route,at,"gap"));
+      return ok(seen(frozen([...options,match]),at,"corrected"));
+    }
     // En passant and a capture after a single push leave identical
     // boards. A doubled tag or a gap through the reply can make a
     // short advance look long too. Keep both on a fast handover.
