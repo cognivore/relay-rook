@@ -1,4 +1,5 @@
 import {differences,side,type Placement,type Position,type Step} from "./board.mts";
+import {besideRay} from "./disturbance.mts";
 import type {Ply} from "./recorder.mts";
 import type {Engine} from "./search.mts";
 
@@ -22,8 +23,12 @@ export function crossing(ply:Ply,previous:Placement,at:number,solver:Engine,samp
   const inFlight=sampling||ply.origin==="corrected"||ply.origin==="seen"&&previous!==m.before.board||
     previous[m.from]==="."||previous[m.to]===m.after.board[m.to];
   if(!inFlight&&ply.origin==="gap")return false;
-  const alternatives=solver.moves(m.before,m.from).filter(s=>s.to!==m.to&&sameRay(m,s.to)&&
+  const moves=solver.moves(m.before,m.from);
+  const alternatives=moves.filter(s=>s.to!==m.to&&sameRay(m,s.to)&&
     (inFlight||Math.abs(s.to-m.from)>Math.abs(m.to-m.from)));
+  // Even the first repeat can be a corner crossing. Give it one short
+  // interval to settle when the same piece can turn to a legal landing.
+  if(!alternatives.length&&elapsed<350)return moves.some(s=>s.to!==m.to&&besideRay(m.from,m.to,s.to));
   return alternatives.length>0&&(elapsed<500||ply.origin==="corrected"||alternatives.length>1);
 }
 

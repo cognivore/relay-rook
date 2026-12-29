@@ -11,8 +11,9 @@ import {warning} from "../src/warning.mts";
 import {summary} from "../src/metrics.mts";
 import {select,tournament,type Match} from "./broadcast.mts";
 import {take} from "./trial.mts";
+import {detour} from "./off-axis.mts";
 
-const modes=Object.freeze(["slide","overshoot","knight","asymmetric","sweep","burst","freeze","combined"] as const);
+const modes=Object.freeze(["slide","overshoot","knight","asymmetric","sweep","burst","freeze","combined","detour"] as const);
 type Mode=typeof modes[number];
 const config=settings(take(position(initial)));
 function random(seed:number){
@@ -24,6 +25,7 @@ function random(seed:number){
 }
 function physical(game:Match,mode:Mode,seed:number){
   const pick=random(seed);
+  const bend=random(seed^0x2c9e17);
   const reports:Sample[]=[];
   let at=0,crossings=0,overshoots=0;
   function show(board:Placement,ms:number){
@@ -45,7 +47,7 @@ function physical(game:Match,mode:Mode,seed:number){
       else if(m.before[b]===".")path.push(b);
     }
     const beyond=m.to+unit;
-    const drift=slide&&mode!=="slide"&&mode!=="knight"&&
+    const drift=slide&&mode!=="slide"&&mode!=="knight"&&mode!=="detour"&&
       Math.abs(beyond%8-m.to%8)<=1&&beyond>=0&&beyond<64&&m.before[beyond]==="."&&pick(3)===0;
     if(drift){path.push(m.to,beyond);overshoots++}
     const wait=80+pick(390),pace=pick(4)===0?98+pick(210):11+pick(54);
@@ -57,10 +59,11 @@ function physical(game:Match,mode:Mode,seed:number){
       delay=10+pick(70);
     }
     carried[m.from]=".";
-    if(!slide&&!path.length&&pick(2)===1){
+    const route=mode==="detour"?detour(m,path,bend):path;
+    if(!slide&&!route.length&&pick(2)===1){
       show(take(cells(carried.join(""))),delay);delay=10+pick(90);
     }
-    for(const via of path){
+    for(const via of route){
       assert.equal(carried[via],".",m.uci+" passed through an occupied square");
       carried[via]=tag;
       const passed=take(cells(carried.join("")));
@@ -143,7 +146,8 @@ const selection=select(arg("blitz")??"2024",arg("split"))!;
 const {source,games}=await tournament(selection,id);
 const records=[];
 for(const name of modes){
-  if(mode&&name!==mode)continue;
+  // Keep the default handling sweep and its Rust worker output compatible.
+  if(mode?name!==mode:name==="detour")continue;
   const times:number[]=[],issues=[];
   let short=0,wrong=0,live=0,beeps=0,unmarked=0,crossings=0,overshoots=0;
   for(const game of games){

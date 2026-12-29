@@ -5,6 +5,8 @@ import {initial,placement,position} from "../src/board.mts";
 import {recorder,type View} from "../src/recorder.mts";
 import {pgn} from "../src/score.mts";
 import {shift,take,trial} from "./trial.mts";
+import {detour} from "./off-axis.mts";
+import {turn} from "./broadcast.mts";
 
 const rook="7k/7p/8/8/8/8/8/R5K1 w - - 0 1";
 const moves=(v:View)=>v.lines[0]!.plies.map(p=>p.step.san);
@@ -193,6 +195,74 @@ test("The pawn can be lifted for capture before the overshooting rook reappears"
   for(const sq of ["b5","c5","f5","g5"])
     show(20,"",{a5:".",h5:".",[sq]:"R"});
   show(25,"Rxh5+");verify();
+});
+
+test("A rook can run along the adjacent rank after touching a legal first square",()=>{
+  const {show,verify}=game("7k/7p/8/8/8/5R2/8/6K1 w - - 0 1");
+  for(const sq of ["f4","e4","d4"]){
+    const patch={f3:".",[sq]:"R"};
+    show(65,"",patch);
+    assert.equal(show(10,"",patch).confirmed,0);
+  }
+  assert.deepEqual(moves(show(65,"Rd3")),["Rd3"]);
+  show(60,"h5");verify();
+});
+
+test("A queen can cut a corner even if a pawn blocks the rest of the file",()=>{
+  const {show,verify}=game("7k/8/8/8/8/3P4/8/3Q2K1 w - - 0 1");
+  const corner={d1:".",d2:"Q"};
+  assert.deepEqual(moves(show(60,"",corner)),["Qd2"]);
+  assert.equal(show(10,"",corner).confirmed,0);
+  show(30,"Qc2");show(80,"Kh7");verify();
+});
+
+test("A queen starting a capture along a neighbouring file can revisit its earlier crossing",()=>{
+  const {show,verify}=game("6k1/q7/8/8/8/6P1/7K/8 b - - 0 1");
+  for(const sq of ["b8","c7","d7","e7","f7"])show(305,"",{a7:".",[sq]:"q"});
+  show(305,"Qg7");show(266,"Kg1");
+  show(370,"",{g3:"."});
+  for(const sq of ["f7","f6","f5","f4","f3"])show(220,"",{g3:".",g7:".",[sq]:"q"});
+  show(220,"Qxg3+");verify();
+});
+
+test("A rook jumping to another file without a neighbouring transfer stays unexplained",()=>{
+  const {show,verify}=game(rook);
+  const leap={a1:".",b3:"R"};
+  assert.equal(show(40,"",leap).stage,"unmatched");
+  assert.equal(show(2050,"",leap).stage,"unmatched");
+  show(90,"Ra3");verify();
+});
+
+test("The second sensor on a knight's long leg is not an intervening pawn move",()=>{
+  const {show,verify}=game("7k/7p/8/8/3p4/5N2/8/6K1 w - - 0 1");
+  show(60,"",{d4:"."});
+  for(const sq of ["e3","d3"]){
+    const held=show(40,"",{d4:".",f3:".",[sq]:"N"});
+    assert.equal(held.stage,"moving");
+    assert.deepEqual(moves(held),[]);
+  }
+  show(40,"Nxd4");show(70,"h5");verify();
+});
+
+test("An earlier missing pawn cannot turn a genuine rook move into a detour to capture it",()=>{
+  const {show,verify}=game("4r2k/4P3/8/8/8/8/P7/6K1 w - - 0 1");
+  show(30,"",{e7:"."});
+  show(80,"a3",{e7:"."});
+  const v=show(90,"Rf8",{e7:"."});
+  assert.deepEqual(moves(v),["a3","Rf8"]);
+  assert.equal(v.confirmed,0);
+  show(90,"a4");verify();
+});
+
+test("The detour fixture avoids the edge and occupied cells without editing the supplied route",()=>{
+  const g=new Chess("7k/8/8/8/1P6/8/8/R5K1 w - - 0 1");
+  const m=turn(g.move("Ra5"));
+  const straight=Object.freeze([48,40,32]);
+  const route=detour(m,straight,()=>0);
+  assert.deepEqual(straight,[48,40,32]);
+  assert.deepEqual(route,[57,49,41,32]);
+  assert.ok(Object.isFrozen(route));
+  assert.ok(route.every(i=>m.before[i]==="."));
 });
 
 test("A bishop picked up and placed again cannot reuse the other bishop's capture",()=>{

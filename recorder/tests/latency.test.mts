@@ -244,7 +244,7 @@ test("GM3 sweeps retain competing orders, castle through a reply lift and recove
 });
 
 test("A recapture registers before its origin clears and a queen is already sliding",()=>{
-  const {read,g,score,verify}=trial("r3kn2/2pq3r/p2p1Bp1/1p1Pn2p/7P/P2B4/1PP1Q1P1/1K3R1R w q - 1 26");
+  const {read,g,score,s}=trial("r3kn2/2pq3r/p2p1Bp1/1p1Pn2p/7P/P2B4/1PP1Q1P1/1K3R1R w q - 1 26");
   read("",{e5:"."});
   read("",{e5:"B"});
   read("",{e5:".",f6:"."});
@@ -254,5 +254,12 @@ test("A recapture registers before its origin clears and a queen is already slid
   assert.equal(settled.confirmed,0);
   assert.deepEqual(score("live"),g.history());
   read("",{e2:".",e3:"Q",e4:"Q",e5:"."});
-  read("Qxe5+");read("Qe7");verify();
+  read("Qxe5+");const landed=read("Qe7");
+  assert.deepEqual(score("live"),g.history());
+  // Qe7 and Qe6 both interpose. A first repeat can still be a crossing.
+  assert.equal(read().confirmed,3);
+  assert.deepEqual(score("live"),g.history());
+  assert.ok(landed.board);
+  take(s.observe(landed.board,landed.at+500));
+  assert.deepEqual(score(),g.history());
 });

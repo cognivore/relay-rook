@@ -580,10 +580,19 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     }
     if(corrected.length&&(active.length>1||active[0]!.plies.at(-1)?.origin!=="gap"))
       return seen(corrected,at,"corrected");
+    const plies=active[0]!.plies,first=plies.at(-2),last=plies.at(-1);
+    // The first step of a detour may have looked like a legal move. Keep
+    // its original square available until the sliding tag lands.
+    if(last&&previous&&!returnTo&&plies.length>protectedCount&&
+        (last.origin==="seen"||last.origin==="corrected"||last.origin==="disturbed")&&!last.step.capture&&
+        frame[last.step.to]==="."&&"rbqp".includes(last.step.before.board[last.step.from]!.toLowerCase())&&
+        passing(last.step.before,frame,solver,previous).some(m=>m.from===last.step.from)){
+      set({uncertainFrom:Math.min(state.uncertainFrom??Infinity,plies.length-1)},false);
+      return hold("moving","A neighbouring sensor may be reading the moving piece. Waiting for its landing.");
+    }
     // A two-square pawn advance in a gap may have taken two turns. If the next
     // landing needs the other player to move, retry the gap at the opposite parity
     // before inventing a three-ply return trip in the new interval.
-    const plies=active[0]!.plies,first=plies.at(-2),last=plies.at(-1);
     const pair=first?.origin==="gap"&&last?.origin==="gap"&&first.at===last.at&&plies.length-2>=protectedCount&&
       (plies.at(-3)?.origin!=="gap"||plies.at(-3)?.at!==last.at);
     if(limits.plies>=3&&active.length===1&&previous&&returnTo===null){
@@ -697,7 +706,10 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         return hold("moving","Two lifts could also be a capture and recapture. The estimate keeps that possibility.");
       }
     }
-    const options=active.flatMap(l=>[...solver.partial(end(l),frame),...passing(end(l),frame,solver)]);
+    // A previously unresolved absence is not fresh evidence of a capture
+    // beside the new move. Leave the established disturbance in play.
+    const approach=state.uncertainFrom===null?previous:null;
+    const options=active.flatMap(l=>[...solver.partial(end(l),frame),...passing(end(l),frame,solver,approach)]);
     if(options.length)return hold("moving","Handling pieces. The exact position has not arrived yet.",options.map(m=>m.san));
     if(state.pendingCastle&&active.some(l=>{
       const last=l.plies.at(-1)?.step;
@@ -1405,7 +1417,8 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       const resolved=resume?.[0];
       const restoring=resolved?.landed&&previous?.[resolved.plies.at(-1)!.step.from]===".";
       const duplicate=previous&&lostMaterial(previous,moving.board);
-      const literal=()=>state.lines.some(l=>solver.direct(end(l),frame).length||passing(end(l),frame,solver).length||
+      const approach=state.uncertainFrom===null?previous:null;
+      const literal=()=>state.lines.some(l=>solver.direct(end(l),frame).length||passing(end(l),frame,solver,approach,"repair").length||
         crossingCapture(end(l),frame,solver)||duplicate&&solver.overlap(end(l),frame).length);
       // Two short opposing explanations can settle on the same report.
       // Prefer the one that changed fewer earlier moves, but retain both.
@@ -1437,7 +1450,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           if(duplicate&&shifted){
             const m=resolved.plies.at(-1)!.step;
             const reply=solver.moves(moving,m.from).find(s=>s.uci===m.uci);
-            if(reply&&passing(reply.after,frame,solver).length)
+            if(reply&&passing(reply.after,frame,solver,null).length)
               return ok(set({stage:"moving",note:"Another piece may still be passing through its earlier square."}));
           }
         }
