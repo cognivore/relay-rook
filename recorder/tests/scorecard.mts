@@ -79,7 +79,7 @@ function partition(text:string){
   requireFact(Buffer.byteLength(text)<=maxBytes,"A rating worker report exceeds the 4 MiB limit. Split the run across more workers.");
   const result=fields(JSON.parse(text),"one rated worker");
   const s=fields(result.source,"rating source");
-  const source=ratingSource(count(s.group,3,"rating band")+":"+count(s.sample,9,"sample"),
+  const source=ratingSource(count(s.group,3,"rating band")+":"+count(s.sample,10,"sample"),
     count(s.part,15,"worker index")+"/"+count(s.parts,16,"worker count"));
   requireFact(s.digest===source.digest&&s.from===source.from&&s.count===source.count&&s.band===source.band,
     "The digest, range or band differs from the pinned rated archive for sample "+source.sample+" group "+source.group+".");

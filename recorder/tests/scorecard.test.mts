@@ -5,8 +5,8 @@ import {scorecard} from "./scorecard.mts";
 
 const patterns=["slide","overshoot","knight","asymmetric","sweep","burst","freeze","combined"] as const;
 const empty=Object.freeze({wrong:false,short:false,unmarked:false,wrongLive:0,beeps:0,estimate:"correct"});
-function sample(group:number,part=0,parts=1){
-  const source=ratingSource(group+":4",part+"/"+parts);
+function sample(group:number,part=0,parts=1,index=4){
+  const source=ratingSource(group+":"+index,part+"/"+parts);
   const games=Math.ceil((source.count-part)/parts);
   const records=patterns.map(mode=>{
     const stress=mode==="combined";
@@ -33,6 +33,15 @@ test("A short score, a wrong confirmation and a wrong guess are distinct outcome
   assert.ok(Object.isFrozen(score)&&Object.isFrozen(score.total)&&Object.isFrozen(score.byBand)&&Object.isFrozen(score.byBand[1]));
   assert.equal(Reflect.set(score.total,"games",0),false);
   assert.equal(score.total.games,32768);
+});
+
+test("The last sample contributes 400 fresh games per band even with uneven partitions",async()=>{
+  const reports=[0,1,2,3].flatMap(g=>[0,1,2].map(p=>JSON.stringify(sample(g,p,3,10))));
+  const score=await scorecard([...batch,...reports]);
+  assert.equal(score.total.games,(1024+400)*4*8);
+  assert.equal(score.byMode[0]?.games,(1024+400)*4);
+  const enlarged=reports.map(report=>report.replace('"count":400','"count":1024'));
+  await assert.rejects(scorecard(enlarged),/pinned rated archive/);
 });
 
 test("All rating bands and partitions are required, even after a seed wraps",async()=>{

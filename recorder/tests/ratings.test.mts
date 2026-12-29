@@ -7,13 +7,14 @@ import {position} from "../src/board.mts";
 import {settings} from "../src/trace.mts";
 import {lesson} from "../src/examples.mts";
 import {take,shift} from "./trial.mts";
-test("Each band has nine disjoint chronological samples. Omitted samples still select the original games",()=>{
+test("Each band has ten disjoint chronological samples. Omitted samples still select the original games",()=>{
   assert.deepEqual(sampleOf("0"),sampleOf("0:1"));
   assert.deepEqual(sampleOf("3:2"),{group:3,sample:2,from:1024,until:2048});
-  for(let i=1;i<9;i++)assert.equal(sampleOf("1:"+i).until,sampleOf("1:"+(i+1)).from);
+  for(let i=1;i<10;i++)assert.equal(sampleOf("1:"+i).until,sampleOf("1:"+(i+1)).from);
   assert.equal(sampleOf("3:9").until,9216);
+  assert.deepEqual(sampleOf("3:10"),{group:3,sample:10,from:9216,until:9616});
   assert.ok(Object.isFrozen(sampleOf("2:3")));
-  for(const bad of ["","4:1","2:0","2:10","2:04","0:","2:2:2","01","1:2\n"])
+  for(const bad of ["","4:1","2:0","2:11","2:010","2:04","0:","2:2:2","01","1:2\n"])
     assert.throws(()=>sampleOf(bad),/rating group/);
 });
 test("Select rated standard blitz only within the same band and retain no player information",()=>{

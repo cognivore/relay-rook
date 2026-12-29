@@ -11,7 +11,8 @@ const original=Object.freeze({mib:128,file:"evidence/ratings.pgn",
 const extended=Object.freeze({mib:384,file:"evidence/ratings-long.pgn",
   digest:"9d257c9a4bc572e827d96a5513bd9a19f026ac52dac2c271a041d6b433493ec2"});
 const bands=Object.freeze(["under 1200","1200–1599","1600–1999","2000 and above"] as const);
-const count=1024;
+// The 384 MiB prefix contains at least 9,616 eligible games in every band.
+const fullSize=1024;
 function band(elo:number){
   return elo<1200?0:elo<1600?1:elo<2000?2:3;
 }
@@ -33,19 +34,20 @@ export function ratedScore(entry:string){
 }
 
 export function sampleOf(level:string){
-  const selected=/^([0-3])(?::([1-9]))?$/.exec(level);
-  if(!selected)throw new Error("Choose a rating group from 0 to 3 and optionally a sample from 1 to 9, for example --rated=2:3.");
+  const selected=/^([0-3])(?::([1-9]|10))?$/.exec(level);
+  if(!selected)throw new Error("Choose a rating group from 0 to 3 and optionally a sample from 1 to 10, for example --rated=2:3.");
   const group=Number(selected[1]),sample=Number(selected[2]??1);
-  return Object.freeze({group,sample,from:(sample-1)*count,until:sample*count});
+  const from=(sample-1)*fullSize;
+  return Object.freeze({group,sample,from,until:from+(sample===10?400:fullSize)});
 }
 export function ratingSource(level:string,split?:string){
-  const {part,parts}=partitionOf(split),{group,sample,from}=sampleOf(level);
+  const {part,parts}=partitionOf(split),{group,sample,from,until}=sampleOf(level);
   const {digest}=sample<=3?original:extended;
-  return Object.freeze({group,sample,from,band:bands[group]!,part,parts,digest,count});
+  return Object.freeze({group,sample,from,band:bands[group]!,part,parts,digest,count:until-from});
 }
 export async function rated(level:string,split:string|undefined,focus?:number){
   const source=ratingSource(level,split);
-  const {part,parts,group,sample,from,digest}=source,until=from+count;
+  const {part,parts,group,sample,from,digest,count}=source,until=from+count;
   const {file,mib}=sample<=3?original:extended;
   const hash=createHash("sha256");
   const games:Match[]=[];
@@ -70,6 +72,6 @@ export async function rated(level:string,split:string|undefined,focus?:number){
   const actual=hash.digest("hex");
   if(actual!==digest)throw new Error("The "+mib+" MiB December 2025 PGN prefix in "+file+" must match "+digest+". Got "+actual+". No games selected.");
   if(seen!==until)throw new Error("Sample "+sample+" requires "+until+" complete same-band blitz games. Found "+seen+". Discard this batch.");
-  if(!games.length)throw new Error("The requested game is outside the selected 1,024-game group or partition.");
+  if(!games.length)throw new Error("The requested game is outside the selected "+count+"-game group or partition.");
   return Object.freeze({source,games:Object.freeze(games)});
 }
