@@ -1,7 +1,7 @@
 import {differences,side,type Placement,type Position,type Step} from "./board.mts";
 import {passing} from "./disturbance.mts";
 import type {Ply} from "./recorder.mts";
-import type {Engine,Route} from "./search.mts";
+import type {Engine} from "./search.mts";
 
 function sameRay(m:Step,to:number){
   const dx=m.to%8-m.from%8,dy=(m.to>>3)-(m.from>>3);
@@ -14,8 +14,7 @@ const slider=(m:Step)=>!m.capture&&"rbq".includes(m.before.board[m.from]!.toLowe
 // square, but let the next move or a longer pause settle the confirmation.
 export function crossing(ply:Ply,previous:Placement,at:number,solver:Engine){
   const {step:m}=ply;
-  const adjacent=Math.max(Math.abs(m.to%8-m.from%8),Math.abs((m.to>>3)-(m.from>>3)))===1;
-  return at-ply.at<500&&(ply.origin==="seen"&&(adjacent||m.before.board===previous||previous[m.to]===m.after.board[m.to])||ply.origin==="corrected")&&
+  return at-ply.at<500&&(ply.origin==="seen"||ply.origin==="corrected")&&previous!==m.after.board&&
     !m.capture&&"rbqp".includes(m.before.board[m.from]!.toLowerCase())&&
     passing(m.before,m.after.board,solver).length>0;
 }
@@ -23,9 +22,10 @@ export function crossing(ply:Ply,previous:Placement,at:number,solver:Engine){
 // A tag can reappear after the opponent has played. Its return can be
 // either a fresh move or the end of the original overshoot. Recompute
 // both plies to verify the reply, including check and castling rights.
-export function lateLanding(first:Ply,reply:Ply,now:Step,solver:Engine):Route|undefined{
+export function lateLanding(first:Ply,reply:Ply,now:Step,solver:Engine):readonly [Step,Step]|undefined{
   const m=first.step;
-  if(first.origin!=="corrected"||reply.origin!=="disturbed"||!slider(m)||now.capture||now.from!==m.to||!sameRay(m,now.to))return;
+  if(first.origin!=="corrected"||!(reply.origin==="disturbed"||reply.origin==="overlap")||
+      !slider(m)||now.capture||now.from!==m.to||!sameRay(m,now.to))return;
   const landing=solver.moves(m.before,m.from).find(s=>s.to===now.to&&!s.capture);
   if(!landing)return;
   const replay=solver.direct(landing.after,now.after.board).find(s=>s.uci===reply.step.uci);
@@ -35,6 +35,17 @@ export function lateLanding(first:Ply,reply:Ply,now:Step,solver:Engine):Route|un
 export function resumeSlide(m:Step,frame:Placement,solver:Engine){
   if(!slider(m)||frame[m.to]!==".")return;
   return solver.direct(m.before,frame).find(alt=>!alt.capture&&alt.from===m.from&&sameRay(m,alt.to));
+}
+
+// After a freeze or a break an adjusted landing and reply can be the first
+// complete position. Retain the literal turn count alongside the correction.
+export function answeredSlide(m:Step,frame:Placement,solver:Engine):readonly [Step,Step]|undefined{
+  if(!slider(m)||frame[m.to]!==".")return;
+  for(const alt of solver.moves(m.before,m.from)){
+    if(alt.capture||!sameRay(m,alt.to)||frame[alt.to]!==alt.after.board[alt.to])continue;
+    const reply=solver.direct(alt.after,frame)[0];
+    if(reply)return Object.freeze([alt,reply]);
+  }
 }
 
 // A stale crossing and the real landing may be visible together until the
@@ -51,19 +62,20 @@ export function sweptCapture(prior:Ply,reply:Step|undefined,frame:Placement,seen
   const from=changes.find(i=>frame[i]==="."&&side(m.before.board[i]!)===m.after.turn);
   const to=changes.find(i=>frame[i]===tag);
   if(changes.length!==3||from===undefined||to===undefined||frame[m.from]!==".")return Object.freeze(routes);
-  const held=!reply&&prior.origin==="corrected"&&seen.some(b=>b[m.to]==="."&&b[from]===m.before.board[from])&&
-    seen.some(b=>b[m.to]==="."&&b[from]===".");
+  const held=reply?prior.origin==="corrected"&&seen.some(b=>b[m.to]==="."&&b[reply.to]===reply.after.board[reply.to]):
+    seen.some(b=>b[m.to]==="."&&b[from]===m.before.board[from])&&seen.some(b=>b[m.to]==="."&&b[from]===".");
+  let sliding=false;
   for(const alt of solver.moves(m.before,m.from)){
     if(alt.to===m.to||alt.capture||!sameRay(m,alt.to)||!held&&!seen.some(b=>b[alt.to]===tag&&b[m.from]==="."))continue;
     for(const target of solver.moves(alt.after,from)){
       if(target.capture||target.promotion||target.castle||reply&&target.uci!==reply.uci)continue;
-      if(target.to!==to&&!reply&&!seen.some(b=>b[from]==="."&&b[target.to]===target.after.board[target.to]))continue;
-      if(crossingCapture(target.after,frame,solver,alt.to))return "moving";
+      if(target.to!==to&&!reply&&!held&&!seen.some(b=>b[from]==="."&&(b[alt.to]===tag||b[target.to]===target.after.board[target.to])))continue;
+      if(crossingCapture(target.after,frame,solver,alt.to)){sliding=true;continue}
       const capture=solver.direct(target.after,frame).find(s=>s.capture&&s.from===alt.to&&s.to===target.to);
       if(capture)routes.push(Object.freeze([alt,target,capture]));
     }
   }
-  return Object.freeze(routes);
+  return sliding&&!routes.length?"moving":Object.freeze(routes);
 }
 
 // A fast set-down sensor and a slow release sensor can paint a whole row

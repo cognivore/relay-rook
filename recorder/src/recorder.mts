@@ -6,7 +6,7 @@ import {continuationsAfterBreak,hiddenTurns} from "./recovery.mts";
 import {reconcile} from "./reconcile.mts";
 import {registration} from "./registration.mts";
 import {landed,localNoise,masks,passing} from "./disturbance.mts";
-import {crossing,crossingCapture,handover,lateLanding,missedTarget,resumeSlide,sweptCapture,trail} from "./drag.mts";
+import {answeredSlide,crossing,crossingCapture,handover,lateLanding,missedTarget,resumeSlide,sweptCapture,trail} from "./drag.mts";
 import {engine,score,standard,type Route,type SearchLimits} from "./search.mts";
 
 export type Origin="seen"|"gap"|"disturbed"|"overlap"|"corrected"|"selected"|"restored";
@@ -279,34 +279,45 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           active.length>1?"Several move orders still fit. Resolve them from the evidence.":state.common?"Position matches the score.":"Ready for the first move."});
     }
 
+    function lateAlternatives(lines:readonly Line[]){
+      const alternatives:Line[]=[];
+      const unsettled=state.stage==="disturbed"||state.stage==="moving"&&state.uncertainFrom!==null;
+      if(!previous||returnTo||!unsettled)return frozen(alternatives);
+      for(const l of lines){
+        const first=l.plies.at(-3),reply=l.plies.at(-2),now=l.plies.at(-1)?.step;
+        if(!first||!reply||!now||previous[now.from]!=="."||l.plies.length-3<protectedCount)continue;
+        const fix=lateLanding(first,reply,now,solver);
+        if(!fix)continue;
+        const revised=extend(line(l.plies.slice(0,-3),l.penalty),[fix[0]],first.at,"corrected");
+        alternatives.push(extend(revised,[fix[1]],reply.at,"seen"));
+      }
+      return frozen(alternatives);
+    }
     function visible(lines:readonly Line[],origin:"disturbed"|"overlap"|"gap"){
       const safe=state.uncertainFrom??state.confirmed;
       const earlier=state.uncertainFrom;
+      const alternatives=lateAlternatives(lines);
+      if(alternatives.length+lines.length>limits.branches)return hold("limit","Several landings fit the disputed position. Preserve the reports.");
+      if(alternatives.length)lines=frozen([...alternatives,...lines]);
       const matched=seen(lines,at,origin);
       if(matched.stage==="limit")return matched;
       const p=end(lines[0]!);
       const extra=solver.partial(p,frame).map(m=>m.san);
       const broad=origin!=="overlap"||earlier!==null;
+      const prior=lines[0]!.plies.at(-2);
+      const sliding=prior?.origin==="corrected"&&frame[prior.step.to]==="."&&crossing(prior,frame,at,solver);
       const persists=previous!==null&&differences(p.board,frame).some(i=>previous[i]===frame[i]&&anchor.board[i]!==frame[i]);
-      if(broad||persists)set({uncertainFrom:safe,confirmed:Math.min(safe,matched.confirmed)},false);
+      if(broad||persists||sliding)set({uncertainFrom:safe,confirmed:Math.min(safe,matched.confirmed)},false);
       return hold(broad||persists?"disturbed":"moving",broad||persists?
         "A move landed while other squares differ. Play can continue. Check the highlighted pieces.":
         "A move landed while another piece was already lifted.",extra);
     }
     // Do not wait for a duplicate packet. A subsequent position can still correct the last move.
     const next=active.flatMap(l=>solver.direct(end(l),frame).map(s=>extend(l,[s],at,"seen")));
-    if(state.stage==="disturbed"&&previous&&!returnTo&&next.length){
-      const alternatives:Line[]=[];
-      for(const l of next){
-        const first=l.plies.at(-3),reply=l.plies.at(-2),now=l.plies.at(-1)!.step;
-        if(!first||!reply||previous[now.from]!=="."||l.plies.length-3<protectedCount)continue;
-        const fix=lateLanding(first,reply,now,solver);
-        if(!fix)continue;
-        const revised=extend(line(l.plies.slice(0,-3),l.penalty),fix.slice(0,1),first.at,"corrected");
-        alternatives.push(extend(revised,fix.slice(1),reply.at,"seen"));
-      }
+    if(next.length){
+      const alternatives=lateAlternatives(next);
       if(alternatives.length+next.length>limits.branches)return hold("limit","Too many possible landings during the reply. Keep the original readings.");
-      if(alternatives.length)return seen([...alternatives,...next],at,"corrected");
+      if(alternatives.length)return seen(frozen([...alternatives,...next]),at,"corrected");
     }
     const competing=next.length>0&&active.some(l=>end(l).turn!==anchor.turn);
     if(!reconnecting&&next.length&&!competing&&(!returnTo||!state.possibleEnd.length))return seen(next,at,"seen");
@@ -788,6 +799,20 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       if((depth===2||trade)&&remaining>0){
         const revisions:Line[]=[];
         let shortest=Infinity;
+        // A frozen tag can still report the crossing square when the real
+        // landing and reply are both visible. Keep the literal extra turn
+        // and the witnessed slide together until a new move settles it.
+        if(found.length&&active.length===1&&last&&plies.length>protectedCount&&
+            (last.origin==="seen"||last.origin==="corrected")&&evidence.length){
+          const adjusted=answeredSlide(last.step,frame,solver);
+          if(adjusted&&evidence.some(b=>b[last.step.to]===anchor.board[last.step.to]&&
+              b[adjusted[0].to]===adjusted[0].after.board[adjusted[0].to])){
+            const prefix=line(plies.slice(0,-1),best.penalty);
+            const moved=extend(prefix,[adjusted[0]],last.at,"corrected");
+            revisions.push(extend(moved,[adjusted[1]],at,"seen"));
+            shortest=1;
+          }
+        }
         for(const l of active){
           const repair=reconcile(l.plies,frame,protectedCount,solver,{...limits,nodes:remaining,plies:found.length?1:depth},
             found.length?null:landing?.prefix.plies.length??null);
@@ -1026,9 +1051,17 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       if(limited)break;
       const p=end(source);
       const last=source.plies.at(-1);
-      if(previous&&last&&source.plies.length===anchor.lines[0]!.plies.length&&source.plies.length>Math.max(protectedCount,anchor.confirmed)){
-        const alt=resumeSlide(last.step,frame,solver);
+      if(crossingCapture(p,frame,solver)){
+        add(source);
+        if(paths.size>recoveryBranches){limited=true;break}
+      }
+      if(last&&source.plies.length===anchor.lines[0]!.plies.length&&source.plies.length>Math.max(protectedCount,anchor.confirmed)){
+        const alt=previous&&resumeSlide(last.step,frame,solver);
         if(alt)add(extend(line(source.plies.slice(0,-1),source.penalty),[alt],at,"corrected"));
+        if(!previous&&last.origin==="corrected"&&limits.plies>=2){
+          const pair=answeredSlide(last.step,frame,solver);
+          if(pair)add(extend(line(source.plies.slice(0,-1),source.penalty),pair,at,"gap"));
+        }
         if(paths.size>recoveryBranches){limited=true;break}
       }
       let next=cache.get(p.fen);
@@ -1128,7 +1161,10 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       return invalid("Use a monotonic session clock between 0 and 86,400,000 ms. The previous score is unchanged.");
     const previous=state.board,priorAt=state.at,changed=frame!==previous;
     sensors.observe(previous,frame,at);
-    if(changed)beforeLanding=state.stage==="moving"&&state.lines[0]!.plies.at(-1)?.origin==="overlap"?null:previous;
+    if(changed){
+      const origin=state.lines[0]!.plies.at(-1)?.origin;
+      beforeLanding=state.stage==="moving"&&(origin==="overlap"||origin==="disturbed")?null:previous;
+    }
     // A king on the way to the centre can appear to require a different
     // reply to a check several moves ago. Preserve the last exact position
     // through king handling, including transfers with no separate lift.

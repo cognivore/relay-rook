@@ -4,7 +4,7 @@ import {Chess} from "chess.js";
 import {initial,placement,position} from "../src/board.mts";
 import {recorder,type View} from "../src/recorder.mts";
 import {pgn} from "../src/score.mts";
-import {shift,take} from "./trial.mts";
+import {shift,take,trial} from "./trial.mts";
 
 const rook="7k/7p/8/8/8/8/8/R5K1 w - - 0 1";
 const moves=(v:View)=>v.lines[0]!.plies.map(p=>p.step.san);
@@ -134,4 +134,63 @@ test("Two reports in the same burst cannot confirm a crossing after an apparent 
   show(120,"",{a1:".",a2:"R"});show(120,"",{a1:".",a3:"R"});
   show(0,"",{a1:"."});show(0,"",{a1:".",a3:"R"});show(0,"",{a1:".",a3:"R"});
   show(40,"Ra5");show(90,"h5");verify();
+});
+
+test("A crossing tag clears three squares behind the rook after the reply lands",()=>{
+  const {show,verify}=game(rook);
+  show(90,"",{a1:".",a2:"R"});
+  show(70,"",{a1:".",a2:"R",a3:"R"});
+  show(80,"Ra5",{a2:"R"});
+  show(40,"h5",{a2:"R"});
+  const v=show(30);
+  assert.equal(v.confirmed,0);
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")==="Ra5 h5"));
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")==="Ra2 h5 Ra5"));
+  show(50,"Rxh5+");verify();
+});
+
+test("A long freeze can hide both landings while a rook slides towards the unseen victim",()=>{
+  const {show}=game(rook);
+  show(160,"",{a1:".",a3:"R",a2:"R"});
+  show(160,"",{a1:".",a4:"R"});
+  show(160,"Ra5",{a5:"."});
+  show(160,"h5",{a5:".",h5:"."});
+  const crossing=show(320,"",{a5:".",h5:".",g5:"R"});
+  assert.equal(crossing.stage,"moving");
+  assert.equal(crossing.confirmed,0);
+  assert.deepEqual(moves(show(160,"Rxh5+")),["Ra5","h5","Rxh5+"]);
+});
+
+test("Two interruptions during a slide keep the shorter score available through the capture",()=>{
+  const {g,s,read}=trial(rook);
+  read("",{a1:".",a3:"R"});
+  read("",{a1:".",a6:"R"});
+  s.interrupt();
+  read("Ra5",{},true);
+  const first=read("h5");
+  const restored=take(s.resolve(first.version,{action:"bridge"}));
+  assert.ok(restored.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")==="Ra5 h5"));
+  assert.equal(restored.confirmed,0);
+  read("",{a5:".",h5:".",b5:"R"});
+  s.interrupt();
+  const second=read("",{a5:".",h5:".",g5:"R"});
+  take(s.resolve(second.version,{action:"bridge"}));
+  const landed=read("Rxh5+");
+  assert.ok(landed.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  assert.equal(landed.confirmed,0);
+});
+
+test("The pawn can be lifted for capture before the overshooting rook reappears",()=>{
+  const {show,verify}=game(rook);
+  show(90,"",{a1:".",a4:"R"});
+  show(90,"",{a1:".",a6:"R"});
+  show(80,"Ra5",{h7:".",a5:"."});
+  show(80,"h5",{a5:"."});
+  show(80,"",{a5:".",h5:"."});
+  const v=show(4,"",{h5:"."});
+  assert.equal(v.confirmed,0);
+  assert.deepEqual(moves(v),["Ra5","h5"]);
+  for(const sq of ["b5","c5","f5","g5"])
+    show(20,"",{a5:".",h5:".",[sq]:"R"});
+  show(25,"Rxh5+");verify();
 });
