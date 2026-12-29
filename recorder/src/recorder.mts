@@ -1,7 +1,7 @@
 import {cells,differences,invalid,ok,side,type Parsed,type Placement,type Position,type Step} from "./board.mts";
 import {contested,displacement,follow,type Shadow,type Alternatives} from "./shadow.mts";
 import {central,centre} from "./result.mts";
-import {continuationsAfterBreak} from "./recovery.mts";
+import {continuationsAfterBreak,hiddenTurns} from "./recovery.mts";
 import {reconcile} from "./reconcile.mts";
 import {landed,localNoise,masks,passing} from "./disturbance.mts";
 import {engine,score,standard,type Route,type SearchLimits} from "./search.mts";
@@ -546,7 +546,9 @@ export function recorder(start:Position,policy?:SearchLimits){
       solver.moves(m.before,m.from).some(alt=>doubleAdvance(alt)&&end(l).board[alt.to]==="."&&frame[alt.to]===m.before.board[m.from])));
     if(adjusting&&previous&&state.stage==="moving"&&likely.length){
       const lift=differences(anchor.board,previous);
-      if(lift.length===1&&lift.every(i=>previous[i]==="."&&frame[i]==="."))
+      // A witnessed lift from this very pawn followed by a different
+      // lift is a normal handover. Only wait for a piece still in hand.
+      if(lift.length===1&&lift.every(i=>previous[i]==="."&&frame[i]==="."&&likely.every(l=>l.plies.at(-1)?.step.from!==i)))
         return hold("moving","A pawn may have been adjusted. Waiting for the other piece to land.");
     }
     if(!adjusting&&previous&&previous!==anchor.board&&likely.length){
@@ -865,6 +867,27 @@ export function recorder(start:Position,policy?:SearchLimits){
         if(paths.size>recoveryBranches){limited=true;break}
       }
     }
+    // Revisit an apparent three-ply line only at the first landing or
+    // while its previously missing reply is being taken off the board.
+    if(!limited&&changes<=3&&outageDepth>=4)for(const l of [...paths.values()]){
+      const n=l.plies.length-3;
+      if(n<0||end(l).board!==frame||!anchor.lines.some(source=>
+        source.plies.length===n&&source.plies.every((p,i)=>p===l.plies[i])))continue;
+      const [a,b,c]=l.plies.slice(n);
+      if(!a||!b||!c||b.at!==at||c.at!==at)continue;
+      if(previous&&(a.at===at||previous[b.step.from]!=="."||previous[b.step.to]!=="."||
+          previous[a.step.to]!==a.step.after.board[a.step.to]))continue;
+      const extra=hiddenTurns(a.step,b.step,c.step,previous!==null,solver,
+        {plies:outageDepth,branches:recoveryBranches,nodes:limits.nodes-visits});
+      visits+=extra.visits;
+      if(extra.limited){limited=true;break}
+      for(const route of extra.paths){
+        if(n+route.length>maximumPlies){limited=true;break}
+        add(extend(line(l.plies.slice(0,n),l.penalty),route,at,"gap"));
+        if(paths.size>recoveryBranches){limited=true;break}
+      }
+      if(limited)break;
+    }
     recovery=null;
     if(limited||!paths.size){
       if(normal&&!limited&&normal.stage!=="unmatched")return normal;
@@ -967,10 +990,20 @@ export function recorder(start:Position,policy?:SearchLimits){
         // An identical report cannot distinguish a quiet link from a cycle.
         preserveGap(pending.anchor,pending.anchor.common);
       }
-      if(pending?.anchor.board && pending.anchor.stage==="moving" && !returnTo){
-        const changed=differences(frame,pending.anchor.board);
-        const from=changed[0];
-        if(changed.length===1&&from!==undefined&&pending.anchor.board[from]==="."){
+      if(pending?.anchor.board && (pending.anchor.stage==="moving"||pending.anchor.stage==="disturbed") && !returnTo){
+        const before=pending.anchor.board;
+        const changed=differences(frame,before);
+        // One lifted piece may coincide with the repair of an unrelated
+        // knock. Remove only that exact one-square displacement.
+        const held=changed.filter(i=>{
+          if(before[i]!==".")return false;
+          if(changed.length===1)return true;
+          if(changed.length!==3)return false;
+          const repaired=cells(before.slice(0,i)+frame[i]+before.slice(i+1));
+          return repaired.kind==="ok"&&displacement(current(pending.anchor),repaired.value,pending.anchor.lines[0]!.plies,at)!==null;
+        });
+        const from=held[0];
+        if(held.length===1&&from!==undefined){
           const paths:Line[]=[];
           for(const source of pending.lines){
             const p=end(source);

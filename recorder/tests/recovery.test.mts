@@ -368,6 +368,104 @@ test("A bishop check and retreat survive a pawn sliding home during castling",()
   }
 });
 
+test("The lifted bishop can be recapturing on a square that used to hold its own pawn",()=>{
+  const {s,read,play,g,sign}=interrupted("1n2k1nr/r4Npp/2pp4/2b1pK1b/N1P1P3/P7/7P/3R1B1R w k - 7 25");
+  read({f7:"."});take(s.interrupt());
+  g.move("Nxd6+");g.move("Bxd6");play("Ke6",{d6:"."});read({d6:"."});
+  play("Bf8");play("Kxe5");play("h6");const view=read();
+  assert.ok(view.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("partial");
+});
+
+test("A pawn bumped home while a different pawn is repaired can precede a capture",()=>{
+  const {s,read,play,g,sign}=interrupted("1nb4r/2p1n2p/2k5/1B3p2/8/2P1PP1N/Rb1N2P1/3QK3 b - - 0 18");
+  const first={g8:"p",h7:"."},second={f4:".",f3:"P"};
+  read(first);play("Kxb5",first);read({...first,f3:"."});take(s.interrupt());
+  play("f4",second);read(second);play("Bxc3",second);play("Ra6",second);
+  read({...second,c3:"."});read({c3:"."});play("Bg7");play("Ne4");play("Rg8");const v=read();
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("prefix");
+});
+
+test("The king may have escaped check twice while a pawn promoted",()=>{
+  const {s,read,play,g,sign}=interrupted("8/k1p5/2Q1p3/5b2/1P6/p2P1P2/P2N3p/1R3K2 b - - 0 30");
+  read({f5:"."});take(s.interrupt());
+  for(const m of ["Bxd3+","Ke1","h1=Q+"])g.move(m);
+  play("Kf2");read();play("Qxb1");play("Qd5");const v=read();
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("prefix");
+});
+
+test("A repaired d-pawn must not turn a later handover into an extra rook trip",()=>{
+  const {s,read,play,g,sign}=interrupted();
+  const drift={d2:".",d3:"P"};
+  read(drift);take(s.interrupt());g.move("b4");
+  for(const m of ["d6","a3","g6"])play(m,drift);
+  read({...drift,h2:"."});read({h2:"."});play("h3");play("Bxh3");
+  play("Rxh3",{d6:"."});play("d5",{h3:"."});play("Rxh7",{g8:"."});
+  play("Nf6",{h7:"."});play("Rxh8");play("a5");read();
+  assert.deepEqual(s.view().game.lines[0]!.plies.map(p=>p.step.san),g.history());
+  sign("prefix");
+});
+
+test("Two arrivals by Black can sandwich a quiet move by the missing white rook",()=>{
+  const {s,read,play,g,sign}=interrupted("r4r2/3p2k1/pB5p/5p1P/2PP1P2/1R2K3/P4b2/8 w - - 0 36");
+  const drift={b6:".",b5:"B"};
+  read(drift);for(const m of ["Kf3","Rfe8","a4"])play(m,drift);
+  read({...drift,f2:"."});take(s.interrupt());
+  g.move("Bxd4");g.move("Rb4");play("Red8",{b4:"."});read({b4:"."});
+  play("Rb1");play("Rh8");play("Bxd4+",{g7:"."});play("Kf7");
+  const view=read();
+  assert.ok(view.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("partial");
+});
+
+test("Three missing tags can mean two captures and the return of a bishop",()=>{
+  const {s,read,play,g,sign}=interrupted("8/7k/3B4/3bp1p1/4P3/7P/2P2K2/1N5R b - - 5 37");
+  take(s.interrupt());g.move("Bxe4");g.move("Bxe5");play("Bd5",{e5:"."});read({e5:"."});
+  play("Bh8",{d5:"."});play("Bxh1");read({h8:"."});play("Bd4");read({h1:"."});play("Bg2");
+  const view=read();
+  assert.ok(view.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("prefix");
+});
+
+test("A missing pawn may have captured before the queen moved in a four-ply blackout",()=>{
+  const {s,read,play,g,sign}=interrupted("r1bqkbnr/pppp1ppp/Q1n5/4p3/2P5/8/PP1PPPPP/RNB1KBNR b KQkq - 1 3");
+  take(s.interrupt());
+  for(const move of ["bxa6","d3","Qg5"])g.move(move);
+  play("g3",{a6:"."});read({a6:"."});play("a5");read({h2:"."});
+  play("h4");read({c1:"."});read({c1:".",g5:"."});play("Qxc1#");
+  const view=read();
+  assert.ok(view.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("partial","0-1");
+});
+
+test("A bishop detour between rook moves can leave the opposite player on turn",()=>{
+  const {s,read,play,g,sign}=interrupted("Bq1k2BR/p3p3/n2p1b2/2p5/8/1P1PP2b/P1P2KP1/1N1QB3 w - - 0 20");
+  take(s.interrupt());
+  for(const move of ["Rxh3","Ba1","Rf3"])g.move(move);
+  play("Bh8");read();play("c3");play("Kc7");
+  const drift={f3:".",g3:"R"};
+  read(drift);play("b4",drift);play("Qb6",drift);read({...drift,f2:"."});
+  play("Ke2");play("Bf6");const view=read();
+  assert.ok(view.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("partial");
+});
+
+test("An unseen queen capture can hide an extra turn for both sliding pieces",()=>{
+  const {s,read,play,g,sign}=interrupted("1n1Q1br1/r4k2/8/p1N3pp/P3P3/2PP2P1/2R2P1P/5K2 b - - 0 25");
+  take(s.interrupt());
+  for(const move of ["Be7","Qc8","Bd6","Qd7+"])g.move(move);
+  read({d7:"."});read({d7:".",b8:"."});play("Nxd7");
+  read({c5:"."});play("Na6");play("Rxa6",{f2:"."});play("f3",{d6:"."});
+  play("Bxg3");play("h3");
+  const drift={c3:".",d2:"P"};
+  read(drift);for(const m of ["Rga8","Rb2","Bd6","Rb3"])play(m,drift);
+  read({...drift,d7:"."});read({d7:"."});play("Nf6");read();
+  assert.equal(s.view().game.confirmed,0);
+  sign("partial");
+});
+
 test("An invisible first pawn push and an independent reply cannot manufacture a knight trip",()=>{
   const {g,s,read,play,sign}=interrupted();
   take(s.interrupt());g.move("a3");play("Nc6",{a3:".",a2:"P"});

@@ -43,7 +43,7 @@ export function continuationsAfterBreak(p:Position,frame:Placement,previous:Plac
   const paths:Route[]=[];
   const finish=(limited:boolean):Choices=>Object.freeze({paths:Object.freeze(paths),visits,limited});
   const fresh=previous===null;
-  // One to three moves by distinct pieces can be visible together on
+  // Up to three arrivals by distinct pieces can be visible together on
   // reconnect. One of the landings may be missing or a sensor away, even
   // if the literal board is also legal. Check the whole position after
   // every candidate route. A lift alone is not a new move.
@@ -52,8 +52,10 @@ export function continuationsAfterBreak(p:Position,frame:Placement,previous:Plac
     const origins=diff.filter(i=>p.board[i]!=="."&&frame[i]===".");
     if(returned!==undefined){origins.push(returned);arrived.push(returned)}
     if(arrived.length<1||arrived.length>3||origins.length===0||origins.length>6)return true;
-    const max=Math.min(3,limits.plies,origins.length);
     const missing=origins.length>arrived.length;
+    // A captured tag and its captor can both disappear between reports.
+    // Allow a fourth move if the three other landings were all observed.
+    const max=Math.min(arrived.length+Number(missing),limits.plies,origins.length);
     function search(pos:Position,path:Route,hidden:Step|null):boolean{
       for(const from of origins){
         if(side(pos.board[from]!)!==pos.turn||pos.board[from]!==p.board[from]||path.some(m=>m.from===from))continue;
@@ -76,7 +78,8 @@ export function continuationsAfterBreak(p:Position,frame:Placement,previous:Plac
             // The last piece lifted might not have landed yet. Only
             // infer a missing arrival with evidence from a capture,
             // a reply or a pre-break lift followed by further play.
-            const witnessed=suspect.capture||suspect!==m&&(length===2||beforeBreak?.[suspect.from]===".");
+            const between=length===3&&path[1]===suspect;
+            const witnessed=suspect.capture||between||suspect!==m&&(length===2||beforeBreak?.[suspect.from]===".");
             const offset=changed.length===2&&other!==undefined&&near(to,other)&&
               m.after.board[other]==="."&&frame[other]===m.after.board[to];
             if(changed.includes(to)&&(offset||changed.length===1&&witnessed)){
@@ -105,6 +108,32 @@ export function continuationsAfterBreak(p:Position,frame:Placement,previous:Plac
       const witness=lifted.length===1&&beforeBreak?.[lifted[0]!]==="."&&side(p.board[lifted[0]!]!)===p.turn?lifted[0]:undefined;
       for(let i=0;i<64;i++)if((witness===undefined||i===witness)&&side(p.board[i]!)===p.turn&&
          !arrivals(diff,i))return finish(true);
+    }
+  }
+  // After two captures the second captor can be lifted again. Restore
+  // it only on a vacated square where it made a legal capture, including
+  // a recapture on its own former pawn. Keep a plain lift explanation.
+  const missing=diff.filter(i=>frame[i]===".");
+  if(fresh&&limits.plies>=3&&missing.length>=3&&missing.length<=4&&diff.length<=5){
+    if(diff.length===missing.length)paths.push(Object.freeze([]));
+    for(const to of missing){
+      for(const from of missing){
+        if(from===to)continue;
+        if(side(p.board[from]!)===p.turn)continue;
+        const back=frame.split("");
+        back[to]=p.board[from]!;
+        const target=cells(back.join(""));
+        if(target.kind!=="ok")return finish(true);
+        const attempt=solver.gap(p,target.value,3,{...limits,nodes:limits.nodes-visits});
+        visits+=attempt.visits;
+        if(attempt.limited)return finish(true);
+        for(const [a,b,c] of attempt.routes){
+          if(a?.capture&&b?.capture&&b.from===from&&b.to===to&&c&&
+             (a.to===b.to||c.from===a.to&&c.to===a.from))
+            paths.push(Object.freeze([a,b,c]));
+          if(paths.length>limits.branches)return finish(true);
+        }
+      }
     }
   }
   if(fresh){
@@ -205,4 +234,44 @@ export function continuationsAfterBreak(p:Position,frame:Placement,previous:Plac
     }
   }
   return finish(paths.length>limits.branches);
+}
+
+// A three-ply reading can compress a slider's two moves into one.
+// Search only if the observed exchange or a second move by the first
+// piece supplies the intervening turn. An invisible trip out and back
+// supplies no such evidence. Check legal positions including rights.
+export function hiddenTurns(a:Step,b:Step,c:Step,held:boolean,solver:Engine,limits:SearchLimits):Choices{
+  const paths:Route[]=[];
+  let visits=0;
+  const finish=(limited:boolean):Choices=>Object.freeze({paths:Object.freeze(paths),visits,limited});
+  const slider=(m:Step)=>"bBrRqQ".includes(m.before.board[m.from]!);
+  if(limits.plies<4)return finish(false);
+  if(!held){
+    const tag=b.before.board[b.from]!.toLowerCase();
+    if(!slider(b)&&tag!=="k"&&!(tag==="p"&&Math.abs(b.from-b.to)===16))return finish(false);
+    if(a.from===c.to||!a.capture&&!c.capture&&!a.promotion&&!c.promotion)return finish(false);
+    const other=solver.gap(a.after,c.after.board,3,limits);
+    visits+=other.visits;
+    if(other.limited)return finish(true);
+    for(const [out,middle,back] of other.routes){
+      if(out?.from===b.from&&middle?.uci===c.uci&&back?.from===out.to&&back.to===b.to)
+        paths.push(Object.freeze([a,out,middle,back]));
+    }
+  }else{
+    // The missing reply was first seen as a captured piece. Both sides
+    // can have moved twice before the capture, even when that leaves
+    // the same side on turn. Recheck the capture from every valid route.
+    if(limits.plies<5||!slider(a)||!slider(b)||!c.capture||c.to!==b.to)return finish(false);
+    const other=solver.gap(a.before,b.after.board,4,limits);
+    visits+=other.visits;
+    if(other.limited)return finish(true);
+    for(const [one,two,three,four] of other.routes){
+      if(!one||!two||!three||!four||one.from!==a.from||two.from!==b.from||
+          three.from!==one.to||three.to!==a.to||four.from!==two.to||four.to!==b.to)continue;
+      if(++visits>limits.nodes)return finish(true);
+      const capture=solver.moves(four.after,c.from).find(m=>m.uci===c.uci&&m.after.board===c.after.board);
+      if(capture)paths.push(Object.freeze([one,two,three,four,capture]));
+    }
+  }
+  return finish(false);
 }
