@@ -66,6 +66,7 @@ Try `simulate("pawn", 0, 0, 0, 3000, "storm", 1)` on the same object. The first 
 - `npm run opening` enumerates legal three-ply openings and checks delayed recovery after the next reply.
 - `npm run stress -- --seed=17` uses synthetic games. To inspect a single failure use `node tests/stress.mts --seed=17 --case=variable:0`.
 - `node tests/stress.mts --radio --seed=17` checks single and repeated outages. Add `--case=radio-twice:0` to inspect the first game with both interruptions.
+- `npm run stress:scans` replays every GM3 scenario across all connection profiles, six combinations of scan and sensor delays and three seeds. It checks the confirmed PGN against the moves played, the three-second signing hold, the partial label on shortened signed games and replay of the downloaded trace. An unsigned game may still have provisional moves.
 - For tournament replay, decompress the December 2024 or December 2025 Lichess broadcast archive from https://database.lichess.org/#broadcasts as `evidence/2024.pgn` or `evidence/2025.pgn`. The reader checks the edition digest before returning games. Run `node tests/stress.mts --blitz=2025` or `rust-script tests/sweep.rs 17 4 --blitz=2025` for four workers. Archive moves come from Lichess broadcasts under CC BY-SA 4.0. Sensor faults, timings and king placements are simulated.
 
 Count incorrect signed moves, shorter marked scores and temporary false confirmations separately. A matching final position alone cannot verify a game.
