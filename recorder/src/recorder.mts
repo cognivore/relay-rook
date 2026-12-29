@@ -338,6 +338,22 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     // Do not wait for a duplicate packet. A subsequent position can still correct the last move.
     const next=active.flatMap(l=>solver.direct(end(l),frame).map(s=>extend(l,[s],at,"seen")));
     if(next.length){
+      // When the original slide and a second turn both fit, a single
+      // step beyond the captured piece can still be part of that slide.
+      // Preserve the longer line for a reply and the shorter for a return.
+      if(active.length>1&&!reconnecting&&!returnTo&&!state.possibleEnd.length&&
+        next.length<=limits.branches&&active.some(l=>{
+          const tail=l.plies.at(-1),m=tail?.step;
+          if(!tail||!m?.capture||at-tail.at>1000||!"rbq".includes(m.after.board[m.to]!.toLowerCase()))return false;
+          return next.some(n=>{
+            const s=n.plies.at(-1)!.step;
+            return !s.capture&&s.from===m.to&&n.plies.length>l.plies.length+1&&
+              s.to%8-s.from%8===Math.sign(m.to%8-m.from%8)&&(s.to>>3)-(s.from>>3)===Math.sign((m.to>>3)-(m.from>>3));
+          });
+        })){
+        set({possibleEnd:frozen(next)},false);
+        return hold("moving","The piece may have passed its capture square. Waiting for the return or a reply.");
+      }
       // An ordinary capture on a crossing square and en passant after an
       // unseen double push can produce exactly the same report.
       if(!returnTo&&!reconnecting&&active.length===1&&next.length===1){
@@ -2070,8 +2086,8 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     }
     const shorter=twoSlides(match.plies,at,protectedCount,solver);
     if(!shorter)return result;
-    const start=line(match.plies.slice(0,-4),match.penalty);
-    return ok(seen(frozen([extend(start,shorter,at,"gap"),match]),at,"corrected"));
+    const start=line(match.plies.slice(0,shorter.from),match.penalty);
+    return ok(seen(frozen([extend(start,shorter.steps,at,"gap"),match]),at,"corrected"));
   }
   function interrupt(){
     lastRepeat=-Infinity;sampling=false;changedAt=-Infinity;

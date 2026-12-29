@@ -1231,3 +1231,61 @@ test("A reply three files into a slide can look like an extra rook move in both 
   assert.deepEqual(settled.lines.map(l=>l.plies.map(p=>p.step.san)),[g.history(),["Rh2","Kg1","Re2","Rxh5"]]);
   finish(0);
 });
+
+test("A delayed queen crossing leaves room for the capturing rook to overshoot and return",()=>{
+  const {show,finish}=moving("4Qbk1/3R1ppp/p3n3/3pp3/8/4P2P/2P2PPK/3q4 b - - 3 38");
+  for(const square of ["e2","f3","g4"])show("",{d1:".",e2:"q",[square]:"q"});
+  show("Qh5",{e2:"q"});
+  show("",{e2:"q",d5:"."});
+  show("",{e2:"q",d5:".",d7:".",d6:"R"});
+  show("Rxd5",{e2:"q"});show();
+  show("",{d5:".",d4:"R"});show();
+  show("",{h5:".",g5:"q"});
+  show("Qf5");show("f4");show("Nc7");
+  finish();
+});
+
+test("A rook passing the capture square during a delayed recapture does not start a takeback",()=>{
+  const {show,finish}=moving("2R1rbk1/5q2/1p1p2pp/pR1P1p2/PP2p3/2Pn2NP/5PP1/3Q1NK1 b - - 0 27");
+  show("",{e8:".",d8:"r"});show("",{e8:"."});show("",{e8:".",b6:"."});
+  show("Rxc8",{b6:"R",b5:".",c8:"R"});
+  show("Rxb6");
+  show("",{b6:".",b7:"R"});show();
+  show("",{b4:"."});
+  show("axb4");show("cxb4");show("Qxd5");
+  finish();
+});
+
+test("Two sliding rooks exchange on a frozen tag before the knight registers",()=>{
+  const {show,g,finish}=moving("5rk1/2r2pbp/pn1q2p1/3p4/3N1PP1/1P6/P2Q1PBP/2R1R1K1 b - - 5 28");
+  for(const square of ["c6","c5","c4","c3","c2"])show("",{c7:".",[square]:"r"});
+  show("",{c7:"."});
+  show("",{c7:".",e1:".",d1:"R"});
+  show("Rxc1",{c1:"R",e1:"."});
+  g.move("Rxc1");
+  show("Nd7");show("g5");show("Nc5");
+  finish(0);
+});
+
+test("A rook can return to a frozen crossing after the other player moves",()=>{
+  const {show,g,finish}=moving("r3r1k1/pp1n1p1p/q1p2np1/3pNp2/2PP1B2/bP2P3/P1Q1NPPP/R4RK1 b - - 2 14");
+  show("",{a8:".",b8:"r"});
+  show("",{a8:".",b8:"r",c8:"r"});
+  show("Rad8",{c8:"r"});show("",{f4:"B",g5:"B",c8:"r"});
+  g.move("Bg5");show("Rc8");
+  show("",{d7:"."});show("",{d7:".",d6:"N",e5:"."});
+  show("Nxd7",{d6:"N"});show();show("Nxd7");show("Nf4");show("Kg7");
+  finish(0);
+});
+
+test("If the overshoot is a separate move instead, an immediate reply can still confirm it",()=>{
+  const {show,finish}=moving("4Qbk1/3R1ppp/p3n3/3pp3/8/4P2P/2P2PPK/3q4 b - - 3 38");
+  show("Qe2");
+  for(const square of ["f3","g4","h5"])show("",{[square]:"q"});
+  show("",{h5:"q",d5:"."});
+  show("",{h5:"q",d5:".",d7:".",d6:"R"});
+  show("Rxd5",{h5:"q"});show("Qh5");
+  assert.equal(show("Rd4").stage,"moving");
+  show("Qf5");show("f4");show("Nc7");
+  finish();
+});

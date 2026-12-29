@@ -35,18 +35,27 @@ export function directCapture(plies:readonly Ply[],at:number,locked:number,solve
 // A, B, A, B can be two continuous slides. Replay both rays
 // from the original position. Only challenge a run where at least
 // one handover was inferred and neither crossing was a capture.
-export function twoSlides(plies:readonly Ply[],at:number,locked:number,solver:Engine):Route|undefined{
-  const n=plies.length-4;
-  if(n<locked)return;
-  const a=plies[n]!,b=plies[n+1]!,c=plies[n+2]!,d=plies[n+3]!;
-  if(d.at!==at||at-a.at>2000||a.step.capture||b.step.capture||
-    a.step.to!==c.step.from||b.step.to!==d.step.from||
-    !(c.origin==="gap"||b.origin==="gap"||b.origin==="disturbed")||
-    !sameRay(a.step,c.step.to)||!sameRay(b.step,d.step.to)||
-    ![a,b].every(p=>"rbq".includes(p.step.before.board[p.step.from]!.toLowerCase())))return;
-  const first=solver.moves(a.step.before,a.step.from).find(m=>m.to===c.step.to);
-  const reply=first&&solver.direct(first.after,d.step.after.board).find(m=>m.from===b.step.from&&m.to===d.step.to);
-  if(first&&reply)return Object.freeze([first,reply]);
+export function twoSlides(plies:readonly Ply[],at:number,locked:number,solver:Engine):Alternative|undefined{
+  // The recapturing piece can carry the same tag as the victim.
+  // Its landing may first be visible alongside the following move.
+  for(const depth of [4,5]){
+    const n=plies.length-depth;
+    if(n<locked)return;
+    const a=plies[n]!,b=plies[n+1]!,c=plies[n+2]!,d=plies[n+3]!;
+    if(plies.at(-1)!.at!==at||at-a.at>2000||a.step.capture||b.step.capture||
+      a.step.to!==c.step.from||b.step.to!==d.step.from||
+      !(c.origin==="gap"||b.origin==="gap"||b.origin==="disturbed")||
+      !sameRay(a.step,c.step.to)||!sameRay(b.step,d.step.to)||
+      ![a,b].every(p=>"rbq".includes(p.step.before.board[p.step.from]!.toLowerCase())))continue;
+    const first=solver.moves(a.step.before,a.step.from).find(m=>m.to===c.step.to);
+    const reply=first&&solver.direct(first.after,d.step.after.board).find(m=>m.from===b.step.from&&m.to===d.step.to);
+    if(!first||!reply)continue;
+    if(depth===4)return Object.freeze({from:n,steps:Object.freeze([first,reply])});
+    const next=plies[n+4]!;
+    if(!first.capture||!reply.capture||reply.to!==first.to)continue;
+    const final=solver.direct(reply.after,next.step.after.board).find(m=>m.uci===next.step.uci);
+    if(final)return Object.freeze({from:n,steps:Object.freeze([first,reply,final])});
+  }
 }
 
 // A late sensor can change *which* move appears to have come first. Retain
@@ -176,7 +185,7 @@ export function registration(solver:Engine){
           sameRay(b,sq)&&Math.abs(sq-b.from)<Math.abs(b.to-b.from)));
       if(handover<0)continue;
       const during=reports[handover]!;
-      if(during[end]===tag)continue;
+      if(during[end]===tag&&!c)continue;
       const earlier=reports.slice(0,handover);
       const stops=differences(base,during).filter(n=>during[n]===tag);
       // A checking reply can keep the return trip in progress
