@@ -11,6 +11,8 @@ import {warning} from "../src/warning.mts";
 import {summary} from "../src/metrics.mts";
 import {select,tournament,type Match} from "./broadcast.mts";
 import {take} from "./trial.mts";
+import {rated} from "./ratings.mts";
+import {evaluate} from "./adjudicate.mts";
 import {detour} from "./off-axis.mts";
 
 const modes=Object.freeze(["slide","overshoot","knight","asymmetric","sweep","burst","freeze","combined","detour"] as const);
@@ -81,7 +83,7 @@ function physical(game:Match,mode:Mode,seed:number){
   show(take(cells(centre.join(""))),1350);
   return Object.freeze({reports:Object.freeze(reports),overshoots,crossings});
 }
-function trial(game:Match,mode:Mode,seed:number,detail:boolean){
+async function trial(game:Match,mode:Mode,seed:number,detail:boolean,compare:boolean){
   const {reports,overshoots,crossings}=physical(game,mode,seed);
   const pick=random(seed^0x63d21);
   const scan=mode==="sweep"||mode==="combined";
@@ -128,7 +130,8 @@ function trial(game:Match,mode:Mode,seed:number,detail:boolean){
   const wrong=first>=0,short=!wrong&&line.length<truth.length;
   if(detail)console.error("Played",truth.join(" "),"Signed",line.join(" "));
   const focus=wrong?first:short?line.length:Math.max(0,wrongLive-1);
-  return Object.freeze({id:game.id,crossings,overshoots,times:Object.freeze(times),wrong,short,wrongLive,beeps,
+  const ranking=compare?await evaluate(desk.session(),truth):null;
+  return Object.freeze({id:game.id,crossings,overshoots,ranking,times:Object.freeze(times),wrong,short,wrongLive,beeps,
     unmarked:(wrong||short)&&!status.signature?.incomplete,ply:focus+1,actual:line[focus]??null,expected:truth[focus]??null});
 }
 
@@ -142,22 +145,26 @@ const seed=integer("seed",arg("seed")??"39247",0xffffffff);
 const target=arg("game"),id=target===undefined?undefined:integer("game number",target,9999);
 const mode=arg("mode");
 if(mode&&!modes.some(m=>mode===m))throw new Error("Choose a handling test from "+modes.join(", ")+".");
-const selection=select(arg("blitz")??"2024",arg("split"))!;
-const {source,games}=await tournament(selection,id);
+const level=arg("rated");
+if(level!==undefined&&arg("blitz")!==undefined)throw new Error("Choose one of --rated and --blitz so a sample has a single source.");
+const {source,games}=level!==undefined?await rated(level,arg("split"),id):await tournament(select(arg("blitz")??"2024",arg("split"))!,id);
+const compare=level!==undefined||process.argv.includes("--compare");
 const records=[];
 for(const name of modes){
   // Keep the default handling sweep and its Rust worker output compatible.
   if(mode?name!==mode:name==="detour")continue;
   const times:number[]=[],issues=[];
   let short=0,wrong=0,live=0,beeps=0,unmarked=0,crossings=0,overshoots=0;
+  const rankings=[];
   for(const game of games){
-    const {times:elapsed,...r}=trial(game,name,(seed^Math.imul(game.id+1,0x5bd1e995))>>>0,id!==undefined);
+    const {times:elapsed,...r}=await trial(game,name,(seed^Math.imul(game.id+1,0x5bd1e995))>>>0,id!==undefined,compare);
+    if(r.ranking)rankings.push(r.ranking);
     for(const t of elapsed)times.push(t);
     if(r.wrong||r.short||r.wrongLive||r.beeps)issues.push(r);
     short+=Number(r.short);wrong+=Number(r.wrong);live+=Number(!!r.wrongLive);
     beeps+=r.beeps;unmarked+=Number(r.unmarked);crossings+=r.crossings;overshoots+=r.overshoots;
   }
-  records.push({mode:name,games:games.length,correct:games.length-short-wrong,wrong,short,unmarked,live,beeps,crossings,overshoots,timing:summary(times),issues});
+  records.push({mode:name,games:games.length,correct:games.length-short-wrong,wrong,short,unmarked,live,beeps,crossings,overshoots,timing:summary(times),rankings,issues});
 }
 const passed=!records.some(r=>r.wrong||r.unmarked||r.beeps);
 console.log(JSON.stringify({seed,node:process.version,source,records,passed}));

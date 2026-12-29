@@ -15,6 +15,7 @@ enum Scope {
     Variable,
     Blitz2024,
     Blitz2025,
+    Rated(u8),
 }
 
 #[derive(Clone, Copy)]
@@ -48,6 +49,10 @@ fn trial(
         }
         Scope::Variable => {
             node.args(["--long", "--case=variable"]);
+        }
+        Scope::Rated(group) => {
+            node.arg(format!("--rated={group}"))
+                .arg(format!("--split={index}/{workers}"));
         }
         Scope::Blitz2024 | Scope::Blitz2025 => {
             let year = if matches!(scope, Scope::Blitz2024) {
@@ -93,8 +98,10 @@ fn main() -> io::Result<()> {
         [_, _, mode] if mode == "--variable" && matches!(patterns, Patterns::All) => Scope::Variable,
         [_, _, mode] if mode == "--blitz=2024" => Scope::Blitz2024,
         [_, _, mode] if mode == "--blitz=2025" => Scope::Blitz2025,
+        [_, _, mode] if matches!(patterns, Patterns::Handling) && matches!(mode.as_str(),
+            "--rated=0" | "--rated=1" | "--rated=2" | "--rated=3") => Scope::Rated(mode.as_bytes()[8] - b'0'),
         _ => return Err(Error::other(
-            "Use rust-script tests/sweep.rs FIRST_SEED WORKERS [--long|--blitz=2024|--blitz=2025] [--radio] or use --variable alone. For drag and latency measurements select a Blitz edition and --handling.",
+            "Use rust-script tests/sweep.rs FIRST_SEED WORKERS [--long|--blitz=2024|--blitz=2025] [--radio] or use --variable alone. For drag and latency measurements select a Blitz edition or --rated=0 through --rated=3 and --handling.",
         )),
     };
     let first = args[0].parse::<u32>().map_err(|e| {

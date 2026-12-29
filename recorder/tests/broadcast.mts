@@ -20,10 +20,13 @@ type Selection=Readonly<{year:Year;part:number;parts:number}>;
 export function select(edition:string|undefined,split:string|undefined):Selection|null{
   if(edition===undefined&&split===undefined)return null;
   if(edition!=="2024"&&edition!=="2025")throw new Error("Select --blitz=2024 or --blitz=2025 before splitting a tournament.");
+  return Object.freeze({year:edition==="2024"?2024:2025,...partitionOf(split)});
+}
+export function partitionOf(split:string|undefined){
   const partition=/^([0-9]{1,2})\/([1-9][0-9]?)$/.exec(split??"0/1");
   if(!partition||Number(partition[2])>16||Number(partition[1])>=Number(partition[2]))
     throw new Error("Use --split=INDEX/COUNT with 1 to 16 partitions and a zero-based index below the count.");
-  return Object.freeze({year:edition==="2024"?2024:2025,part:Number(partition[1]),parts:Number(partition[2])});
+  return Object.freeze({part:Number(partition[1]),parts:Number(partition[2])});
 }
 export function turn(m:Move):Turn{
   const from=index(m.from),to=index(m.to);
