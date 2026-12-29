@@ -62,6 +62,37 @@ export function twoSlides(plies:readonly Ply[],at:number,locked:number,solver:En
   }
 }
 
+// A knight may trigger an adjacent square on its second jump. That
+// crossing can itself complete a legal three-ply route through the
+// wrong first landing. Recheck both jumps and the intervening reply
+// from their original position once the destination registers.
+function inferredJumps(plies:readonly Ply[],at:number){
+  const a=plies.at(-3),b=plies.at(-2),c=plies.at(-1);
+  return a&&b&&c&&at-c.at<1000&&a.step.to===c.step.from&&
+    a.step.before.board[a.step.from]!.toLowerCase()==="n"&&
+    !a.step.capture&&!c.step.capture&&(a.origin==="gap"||a.origin==="corrected")&&
+    (c.origin==="gap"||c.origin==="corrected")?Object.freeze({a,b,c}):undefined;
+}
+export function corner(plies:readonly Ply[],frame:Placement,at:number,solver:Engine){
+  const pair=inferredJumps(plies,at);
+  if(!pair)return;
+  const {a,b,c}=pair;
+  const via=c.step.to,prior=c.step.after.board;
+  if(frame[via]!==".")return;
+  const delta=differences(prior,frame);
+  if(delta.length!==2)return;
+  const to=delta.find(i=>i!==via)!;
+  if(prior[to]!=="."||frame[to]!==prior[via]||Math.abs(to%8-via%8)>1||Math.abs((to>>3)-(via>>3))>1)return;
+  const paths:Route[]=[];
+  for(const first of solver.moves(a.step.before,a.step.from)){
+    if(first.capture||first.to===via||Math.abs(first.to%8-via%8)>1||Math.abs((first.to>>3)-(via>>3))>1)continue;
+    const middle=solver.moves(first.after,b.step.from).find(m=>m.uci===b.step.uci);
+    const last=middle&&solver.direct(middle.after,frame).find(m=>m.from===first.to&&m.to===to);
+    if(middle&&last)paths.push(Object.freeze([first,middle,last]));
+  }
+  return Object.freeze(paths);
+}
+
 // A late sensor can change *which* move appears to have come first. Retain
 // the onset of each uninterrupted vacancy, never across a connection cut.
 export function registration(solver:Engine){
@@ -106,7 +137,8 @@ export function registration(solver:Engine){
     }
     return false;
   }
-  function possiblePawnReturn(pawn:Ply,reply:Step,at:number){
+  function possiblePawnReturn(pawn:Ply,response:Ply,at:number){
+    const {step:reply,at:replyAt}=response;
     // A duplicate along the outward path is routine. Suspect a
     // return only if the crossing lit again or the full advance
     // disappeared as quickly as its preceding contact cleared.
@@ -114,11 +146,14 @@ export function registration(solver:Engine){
     // Non-overlapping reports can show the same overshoot. If the
     // far tag clears faster than the pawn traversed the crossing, a
     // missed return is consistent with an ordinary diagonal capture.
+    // Allow time for the return before the capture itself registered.
     const cleared=vacantSince[move.to]!;
-    if(pawn.origin==="corrected"&&cleared>=pawn.at&&cleared<at){
+    if(pawn.origin==="corrected"&&cleared>=pawn.at&&cleared<replyAt&&replyAt-cleared>cleared-pawn.at){
       const near=(move.from+move.to)/2,tag=move.before.board[move.from];
       const j=points.findIndex(p=>p.at===pawn.at&&p.board[move.to]===tag);
-      const crossing=points[j-1];
+      // The two tags can be separated by one empty scan.
+      const prior=points[j-1];
+      const crossing=prior?.board[near]==="."&&prior.board[move.from]==="."?points[j-2]:prior;
       if(crossing&&crossing.board[near]===tag&&crossing.board[move.from]==="."&&
         cleared-pawn.at<pawn.at-crossing.at&&
         points.some(p=>p.at===cleared&&p.board[reply.from]===reply.before.board[reply.from]))return true;
@@ -129,10 +164,10 @@ export function registration(solver:Engine){
       (contact.move.to===move.to||vacantSince[move.to]!-pawn.at<=pawn.at-contact.at);
   }
   function unsettled(plies:readonly Ply[],at:number){
-    let safe=Infinity;
+    let safe=inferredJumps(plies,at)?plies.length-3:Infinity;
     if(contact&&at-contact.at<1000){
       const m=plies[contact.index]?.step;
-      if(m&&m.uci===contact.move.uci&&m.before.fen===contact.move.before.fen)safe=contact.index;
+      if(m&&m.uci===contact.move.uci&&m.before.fen===contact.move.before.fen)safe=Math.min(safe,contact.index);
     }
     // A missing piece followed by an apparent capture can instead be
     // a still-unreported landing and a quiet reply on that square.

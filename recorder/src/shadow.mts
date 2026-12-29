@@ -6,7 +6,7 @@ import type {Ply} from "./recorder.mts";
 // previous piece. Carry the literal reading and a separate, reversible displacement.
 export type Shadow=Readonly<{
   since:number;from:number;to:number|null;tag:string;baseline:number;position:Position;plies:readonly Ply[];
-  complete:boolean;landed:boolean;restored:boolean;
+  complete:boolean;landed:boolean;restored:boolean;corner?:true;
 }>;
 export function displacement(p:Position,raw:Placement,plies:readonly Ply[],at:number):Shadow|null{
   const diff=differences(p.board,raw);
@@ -56,7 +56,7 @@ export function contested(shadows:readonly Alternatives[],plies:readonly Ply[],a
     // distinguishes the histories, even if the repair takes several turns.
     const last=s.plies[s.baseline-1];
     const glide=last&&last.step.to===s.from&&s.since-last.at<50;
-    if(glide&&at-s.since>=1000)continue;
+    if(glide&&at-s.since>=1000||s.corner&&s.plies.length>=s.baseline+2)continue;
     const n=Math.min(s.plies.length,plies.length);
     for(let i=0;i<n;i++){
       if(plies[i]!.step.uci!==s.plies[i]!.step.uci){safe=Math.min(safe,i);break}

@@ -298,3 +298,14 @@ test("A slow rook recapture can outlast two seconds while its victim is still mi
   assert.ok(candidates.includes("Qxh1 Rxh1"),candidates.join(" / "));
   assert.deepEqual(score(),[]);
 });
+
+test("A slow approach followed immediately by a capture is evidence of the full push",()=>{
+  const {s}=trial("6k1/5pp1/8/4P3/8/8/8/6K1 b - - 0 1");
+  const moved=shift(s.view().start.board,{f7:"."});
+  take(s.observe(shift(moved,{f6:"p"}),100));
+  take(s.observe(shift(moved,{f5:"p"}),410));
+  take(s.observe(moved,522));
+  take(s.observe(shift(moved,{e5:".",f6:"P"}),553));
+  const v=take(s.observe(shift(moved,{e5:".",f6:"p",g7:"."}),901));
+  assert.deepEqual(v.lines.map(l=>l.plies.map(p=>p.step.san)),[["f5","exf6","gxf6"]]);
+});

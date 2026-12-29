@@ -7,7 +7,7 @@ import {continuationsAfterBreak,hiddenTurns} from "./recovery.mts";
 import {reconcile} from "./reconcile.mts";
 import {excursion,joined,returned} from "./deferred.mts";
 import {witnessed} from "./witnessed.mts";
-import {directCapture,registration,twoSlides} from "./registration.mts";
+import {corner,directCapture,registration,twoSlides} from "./registration.mts";
 import {landed,localNoise,masks,passing} from "./disturbance.mts";
 import {answeredSlide,crossing,crossingCapture,delayedCapture,frozenOvershoot,handover,lateLanding,missedTarget,passingStop,resumeSlide,sweptCapture,sameRay,trail} from "./drag.mts";
 import {engine,score,standard,type Route,type SearchLimits} from "./search.mts";
@@ -1763,7 +1763,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         const first=group[0]!;
         return group.every(s=>s.plies.length<=maximumPlies&&s.position.board===first.position.board);
       }
-      const resumed=live.filter(group=>group[0]!.restored&&group[0]!.plies.length>group[0]!.baseline&&consistent(group));
+      const resumed=live.filter(group=>group[0]!.restored&&(group[0]!.corner||group[0]!.plies.length>group[0]!.baseline)&&consistent(group));
       const resume=resumed[0];
       const resolved=resume?.[0];
       const restoring=resolved?.landed&&previous?.[resolved.plies.at(-1)!.step.from]===".";
@@ -1781,6 +1781,12 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         }
         if(paths.size>limits.branches)return ok(set({stage:"limit",note:"Too many possible displacements. Keep the original readings."}));
         if(paths.size>1)return ok(seen([...paths.values()],at,"corrected"));
+      }
+      if(resume&&resolved?.corner&&resolved.complete){
+        // Returning the bumped knight can itself look like a new
+        // displacement in the opposite direction. Retire that echo.
+        shadows=frozen(inPlay);
+        return ok(seen(resume.map(s=>line(s.plies)),at,"corrected"));
       }
       if(resume&&resolved&&(restoring||!literal())){
         // If treating the nudge as a move required rewriting the
@@ -2023,6 +2029,37 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
   function checked(frame:Placement,at:number):Parsed<View>{
     const previous=state;
     const result=observed(frame,at);
+    if(!restore&&!policy&&result.kind==="ok"&&previous.board!==frame&&
+       !previous.pendingCastle&&!previous.restore&&previous.reviewFrom===null&&!recovery&&!landing&&!unresolved&&
+       (previous.stage==="ready"||previous.stage==="moving"||previous.stage==="disturbed")&&
+       state.stage!=="signal"&&state.stage!=="takeback"&&state.reviewFrom===null&&!state.restore){
+      const base=previous.lines[0]!,from=base.plies.length-3;
+      const last=base.plies.at(-1)?.step;
+      if(last&&last.before.board[last.from]!.toLowerCase()==="n"&&from>=protectedCount&&previous.common>=from&&
+          previous.lines.every(l=>l.plies.length===base.plies.length&&
+        l.plies[from]!.step.from===base.plies[from]!.step.from&&l.plies[from+1]!.step.uci===base.plies[from+1]!.step.uci)){
+        const paths=corner(base.plies,frame,at,solver);
+        if(paths?.length){
+          const readings=recent.filter(v=>v.at>=base.plies[from]!.at-1100).map(v=>v.board!);
+          const prefix=line(base.plies.slice(0,from),base.penalty);
+          const options=paths.map(r=>extend(prefix,r,at,"gap",score(r,readings)));
+          if(state.stage==="ready")for(const l of state.lines){
+            if(!options.some(x=>x.plies.length===l.plies.length&&commonPrefix([x,l])===x.plies.length))options.push(l);
+          }
+          if(options.length<=limits.branches){
+            // If the old endpoint was a real stop and the new one
+            // merely a bump, the tag can return during the next turn.
+            const prior=previous.lines.flatMap(l=>{
+              const slip=displacement(end(l),frame,l.plies,at);
+              return slip?[Object.freeze({...slip,corner:true})]:[];
+            });
+            shadows=prior.length?frozen([frozen(prior)]):frozen([]);
+            delayed=undefined;beforeSignal=null;
+            return ok(seen(frozen(options.sort((a,b)=>a.penalty-b.penalty)),at,"corrected"));
+          }
+        }
+      }
+    }
     if(!restore&&!policy&&result.kind==="ok"&&previous.board!==frame&&!state.pendingCastle&&
        !state.possibleEnd.length&&!recovery&&!landing&&!unresolved&&state.reviewFrom===null&&
        ["disturbed","limit","unmatched","moving"].includes(state.stage)){
@@ -2065,7 +2102,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       const unit=m.before.turn==="w"?-8:8;
       if((m.from>>3)!==(m.before.turn==="w"?6:1)||reply.step.to!==m.from+unit)continue;
       const long=doubleAdvance(m);
-      if(long?!(sensors.possiblePawnReturn(pawn,reply.step,at)||reply.origin==="gap"):
+      if(long?!(sensors.possiblePawnReturn(pawn,reply,at)||reply.origin==="gap"):
         !sensors.pawnContact(pawn,reply.step,at,m.from+2*unit)&&!sensors.pawnContact(pawn,reply.step,at,m.from+3*unit))continue;
       const other=solver.moves(m.before,m.from).find(p=>p.to===m.from+unit*(long?1:2));
       const take=other&&solver.direct(other.after,reply.step.after.board).find(p=>p.uci===reply.step.uci);

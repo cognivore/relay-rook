@@ -326,3 +326,46 @@ test("A frozen queen and a sliding capture can both clear before a quiet next mo
   assert.ok(histories(v).includes(g.history().join(" ")),histories(v).join(" / "));
   assert.deepEqual(score(),["e4","d5","exd5","Qxd5","Nc3"]);
 });
+
+test("A dragged knight can cross a legal square for a different two-jump route",()=>{
+  const {read,g,score}=trial("2r1k2r/1bqnbppp/p2pp3/1pn3P1/3NP2P/PBN1BP2/1PP3Q1/R3K2R b - - 0 1");
+  read("",{d7:"."});
+  read("Ne5");
+  read("",{b3:"."});
+  read("Ba2",{e5:"."});
+  read("",{e5:".",d5:"n"});
+  read("",{e5:"."});
+  const landed=read("Nc4");
+  assert.ok(histories(landed).includes(g.history().join(" ")),histories(landed).join(" / "));
+  read("Bxc4");
+  const v=read("bxc4");
+  assert.ok(histories(v).includes(g.history().join(" ")),histories(v).join(" / "));
+  assert.deepEqual(score(),g.history().slice(0,v.confirmed));
+});
+
+test("A missed knight landing and the corner on its next turn cannot certify two invented knight trips",()=>{
+  const {read,g,score}=trial("rnbqkb1r/ppp1n1pp/3p1p2/4p3/2B1P3/3P1N2/PPP2PPP/RNBQK2R w - - 0 1");
+  read("",{b1:"."});
+  read("",{b1:".",b8:"."});
+  read("Nbd2",{},true);
+  read("Nbc6",{d2:".",e2:"N"});
+  assert.deepEqual(score(),[]);
+  const landed=read("Nf1");
+  assert.ok(histories(landed).includes(g.history().join(" ")),histories(landed).join(" / "));
+  read("Bg4");read("h3");
+  assert.deepEqual(score(),g.history().slice(0,4));
+});
+
+test("An actual knight bump can return from the same corner, immediately or during the reply",()=>{
+  for(const reply of [false,true]){
+    const {read,g,score}=trial("rnbqkb1r/ppp1n1pp/3p1p2/4p3/2B1P3/3P1N2/PPP2PPP/RNBQK2R w - - 0 1");
+    read("Nc3",{},true);read("Nbc6",{},true);read("Ne2");
+    read("",{e2:".",f1:"N"});
+    if(reply)read("Bg4",{e2:".",f1:"N"});
+    const v=read();
+    assert.ok(histories(v).includes(g.history().join(" ")),histories(v).join(" / "));
+    if(!reply)read("Bg4");
+    read("h3");
+    assert.deepEqual(score(),g.history().slice(0,4));
+  }
+});
