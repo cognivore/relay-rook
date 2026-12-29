@@ -191,6 +191,8 @@ for(const mode of modes){
   let dropped=0,stale=0,cuts=0,rejected=0;
   let plies=0,landings=0,correctNow=0,wrongCommitted=0,exact=0,retained=0,bad=0,late=0,estimate=0;
   let signedExact=0,signedWrong=0,flagged=0,wrongUnmarked=0,unmarkedShort=0;
+  let shortSame=0,shortDistinct=0,shortReview=0,shortDiverged=0,shortOther=0,signedPlies=0;
+  const identity=(fen:string)=>fen.split(" ",4).join(" ");
   const faults:Readonly<{game:number;ply:number;at:number;phase:"read"|"sign"|"final"|"short"}>[]=[];
   const times:number[]=[];
   for(const {id:n,line,result}of corpus){
@@ -215,6 +217,7 @@ for(const mode of modes){
       const board=packet?take(decode(packet)).board:f.board;
       const call=lab&&event?lab.inject(event):null;
       if(call&&event?.action!=="data"){
+        if(focus!==undefined&&event)console.log(f.ply,"radio",event.action,f.landed?"land":"touch",truth[f.ply-1]??"start",call.status.game.stage);
         assert.equal(call.outcome,event?.action==="stale"?"stale":event?.action==="drop"?"dropped":
           event?.action==="restart"||event?.action==="lost"?"accepted":"rejected");
         continue;
@@ -231,7 +234,8 @@ for(const mode of modes){
         const steps=v.lines[0]!.plies;
         const first=steps.findIndex((p,j)=>p.step.uci!==truth[j]);
         console.log(f.ply,f.landed?"land":"touch",truth[f.ply-1],"[" +noise+"]",v.stage,v.common,v.confirmed,
-          first<0?"-":first+1,steps.slice(-3).map(p=>p.step.uci).join(" "),v.lines.length,"r"+v.restore,"tail"+v.possibleEnd.map(l=>l.plies.length).join("/"),v.note);
+          first<0?"-":first+1,steps.slice(-3).map(p=>p.step.uci).join(" "),v.lines.length,"r"+v.restore,"tail"+v.possibleEnd.map(l=>l.plies.length).join("/"),
+          steps.slice(-3).map(p=>p.origin).join("/"),"review",v.reviewFrom,"from",v.uncertainFrom,v.note);
       }
       if(f.landed){
         landings++;
@@ -311,6 +315,23 @@ for(const mode of modes){
     if(signed.signature?.incomplete)flagged++;
     const selected=signed.game.lines[0]!.plies.slice(0,signed.decision!.through);
     const incorrect=selected.findIndex((p,i)=>p.step.uci!==truth[i]);
+    signedPlies+=selected.length;
+    if(selected.length<truth.length&&incorrect<0){
+      // Classify a shortened score separately from a bad move. Matching
+      // turn and rights means future legal moves alone cannot sort the two
+      // positions. This says nothing about claims based on their histories.
+      const alternatives=[...v.lines,...v.possibleEnd];
+      const correct=alternatives.find(l=>l.plies.length===truth.length&&l.plies.every((p,i)=>p.step.uci===truth[i]));
+      if(!correct)shortDiverged++;
+      else{
+        const key=identity(correct.plies.at(-1)?.step.after.fen??root.fen);
+        const different=alternatives.filter(l=>l.plies.length!==truth.length||l.plies.some((p,i)=>p.step.uci!==truth[i]));
+        if(different.some(l=>identity(l.plies.at(-1)?.step.after.fen??root.fen)===key))shortSame++;
+        else if(different.length)shortDistinct++;
+        else if(v.reviewFrom!==null)shortReview++;
+        else shortOther++;
+      }
+    }
     if(issued){
       const slip=new Chess();slip.loadPgn(s.pgn());
       assert.equal(slip.getHeaders().Result,result);
@@ -331,6 +352,7 @@ for(const mode of modes){
   const t=summary(times)!;
   const fixed=(x:number)=>Number(x.toFixed(4));
   records.push({mode,games:focus===undefined?corpus.length:1,plies,landings,correctNow,wrongCommitted,exact,retained,bad,late,estimate,
-    signedExact,signedWrong,flagged,wrongUnmarked,unmarkedShort,faults,dropped,stale,cuts,rejected,reports:times.length,p50:fixed(t.p50),p95:fixed(t.p95),p99:fixed(t.p99),max:fixed(t.maximum)});
+    signedExact,signedWrong,flagged,wrongUnmarked,unmarkedShort,signedPlies,shortSame,shortDistinct,shortReview,shortDiverged,shortOther,
+    faults,dropped,stale,cuts,rejected,reports:times.length,p50:fixed(t.p50),p95:fixed(t.p95),p99:fixed(t.p99),max:fixed(t.maximum)});
 }
 console.log(JSON.stringify({seed:seedInput,node:process.version,source:issued?.source,records},null,2));

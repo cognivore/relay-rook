@@ -1,0 +1,213 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {Chess} from "chess.js";
+import {initial,position,type Placement} from "../src/board.mts";
+import {session,replay} from "../src/session.mts";
+import {settings} from "../src/trace.mts";
+import {take,shift} from "./trial.mts";
+
+function interrupted(fen=initial){
+  const g=new Chess(fen);
+  const s=session(settings(take(position(fen))));
+  const sample=(board:Placement)=>take(s.sample(board,s.view().at+10,"pro36")).game;
+  const report=(changes:Readonly<Record<string,string>>={})=>shift(take(position(g.fen())).board,changes);
+  const read=(changes?:Readonly<Record<string,string>>)=>sample(report(changes));
+  function play(move:string,changes?:Readonly<Record<string,string>>){
+    g.move(move);return read(changes);
+  }
+  function sign(match:"complete"|"partial"|"prefix"="complete"){
+    const keys:Record<string,string>={};
+    for(const p of g.board().flat())if(p?.type==="k")keys[p.square]=".";
+    sample(report({...keys,d5:"k",e4:"K"}));
+    const signed=take(s.advance(s.view().at+3000));
+    assert.equal(signed.decision?.result,"1-0");
+    const saved=new Chess();saved.loadPgn(s.pgn());
+    const recorded=saved.history(),moves=g.history();
+    assert.deepEqual(recorded,moves.slice(0,recorded.length),"The slip may omit disputed plies but must never substitute a different history.");
+    if(match==="partial")assert.ok(recorded.length<moves.length);
+    if(match==="complete"){
+      assert.equal(recorded.length,moves.length);
+      assert.equal(signed.signature?.incomplete,false);
+    }
+    if(recorded.length<moves.length){
+      assert.equal(signed.signature?.incomplete,true);
+      assert.equal(saved.getHeaders().RookScore,"partial");
+    }
+    assert.deepEqual(take(replay(s.trace())).view(),s.view());
+  }
+  read();
+  return Object.freeze({g,s,read,play,sign});
+}
+
+test("The same two empty squares on reconnect can mean lifts or a hidden exchange",()=>{
+  for(const exchange of [false,true]){
+    const {g,s,read,play,sign}=interrupted("7k/8/8/4b3/R7/6P1/7P/4K3 w - - 0 1");
+    take(s.interrupt());
+    const held={e5:".",h2:"."};
+    g.move("Re4");
+    if(exchange){g.move("Bxg3");g.move("hxg3")}
+    read(held);
+    const repeat=read(held);
+    assert.ok(repeat.confirmed<=1);
+    play(exchange?"Kg7":"Bd6");
+    assert.equal(s.view().game.lines[0]!.plies.length,g.history().length);
+    // The rook can cross e5 only once the bishop is truly gone.
+    play("Re8");
+    read();sign();
+  }
+});
+
+test("A nudge that looks like a move before a break can stay through several more turns",()=>{
+  const {g,s,read,play,sign}=interrupted();
+  const bump={e2:".",e3:"P"};
+  read(bump);take(s.interrupt());
+  g.move("Nf3");
+  play("Nc6",bump);
+  assert.equal(read(bump).confirmed,0);
+  play("d4",bump);
+  read({g8:"."});
+  play("Nf6");
+  read();sign();
+});
+
+test("A landing inside a radio gap is recovered even if the next player already lifted",()=>{
+  const {g,s,read,play,sign}=interrupted();
+  take(s.interrupt());
+  g.move("Nf3");
+  const lifted={d2:"."};
+  play("Nf6",lifted);read(lifted);
+  play("d4");play("d5");read();
+  sign();
+});
+
+test("A still lifted rook cannot rewrite its first landing during a break",()=>{
+  const {g,s,read,play,sign}=interrupted("8/1q2p2k/4b1pb/2p1Pp1p/1rP4P/RPQ2NB1/6PK/8 b - - 2 44");
+  take(s.interrupt());
+  g.move("Qe4");g.move("Ra7");g.move("Rb7");
+  read({a7:"."});play("Ra6");read();
+  sign("partial");
+});
+
+test("A rook returning after a gap rules out a fictitious exchange",()=>{
+  const {g,s,read,play,sign}=interrupted("4b3/p5kp/1p3p2/8/8/1Pr2P2/P1BR1KPP/8 w - - 0 36");
+  take(s.interrupt());
+  g.move("Be4");g.move("Rc7");g.move("Rc2");
+  read({c7:"."});play("Rd7");read();
+  sign("partial");
+});
+
+test("A one-square nudge after a blackout can itself be a legal rook move",()=>{
+  const {s,read,play,sign}=interrupted("r4rk1/1b1nqpp1/pp5p/2p1N3/3PpP2/2N1PR2/PP4PP/R2Q2K1 w - - 0 16");
+  take(s.interrupt());
+  const offset={g3:".",h3:"R"};
+  play("Rg3",offset);
+  assert.equal(read(offset).confirmed,0);
+  play("Rad8",offset);
+  read({d1:"."});play("Qg4");read();
+  sign("prefix");
+});
+
+test("Do not certify the adjacent square when a reply also vanished before repair",()=>{
+  const {g,s,read,play,sign}=interrupted("5rk1/p1q1p1b1/2p4p/4Nrpn/3P4/3QPP2/PB4BK/2R1R3 w - - 1 37");
+  const slide={f1:".",e2:"R"};
+  take(s.interrupt());g.move("Rf1");
+  for(const san of ["Bxe5+","dxe5","Rxe5","Bxe5","Qxe5+"]){
+    play(san,slide);
+    assert.equal(read(slide).confirmed,0);
+  }
+  read();read();sign();
+});
+
+test("A handover after another handover disambiguates a possible recapture",()=>{
+  const {g,read,play,sign}=interrupted("5r2/p4qpk/1p5p/2p1Rp2/P4Q2/1P1P2P1/2P4P/6K1 b - - 2 38");
+  play("Qf6");g.move("Qe3");
+  assert.equal(play("Qg6").lines.length,2);
+  assert.ok(play("Re6",{g6:"."}).possibleEnd.length);
+  play("Qg4",{e3:"."});play("Qf2",{f5:"."});play("f4");read();
+  sign();
+});
+
+test("An apparently replaced rook may have been knocked back from its new square",()=>{
+  const {g,s,read,play,sign}=interrupted("2r2rk1/pb3pp1/1p2p2p/8/2nBP3/bBP2P2/P3N1PP/2RR1K2 w - - 2 21");
+  read({c1:"."});take(s.interrupt());
+  const back={b1:".",c1:"R"};
+  for(const m of ["Rb1","Rfd8","e5","Ba6"])play(m,back);
+  read({...back,f1:"."});read({f1:"."});play("Kf2");play("Nb2");
+  assert.deepEqual(read().lines[0]!.plies.map(p=>p.step.san),g.history());
+  sign("prefix");
+});
+
+test("An apparent three-ply rook manoeuvre can be a single slide and a reply",()=>{
+  const {g,s,read,play,sign}=interrupted("8/r7/6R1/4N2k/4K3/8/8/8 w - - 15 66");
+  read({g6:"."});take(s.interrupt());g.move("Rg2");
+  const bump={g2:".",h1:"R"};
+  for(const m of ["Kh6","Kf5","Kh7"])play(m,bump);
+  read({...bump,f5:"."});read({f5:"."});play("Kf6");play("Ra6+");
+  assert.deepEqual(read().lines[0]!.plies.map(p=>p.step.san),g.history());
+  sign("prefix");
+});
+
+test("A double pawn push may be reported a square short for several turns",()=>{
+  const {s,read,play,sign}=interrupted("8/pk3p1p/6p1/K7/PP6/2n4P/6P1/8 b - - 2 49");
+  read({f7:"."});take(s.interrupt());
+  const off={f5:".",f6:"p"};
+  for(const m of ["f5","b5","Nd5","b6"]){
+    play(m,off);
+    assert.equal(read(off).confirmed,0);
+  }
+  read({...off,a7:"."});play("axb6+");play("Kb5");read();
+  sign();
+});
+
+test("Opposite lifts on reconnect can hide a complete knight repetition",()=>{
+  const {g,s,read,play,sign}=interrupted("8/1n1b4/4k2p/1p4pP/1B1K2P1/3N4/8/8 w - - 2 52");
+  take(s.interrupt());g.move("Ne5");g.move("Nd6");
+  play("Nd3",{d6:"."});play("Nb7",{d3:"."});
+  play("Ne5");play("Nd6");play("Nd3");read();
+  sign("partial");
+});
+
+test("A radio break cannot settle a pending repetition as a takeback",()=>{
+  const {g,s,read,play,sign}=interrupted("6k1/2pb2p1/1p1p3p/3Ppq2/pPP5/PnN1P1PP/4Q1BK/8 b - - 2 30");
+  play("Nc1");play("Qd1");play("Nb3");play("Qe2");g.move("Nc1");
+  assert.equal(play("Qd1").stage,"takeback");take(s.interrupt());
+  play("Nb3",{d1:"."});play("Qe2");play("Nc1");read();
+  sign("partial");
+});
+
+test("An apparent bump cannot spend the entire search on invisible round trips",()=>{
+  const {g,s,play,sign}=interrupted("r1bq1rk1/ppp2pp1/2np1n1p/2b1p3/2B1P3/2PP1N2/PP3PPP/RNBQR1K1 w - - 2 8");
+  take(s.interrupt());
+  g.move("h3");
+  play("a5");play("Bb3");play("Ba7");play("Nbd2");
+  sign();
+});
+
+test("An unseen rook lift after a break can imitate a captured rook",()=>{
+  const {g,s,play,read,sign}=interrupted("4rrk1/1p1b1ppp/p5n1/4p1q1/3N4/1BP2R1P/PPQ2PP1/3R3K w - - 2 23");
+  take(s.interrupt());g.move("Rg3");
+  play("Qf6",{g3:"."});
+  play("Rf3",{f6:"."});
+  play("Qb6");g.move("Nf5");play("e4");read();
+  sign("partial");
+});
+
+test("Do not certify an earlier queen check as a different move after a nudge and repetition",()=>{
+  const {g,s,play,read,sign}=interrupted("6k1/pQ3pp1/7p/3n4/4qB2/6P1/P6P/6K1 b - - 3 34");
+  const drift={b7:".",c7:"Q"};
+  read(drift);play("Qe1+",drift);take(s.interrupt());
+  g.move("Kg2");g.move("Qe2+");play("Kg1",drift);
+  read({...drift,d5:"."});play("Nxf4");
+  g.move("gxf4");play("Qg4+");play("Kh1");read();
+  sign("prefix");
+});
+
+test("Missing two landings and a bumped pawn cannot justify a made-up queen sortie",()=>{
+  const {g,s,play,read,sign}=interrupted("rnbqk1nr/p1pp1ppp/1p2p3/8/1bPP4/2N5/PP2PPPP/R1BQKBNR w KQkq - 2 4");
+  take(s.interrupt());g.move("e4");
+  const drift={e4:".",f3:"P"};
+  play("Bb7",drift);play("Qc2",drift);play("Qh4",drift);
+  read({...drift,f1:"."});read({f1:"."});play("Bd3");
+  read({f7:"."});play("f5");read();
+  sign("prefix");
+});

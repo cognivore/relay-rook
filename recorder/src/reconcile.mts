@@ -10,7 +10,8 @@ const distance=(i:number,j:number)=>Math.max(Math.abs((i%8)-(j%8)),Math.abs((i>>
 // vacated square. The replacement must be legal from the original position, then every
 // intermediate move must still be legal, with SAN and position rights recomputed.
 export function reconcile(
-  plies:readonly Ply[],frame:Placement,locked:number,solver:Engine,capacity:SearchLimits
+  plies:readonly Ply[],frame:Placement,locked:number,solver:Engine,capacity:SearchLimits,
+  unsettled:number|null=null
 ):Repairs{
   const candidates:Repair[]=[];
   let visited=0,limited=false;
@@ -45,7 +46,12 @@ export function reconcile(
       }
       if(path.length!==plies.length-i)continue;
       let possibilities:readonly Route[]=[];
-      if(p.board===frame)continue;
+      if(p.board===frame){
+        // During a fresh blackout the first placement can still be in
+        // dispute. The repair itself can be the final playing report.
+        if(unsettled===null||i<unsettled||plies[i]!.origin!=="gap")continue;
+        possibilities=[Object.freeze([])];
+      }
       else if(shortest>=1) {
         const direct=solver.direct(p,frame);
         if(direct.length)possibilities=direct.map(m=>[m]);
