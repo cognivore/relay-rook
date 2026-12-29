@@ -3,6 +3,7 @@ import {display} from "./board.mts";
 import {label,glyph} from "../src/diagram.mts";
 import {discrepancies} from "../src/disturbance.mts";
 import {current,type Ply} from "../src/recorder.mts";
+import {explanation} from "../src/ranking.mts";
 import {notation} from "../src/score.mts";
 import type {Advice} from "../src/uci.mts";
 import type {Session} from "../src/session.mts";
@@ -120,7 +121,7 @@ export function view(){
       text("outcome",signed.reason==="kings"||signed.reason==="declared"?"Result recorded":signed.reason[0]!.toUpperCase()+signed.reason.slice(1));
       const pick=ranking?.choices[0];
       text("slipNote",pending?"Comparing possible move orders on this device…":pick?
-        v.lines.length+" histories fit. "+(pick.selected?ranking!.method+" chose "+pick.selected.san+" at ply "+(pick.ply+1)+
+        v.lines.length+" histories fit. "+(pick.selected?explanation(pick)+" at ply "+(pick.ply+1)+
         ". Also possible "+pick.other.join(", ")+".":"Kept the shorter line. Play may have continued with "+pick.other.join(", ")+"."):sig.incomplete?"Some moves remain unresolved. Save the trace alongside the result.":live?"Set up the next game to begin automatically.":"This result is saved in the trace.");
     }
     if(status.signal&&!signed){

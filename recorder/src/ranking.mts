@@ -4,8 +4,17 @@ import type {View} from "./recorder.mts";
 type Line=View["lines"][number];
 export type Fork=Readonly<{ply:number;steps:readonly Step[]}>;
 export type Method="Stockfish 19 Lite"|"Rook search";
-type Choice=Readonly<{ply:number;selected:Step|null;other:readonly string[]}>;
-export type Ranking=Readonly<{view:View;line:Line;choices:readonly Choice[];method:Method|null}>;
+type Basis=Method|"length"|"fit"|"contact";
+type Pick=Readonly<{selected:Step;basis:Basis}>;
+type Choice=Readonly<{ply:number;other:readonly string[]}&(Pick|{selected:null;basis:null})>;
+export type Ranking=Readonly<{view:View;line:Line;choices:readonly Choice[];method:Method|"Recorder"|null}>;
+
+export function explanation(pick:Pick){
+  const how=pick.basis==="length"?"The shorter history favours":
+    pick.basis==="fit"?"The closer match to the readings favours":
+    pick.basis==="contact"?"Earlier board contact favours":pick.basis+" chose";
+  return how+" "+pick.selected.san;
+}
 
 // Ranking is a projection of one immutable solver snapshot. A tie-break
 // never writes a move, a confirmation or a decision into the session.
@@ -15,6 +24,29 @@ export function applies(view:View,value:Ranking|undefined):value is Ranking{
 }
 export function ambiguous(view:View){
   return view.lines.length>1&&!view.restore;
+}
+
+// Estimate only. A stronger chess move should not override a witnessed
+// contact, nor add extra turns to a shorter explanation of the same gap.
+// Compare complete histories, then offer one copy of each tied move.
+function shortlist(pool:readonly Line[],ply:number,steps:readonly Step[]){
+  const tests=[
+    ["length",(l:Line)=>l.plies.length],
+    ["fit",(l:Line)=>l.penalty],
+    ["contact",(l:Line)=>{
+      const via=l.plies[ply]!.origin;
+      return via==="gap"||via==="disturbed"?1:0;
+    }],
+  ] as const;
+  let lines=pool;
+  for(const [basis,cost] of tests){
+    const lowest=Math.min(...lines.map(cost));
+    lines=lines.filter(l=>cost(l)===lowest);
+    const ids=new Set(lines.map(l=>l.plies[ply]!.step.uci));
+    if(ids.size===1)return Object.freeze({basis,selected:steps.find(s=>ids.has(s.uci))!});
+  }
+  const ids=new Set(lines.map(l=>l.plies[ply]!.step.uci));
+  return Object.freeze({basis:null,steps:Object.freeze(steps.filter(s=>ids.has(s.uci)))});
 }
 
 // Each question is about the first difference among surviving histories.
@@ -33,20 +65,22 @@ export function* compare(view:View,engine:Method):Generator<Fork,Ranking,Step>{
     const steps=Object.freeze([...candidates.values()]);
     if(end){
       // An engine cannot compare a takeback or the end of play to a move.
-      if(steps.length)choices.push(Object.freeze({ply,selected:null,other:Object.freeze(steps.map(m=>m.san))}));
+      if(steps.length)choices.push(Object.freeze({ply,selected:null,basis:null,other:Object.freeze(steps.map(m=>m.san))}));
       pool=Object.freeze([end]);
       break;
     }
     if(steps.length===1)continue;
     if(!steps.length||steps.some(m=>m.before.fen!==steps[0]!.before.fen))
       throw new Error("The candidate histories have no shared position at ply "+(ply+1)+". Keep the confirmed score and replay the trace.");
-    const selected=yield Object.freeze({ply,steps});
-    if(!steps.includes(selected))
-      throw new Error("The comparison returned a move outside the "+steps.length+" candidates at ply "+(ply+1)+". Keep the confirmed score.");
-    choices.push(Object.freeze({ply,selected,other:Object.freeze(steps.filter(s=>s!==selected).map(m=>m.san))}));
+    const offer=shortlist(pool,ply,steps);
+    const selected=offer.basis===null?yield Object.freeze({ply,steps:offer.steps}):offer.selected;
+    if(offer.basis===null&&!offer.steps.includes(selected))
+      throw new Error("The comparison returned a move outside the "+offer.steps.length+" tied candidates at ply "+(ply+1)+". Keep the confirmed score.");
+    choices.push(Object.freeze({ply,selected,basis:offer.basis??engine,other:Object.freeze(steps.filter(s=>s!==selected).map(m=>m.san))}));
     pool=Object.freeze(pool.filter(l=>l.plies[ply]!.step.uci===selected.uci));
   }
-  const result=Object.freeze({view,line:pool[0]!,choices:Object.freeze(choices),method:choices.some(c=>c.selected)?engine:null});
+  const method=choices.some(c=>c.basis===engine)?engine:choices.some(c=>c.selected)?"Recorder":null;
+  const result:Ranking=Object.freeze({view,line:pool[0]!,choices:Object.freeze(choices),method});
   issued.add(result);
   return result;
 }

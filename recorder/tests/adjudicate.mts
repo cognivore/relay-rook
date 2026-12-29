@@ -45,5 +45,5 @@ export async function evaluate(s:Session,truth:readonly string[]){
   assert.equal(safe,s.pgn());
   const exact=(l:typeof choice.line)=>l.plies.length===truth.length&&l.plies.every((m,i)=>m.step.uci===truth[i]);
   return Object.freeze({offered:game.lines.some(exact),first:exact(game.lines[0]!),portable:exact(portable(game).line),
-    selected:exact(choice.line),engine:choice.method!==null,branches:game.lines.length});
+    selected:exact(choice.line),considered:choice.method!==null,engine:choice.method==="Stockfish 19 Lite",branches:game.lines.length});
 }

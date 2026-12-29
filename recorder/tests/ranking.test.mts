@@ -94,6 +94,45 @@ test("Separate white and black comparisons follow a single branch, never a splic
   const offered=fork.next();assert.equal(offered.done,false);
   assert.throws(()=>fork.next(game.lines[1]!.plies[1]!.step),/outside/);
 });
+test("Preserve sensor preferences silently. Do not start an engine or attribute the estimate to it",async()=>{
+  const raw=candidateView(initial,["Nc3 Nf6 Nf3","Nf3 Nf6 Nc3"]);
+  const [a,b]=[raw.lines[0]!,raw.lines[1]!];
+  const contact=Object.freeze({...b,plies:Object.freeze(b.plies.map(p=>Object.freeze({...p,origin:"overlap" as const})))});
+  const fit=Object.freeze({...a,penalty:2});
+  for(const [v,move,why] of [
+    [candidateView(initial,["Nc3 Nc6 Nb1 Nb8 Nf3","Nf3"]),"Nf3",/shorter history/],
+    [Object.freeze({...raw,lines:Object.freeze([fit,b])}),"Nf3",/closer match/],
+    [Object.freeze({...raw,lines:Object.freeze([a,contact])}),"Nf3",/board contact/],
+  ] as const){
+    const reply=await advise(v,()=>assert.fail("No engine on a sensor preference"),new AbortController().signal);
+    assert.equal(reply.kind,"ranked");assert.equal(reply.ranking.method,"Recorder");
+    const out=pgn(v,"estimate",undefined,null,reply.ranking);
+    assert.match(out,why);assert.match(out,/Also possible Nc3/);
+    assert.match(out,/RookSelection "Recorder"/);assert.doesNotMatch(out,/RookEngine|Stockfish/);
+    assert.equal(history(out)[0],move);
+    assert.deepEqual(history(pgn(v)),[]);
+    assert.equal(v.lines.length,2);
+  }
+});
+test("A move fitting another branch can never enter the engine shortlist. Explain mixed decisions fork by fork",async()=>{
+  const v=candidateView(initial,["Nf3 Nc6 g3","Nf3 g6 g3","g3 Nc6 Nf3","e4 e5 Nf3 Nc6 Bc4"]);
+  const raw=v.lines;
+  const lines=Object.freeze(raw.map((l,i)=>i===1?Object.freeze({...l,penalty:1}):l));
+  const game=Object.freeze({...v,lines});
+  const port=harness(),pending=advise(game,port.open,port.cancel.signal);
+  port.ready();
+  assert.deepEqual(port.commands.at(-1)!.split(" ").slice(4).sort(),["g1f3","g2g3"]);
+  port.receive("bestmove g1f3");
+  const reply=await pending;
+  assert.equal(reply.kind,"ranked");assert.equal(reply.ranking.method,"Stockfish 19 Lite");
+  const body=pgn(game,"estimate",undefined,null,reply.ranking);
+  assert.deepEqual(history(body),["Nf3","Nc6","g3"]);
+  assert.match(body,/Stockfish 19 Lite chose Nf3\. Also possible g3, e4/);
+  assert.match(body,/closer match to the readings favours Nc6\. Also possible g6/);
+  assert.equal(port.closed(),1);
+  const fake=compare(game,"Rook search");fake.next();
+  assert.throws(()=>fake.next(lines[3]!.plies[0]!.step),/outside/);
+});
 test("Ending a game cannot be assigned a chess evaluation",async()=>{
   const v=candidateView(initial,["","Nf3 Nf6 Ng1 Ng8"]);
   const reply=await advise(v,()=>assert.fail("A stop has no engine comparator"),new AbortController().signal);

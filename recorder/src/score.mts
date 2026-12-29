@@ -1,7 +1,7 @@
 import {centre,central,qualifier,type Declaration} from "./result.mts";
 import {Chess} from "chess.js";
 import {initial,type Position} from "./board.mts";
-import {ambiguous,applies,portable,type Ranking} from "./ranking.mts";
+import {ambiguous,applies,explanation,portable,type Ranking} from "./ranking.mts";
 import type {Ply,View} from "./recorder.mts";
 
 const draw="1/2-1/2";
@@ -34,7 +34,7 @@ export function notation(plies:readonly Ply[],marked=false,ranking?:Ranking){
     else if(i===0)tokens.push(step.before.number+"...");
     tokens.push(step.san);
     const pick=choices.get(i);
-    if(pick?.selected)tokens.push("{Ambiguous at ply "+(i+1)+". "+ranking!.method+" chose "+step.san+
+    if(pick?.selected)tokens.push("{Ambiguous at ply "+(i+1)+". "+explanation(pick)+
       ". Also possible "+pick.other.join(", ")+". The board did not decide.}");
     if(marked&&p.origin!=="seen"){
       tokens.push(p.origin==="gap"?"{inferred from later board}":p.origin==="overlap"?"{overlapping lift}":p.origin==="disturbed"?"{other pieces displaced}":
@@ -95,7 +95,8 @@ export function pgn(view:View,which:Export="confirmed",players:Players=anonymous
   const tags=headers.map(([k,v])=>'['+k+' "'+tag(v)+'"]');
   if(view.start.fen!==initial)tags.push('[SetUp "1"]','[FEN "'+view.start.fen+'"]');
   if(estimate)tags.push(pair?'[RookEstimate "unconfirmed final pair"]':view.lines.length>1?'[RookEstimate "one of '+view.lines.length+' histories"]':'[RookEstimate "uncertain ending"]');
-  if(ranking?.method)tags.push('[RookEngine "'+ranking.method+'"]');
+  if(ranking?.method==="Recorder")tags.push('[RookSelection "Recorder"]');
+  else if(ranking?.method)tags.push('[RookEngine "'+ranking.method+'"]');
   if(ranking)tags.push('[RookConfirmedPly "'+(declared?.through??view.confirmed)+'"]');
   if(declared){
     const kind=qualifier(declared);
