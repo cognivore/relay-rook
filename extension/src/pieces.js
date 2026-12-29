@@ -11,7 +11,7 @@
   globalThis[installed] = true;
   const factory = Symbol.for("gm3.lesson");
   const native = "[data-square]";
-  let board, layer, current, loading, candidate, camera;
+  let board, layer, current, loading, candidate, camera, viewSetting;
   // Temporary lifts, duplicates and incomplete grids must never replace a
   // completed frame. A single-square edit can be a genuine setup after rest.
   const transitionMs = 520;
@@ -57,7 +57,7 @@
         }, fallback);
         return;
       }
-      if (!layer) layer = create(board,view,camera,fallback);
+      if (!layer) layer = create(board,view,camera,fallback,viewSetting);
       else layer.layout(view);
       if (!layer) { fallback(); return; }
       if (current && current.raw!==view.raw && current.side===view.side &&
@@ -139,10 +139,15 @@
   chrome.storage.onChanged.addListener((changes,area) => {
     if (area !== "local") return;
     if (changes.rookCamera) camera=changes.rookCamera.newValue;
+    if (changes.rookView) {
+      viewSetting=changes.rookView.newValue;
+      layer?.restore(viewSetting);
+    }
     if (changes.chessmen) activate(changes.chessmen.newValue);
   });
-  chrome.storage.local.get({chessmen:"gm3",rookCamera:"perspective"}).then(settings => {
+  chrome.storage.local.get({chessmen:"gm3",rookCamera:"perspective",rookView:null}).then(settings => {
     camera = settings.rookCamera;
+    viewSetting = settings.rookView;
     activate(settings.chessmen);
   });
 })();

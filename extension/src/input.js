@@ -50,7 +50,7 @@
       offer(proposal,decline);
       canvas.dataset.rookInput=orbit?"rotate":grip?.drag?"drag":proposal?"confirm":attempt?"answer":selected?"selected":"ready";
       const label=orbit ? "Rotate GM3 with the arrow keys. Escape to play." :
-        "GM3. "+(scene.side==="white"?"White":"Black")+" at bottom. "+
+        "GM3. "+(layer.flipped()?"Black":"White")+" at bottom. "+
         (proposal?"Tap "+proposal.to+" again to play "+proposal.name+". ":
           selected?describe(scene,selected)+" selected. ":feedback)+
         (cursor?describe(scene,cursor)+". ":"")+"Arrow keys to explore. Enter to select. Escape to cancel.";
@@ -244,7 +244,7 @@
       canvas.removeAttribute("data-rook-pointing");
       if (orbit) { if (dx||dy) layer.turn(-dx*10,-dy*5); return; }
       if (state.pending) return;
-      const dir=state.host.side==="white"?1:-1;
+      const dir=layer.flipped()?-1:1;
       const clamp=n=>Math.max(0,Math.min(7,n));
       if (proposal && !dx && !dy && !e.repeat) { tap(proposal.to,false); return; }
       if (!cursor) cursor=selected || (dir===1?"e1":"e8");

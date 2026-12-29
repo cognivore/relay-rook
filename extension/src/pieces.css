@@ -68,6 +68,7 @@
 [data-rook-stage] canvas[data-rook-layer]:active { cursor:grabbing !important; }
 [data-rook-stage] canvas[data-rook-layer]:focus-visible { outline:2px solid #148171 !important; outline-offset:-2px; }
 [data-rook-stage] canvas[data-rook-layer][data-rook-pointing] { outline:none !important; }
+[data-rook-save]:not([hidden]) { position:absolute;bottom:5px;left:8px;right:8px;padding:6px;color:#863918;background:white;font:14px/1.4 system-ui; }
 [data-rook-controls], [data-rook-controls] > div { display:flex; align-items:center; }
 [data-rook-controls] {
   position: absolute;

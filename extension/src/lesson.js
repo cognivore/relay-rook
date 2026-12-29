@@ -127,7 +127,7 @@
     return Object.freeze({update,dispose});
   }
 
-  function create(board, initial, camera, fail) {
+  function create(board, initial, camera, fail, saved) {
     const parent = board.parentElement;
     const stage = element("div"), canvas = element("canvas"), overlay = element("div");
     stage.dataset.rookStage = "";
@@ -165,6 +165,26 @@
     }
     select.value = views.includes(camera) ? camera : "perspective";
     rotate.setAttribute("aria-pressed","false");
+    const facing=element("select"),axis=element("select");
+    facing.setAttribute("aria-label","GM3 bottom side");
+    axis.setAttribute("aria-label","GM3 drag axis");
+    function choices(el, names) {
+      for(const [key,label] of Object.entries(names)) {
+        const option=element("option",label);
+        option.value=key;
+        el.appendChild(option);
+      }
+    }
+    choices(facing,{auto:"Auto",white:"White",black:"Black"});
+    choices(axis,{tilt:"Tilt",orbit:"Orbit",pan:"Pan"});
+    const smaller=element("button","−"),larger=element("button","+");
+    smaller.setAttribute("aria-label","Zoom out");
+    larger.setAttribute("aria-label","Zoom in");
+    const warning=element("span","View could not be saved. Try again with Done.");
+    warning.dataset.rookSave="";
+    warning.setAttribute("role","status");
+    warning.hidden=true;
+    stage.append(warning);
     left.append(gm,flat); right.append(select,rotate);
     controls.append(left,right,decision);
     stage.append(canvas,overlay,controls);
@@ -250,28 +270,79 @@
       stage.remove();
       layer?.dispose();
     }
+    function reflect() {
+      const {bottom,axis:mode,pose}=layer.settings();
+      select.value=pose.projection; facing.value=bottom;axis.value=mode;
+      smaller.disabled=pose.zoom<=.7;larger.disabled=pose.zoom>=2;
+      smaller.title=larger.title="Board zoom "+Math.round(pose.zoom*100)+"%";
+      axis.querySelector('[value="pan"]').disabled=pose.zoom<=1;
+    }
+    function restore(value) {
+      if (!value || parent.hasAttribute("data-rook-turn") ||
+          (canvas.dataset.rookInput && canvas.dataset.rookInput!=="ready")) return;
+      if (layer.restore(value)) {
+        reflect();
+        controlsInput?.cancel();
+      }
+    }
+    let revision=0;
+    function remember() {
+      const id=++revision;
+      const view=layer.settings();
+      chrome.storage.local.set({rookCamera:view.pose.projection,rookView:view}).then(()=>{
+        if(id===revision) warning.hidden=true;
+      },()=>{
+        if(id===revision) warning.hidden=false;
+      });
+    }
     function angle(home=false) {
-      if (!layer.view(select.value,parent.hasAttribute("data-rook-turn"),home)) fail();
+      if (!layer.view(select.value,parent.hasAttribute("data-rook-turn"),home)) { fail();return; }
+      reflect();
+    }
+    function apply(change) {
+      if(layer.restore({...layer.settings(),...change}))reflect();
     }
     function rotating(value) {
       controlsInput?.mode(value);
       parent.toggleAttribute("data-rook-turn",value);
       rotate.setAttribute("aria-pressed",String(value));
       rotate.textContent = value ? "Done" : "Rotate";
-      if (value) canvas.focus({preventScroll:true});
+      if(value) {
+        left.replaceChildren(facing);
+        right.replaceChildren(axis,smaller,larger,rotate);
+        canvas.focus({preventScroll:true});
+      } else {
+        left.replaceChildren(gm,flat);
+        right.replaceChildren(select,rotate);
+      }
       angle();
+      if(!value)remember();
     }
     try {
       if (anchored) stage.showPopover();
       layout(initial);
       layer = globalThis[Symbol.for("gm3.lesson")](canvas,fail,align);
       if (!layer || !layer.view(select.value,false)) { dispose(); return null; }
+      if (saved) layer.restore(saved);
+      reflect();
     } catch (error) { dispose(); throw error; }
     rotate.onclick = () => rotating(!parent.hasAttribute("data-rook-turn"));
-    gm.onclick = () => { controlsInput?.cancel(); angle(true); };
+    gm.onclick = () => { controlsInput?.cancel(); angle(true); remember(); };
+    facing.onchange=()=>apply({bottom:facing.value});
+    axis.onchange=()=>apply({axis:axis.value});
+    function magnify(delta) {
+      const {pose}=layer.settings();
+      if (!layer.zoom(Math.round((pose.zoom+delta)*10)/10)) return;
+      reflect();
+    }
+    smaller.onclick=()=>magnify(-.1);
+    larger.onclick=()=>magnify(.1);
     flat.onclick = () => chrome.storage.local.set({chessmen:"native"});
-    select.onchange = () => { controlsInput?.cancel(); angle(); chrome.storage.local.set({rookCamera:select.value}); };
-    return Object.freeze({stage,layout,dispose,accept,retarget});
+    select.onchange = () => {
+      controlsInput?.cancel();angle();
+      remember();
+    };
+    return Object.freeze({stage,layout,dispose,accept,retarget,restore});
   }
 
   Object.defineProperty(globalThis,slot,{value:Object.freeze({read,create})});

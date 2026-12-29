@@ -90,6 +90,52 @@ test("A single visible board owns all projected square targets and SVG hints thr
   }
 });
 
+test("The saved camera belongs to the viewer. Host clicks and artwork remain in host coordinates",withGM3,async t=>{
+  const {page,popup,active,posts}=await setup(t,{touch:true,width:880});
+  const control=name=>page.getByRole("button",{name,exact:true});
+  const pose=()=>popup.evaluate(async()=>(await chrome.storage.local.get("rookView")).rookView);
+  await page.getByLabel("GM3 camera").selectOption("overhead");
+  await control("Rotate").click();
+  await page.getByLabel("GM3 bottom side").selectOption("black");
+  await page.getByLabel("GM3 drag axis").selectOption("tilt");
+  await page.locator(canvas).press("ArrowRight");
+  await page.locator(canvas).press("ArrowUp");
+  await control("Zoom out").click();
+  await control("Done").click();
+  await popup.waitForFunction(async()=>(await chrome.storage.local.get("rookView")).rookView?.bottom==="black");
+  const saved=await pose();
+  assert.equal(saved.axis,"tilt");
+  assert.equal(saved.pose.yaw,0);
+  assert.equal(saved.pose.zoom,.9);
+  assert.notEqual(saved.pose.tilt,24);
+  await page.locator(canvas+"[data-rook-moving]").waitFor({state:"detached"});
+  const original=await centres(page);
+  assert.ok(original.a1.x>original.h1.x);
+  await page.reload();
+  await active.waitFor({state:"attached"});
+  await frames(page);
+  await expectSquares(page);
+  const again=await centres(page);
+  assert.ok(Math.abs(original.a1.x-again.a1.x)<1&&Math.abs(original.a1.y-again.a1.y)<1);
+  assert.match(await page.getAttribute(canvas,"aria-label"),/Black at bottom/);
+  await trainer(page);
+  for(const key of ["b1","c3"])await page.touchscreen.tap(...await centre(page,key));
+  await page.locator("[data-rook-proposal=c3]").waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.trainer.clicks),[]);
+  await page.touchscreen.tap(...await centre(page,"a3"));
+  assert.deepEqual(await page.evaluate(()=>window.trainer.clicks),[]);
+  await page.touchscreen.tap(...await centre(page,"c3"));
+  await page.locator("[data-rook-proposal=c3]").waitFor();
+  await page.touchscreen.tap(...await centre(page,"c3"));
+  await page.waitForFunction(()=>window.trainer.clicks.length===2);
+  assert.deepEqual(await page.evaluate(()=>window.trainer.clicks),["b1","c3"]);
+  assert.equal(posts.filter(p=>p.fen).length,0);
+  await popup.evaluate(async()=>chrome.storage.local.set({rookView:{v:1,axis:"tilt",bottom:"black",pose:{zoom:Infinity}}}));
+  await page.reload();await active.waitFor({state:"attached"});
+  await expectSquares(page);
+  assert.match(await page.getAttribute(canvas,"aria-label"),/White at bottom/);
+});
+
 test("A transient lift, detached sprite and duplicate do not flash the 2D set or reset WebGL",withGM3,async t=>{
   const {page,posts,ready}=await setup(t);
   assert.ok(ready);
