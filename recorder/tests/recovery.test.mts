@@ -1000,3 +1000,56 @@ test("A queen passing through the centre can be taken at the far end of her slid
   show("Kxg8");
   finish();
 });
+
+test("A frozen overshoot can make an ordinary capture look like en passant",()=>{
+  const {show,finish}=moving("rn1qkb1r/1b3ppp/p3pn2/1p6/P1pP4/4PN2/1P2BPPP/RNBQ1RK1 w kq - 2 10");
+  show("",{b3:"P"});
+  show("b3",{b4:"P"});
+  show("",{b4:"P",b3:"p"});
+  show("cxb3",{b4:"P",a2:"p"});
+  show("",{b4:"P"});
+  show();
+  show("axb5");
+  finish(0);
+});
+
+test("A pawn disappearing beyond its double advance can still be taken en passant",()=>{
+  const {g,show,finish}=moving("r4rk1/pp2qp1p/2b1p1pQ/4P3/4R3/2PB4/P4PPP/R5K1 w - - 7 21");
+  show("",{e4:".",f4:"R"});
+  show("",{e4:".",g4:"R"});
+  show("Rh4",{f7:".",f6:"p"});
+  show("",{f7:"."});
+  show("",{f7:".",f4:"p"});
+  g.move("f5");
+  show("exf6");
+  show("Rxf6");
+  finish(1);
+});
+
+test("A recapture on the frozen short push does not rule out a double push",()=>{
+  const {g,show,finish}=moving("r1b1qrk1/pp1np1bp/2pp2p1/3P1p2/1PP5/1QB2NP1/P3PPBP/R4RK1 b - - 0 12");
+  show("",{e7:".",e6:"p"});
+  show("e5",{e6:"p"});
+  show("",{e5:".",e6:"p",e4:"p"});
+  show("",{e6:"p"});
+  show("",{e5:".",e6:"p"});
+  g.move("dxe6");
+  show("",{e6:"p",e8:".",e7:"q"});
+  show("",{e6:"p",e8:"."});
+  show("Qxe6");
+  show("Bxg7");
+  finish(0);
+});
+
+test("A bishop can leave its first stop to recapture before the pawn registers",()=>{
+  const {g,show,finish}=moving("r1bqkb1r/pp3ppp/2n2n2/2pp4/3P4/5NP1/PP2PPBP/RNBQ1RK1 b kq - 0 7");
+  show("Be7");
+  show("",{d4:"."});
+  show("",{d4:".",e7:".",d6:"b"});
+  show("",{d4:".",e7:".",d6:"b",c5:"."});
+  g.move("dxc5");
+  show("Bxc5",{d6:"b"});
+  show();
+  show("b3");
+  finish(0);
+});

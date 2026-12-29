@@ -54,11 +54,21 @@ export function registration(solver:Engine){
         solver.moves(m.before,m.from).some(s=>s.to===i&&!s.capture)))
       contact=Object.freeze({move:m,index:plies.length-1,at});
   }
+  function pawnContact(pawn:Ply,at:number,square:number){
+    const m=pawn.step,tag=m.before.board[m.from];
+    for(let j=points.length-1;j>=0;j--){
+      const p=points[j]!;
+      if(at-p.at>1100||p.board[m.from]===tag)return false;
+      if(p.board[square]===tag)return true;
+    }
+    return false;
+  }
   function possiblePawnReturn(pawn:Ply,at:number){
     // A duplicate along the outward path is routine. Suspect a
     // return only if the crossing lit again or the full advance
     // disappeared as quickly as its preceding contact cleared.
     const move=pawn.step;
+    if(pawn.origin==="disturbed"&&pawnContact(pawn,at,(move.from+move.to)/2))return true;
     return contact!==undefined&&at-contact.at<=1100&&contact.move.from===move.from&&
       contact.move.before.fen===move.before.fen&&
       (contact.move.to===move.to||vacantSince[move.to]!-pawn.at<=pawn.at-contact.at);
@@ -130,6 +140,7 @@ export function registration(solver:Engine){
       const base=points[j]!.board;
       const reports=points.slice(j+1,-1).map(p=>p.board);
       const handover=reports.findIndex(p=>p[b.to]===b.after.board[b.to]||
+        c?.capture&&b.to===c.to&&p[b.from]==="."&&second.origin==="gap"||
         "rbq".includes(b.before.board[b.from]!.toLowerCase())&&
         Math.abs(b.to-b.from)>1&&differences(base,p).some(sq=>p[sq]===b.before.board[b.from]&&
           sameRay(b,sq)&&Math.abs(sq-b.from)<Math.abs(b.to-b.from)));
@@ -256,5 +267,5 @@ export function registration(solver:Engine){
       }
     }
   }
-  return Object.freeze({observe,orders,lateTransfer,watch,unsettled,possiblePawnReturn,briefStop,secondTurn,knights});
+  return Object.freeze({observe,orders,lateTransfer,watch,unsettled,pawnContact,possiblePawnReturn,briefStop,secondTurn,knights});
 }

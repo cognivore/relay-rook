@@ -1974,14 +1974,19 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     // short advance look long too. Keep both on a fast handover.
     for(let i=Math.max(protectedCount,match.plies.length-4);i+1<match.plies.length;i++){
       const pawn=match.plies[i]!,reply=match.plies[i+1]!;
-      if(at-pawn.at>1100||!reply.step.capture||
-        !doubleAdvance(pawn.step)||reply.step.to!==(pawn.step.from+pawn.step.to)/2||
-        !(sensors.possiblePawnReturn(pawn,at)||reply.origin==="gap"))continue;
-      const short=solver.moves(pawn.step.before,pawn.step.from).find(m=>m.to===reply.step.to);
-      const take=short&&solver.direct(short.after,reply.step.after.board).find(m=>m.uci===reply.step.uci);
-      if(!short||!take||take.after.fen!==reply.step.after.fen)continue;
+      const m=pawn.step;
+      if(at-pawn.at>1100||!reply.step.capture||m.capture||m.before.board[m.from]!.toLowerCase()!=="p"||
+        reply.step.before.board[reply.step.from]!.toLowerCase()!=="p")continue;
+      const unit=m.before.turn==="w"?-8:8;
+      if((m.from>>3)!==(m.before.turn==="w"?6:1)||reply.step.to!==m.from+unit)continue;
+      const long=doubleAdvance(m);
+      if(long?!(sensors.possiblePawnReturn(pawn,at)||reply.origin==="gap"):
+        !sensors.pawnContact(pawn,at,m.from+2*unit)&&!sensors.pawnContact(pawn,at,m.from+3*unit))continue;
+      const other=solver.moves(m.before,m.from).find(p=>p.to===m.from+unit*(long?1:2));
+      const take=other&&solver.direct(other.after,reply.step.after.board).find(p=>p.uci===reply.step.uci);
+      if(!other||!take||take.after.fen!==reply.step.after.fen)continue;
       const variant=line([...match.plies.slice(0,i),
-        Object.freeze({...pawn,step:short}),Object.freeze({...reply,step:take}),...match.plies.slice(i+2)],match.penalty);
+        Object.freeze({...pawn,step:other}),Object.freeze({...reply,step:take}),...match.plies.slice(i+2)],match.penalty);
       return ok(seen(frozen([match,variant]),at,"corrected"));
     }
     const last=match.plies.at(-1);
