@@ -1,4 +1,5 @@
-import {differences,side,type Placement,type Step} from "./board.mts";
+import {differences,side,type Placement,type Position,type Step} from "./board.mts";
+import {crossingCapture} from "./drag.mts";
 import type {Ply} from "./recorder.mts";
 import type {Engine,Route} from "./search.mts";
 
@@ -56,5 +57,35 @@ export function registration(solver:Engine){
     }
     return Object.freeze({visits,limited,alternatives:Object.freeze(alternatives)});
   }
-  return Object.freeze({observe,orders});
+  // The source can still be occupied when a tag arrives. If the opponent
+  // has already begun a sliding capture, do not rewrite earlier play to
+  // make an intermediate square the capture destination.
+  function lateTransfer(p:Position,frame:Placement,evidence:readonly Placement[]){
+    if(!evidence.length)return;
+    const diff=differences(p.board,frame);
+    if(diff.length<3||diff.length>5)return;
+    for(const from of diff){
+      if(frame[from]!=="."||side(p.board[from]!)!==p.turn)continue;
+      for(const move of solver.moves(p,from)){
+        const tag=move.after.board[move.to];
+        // A scan can register the reply one rank beyond a single pawn
+        // advance. The intervening square must have been seen as well.
+        if(diff.length===4&&frame[move.to]===tag){
+          const pawn=diff.find(i=>frame[i]==="."&&p.board[i]!.toLowerCase()==="p"&&side(p.board[i]!)!==p.turn);
+          if(pawn!==undefined){
+            const unit=p.turn==="w"?8:-8,mid=pawn+unit,end=mid+unit;
+            if(frame[end]===p.board[pawn]&&p.board[mid]==="."&&p.board[end]==="."&&
+              evidence.some(b=>b[mid]===p.board[pawn]&&b[move.to]===tag)){
+              const push=solver.moves(move.after,pawn);
+              if(!push.some(m=>m.to===end)&&push.some(m=>m.to===mid))return move;
+            }
+          }
+        }
+        if(!evidence.some(b=>b[move.to]===tag&&b[from]===p.board[from]))continue;
+        const reply=crossingCapture(move.after,frame,solver);
+        if(reply)return reply;
+      }
+    }
+  }
+  return Object.freeze({observe,orders,lateTransfer});
 }

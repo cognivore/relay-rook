@@ -85,7 +85,9 @@ export function passing(p:Position,raw:Placement,solver:Engine):readonly Step[]{
   // The piece can travel one cell past a legal block of check. Keep the
   // shorter block possible only when the reported square itself is illegal.
   const moves=solver.moves(p,from);
-  const beyond="rbq".includes(raw[via]!.toLowerCase())&&!moves.some(m=>m.to===via);
+  const pawn=raw[via]!.toLowerCase()==="p"&&Math.abs(dy)===2&&
+    (from>>3)===(p.turn==="w"?6:1);
+  const beyond=(pawn||"rbq".includes(raw[via]!.toLowerCase()))&&!moves.some(m=>m.to===via);
   return Object.freeze(moves.filter(m=>{
     const x=m.to%8-from%8,y=(m.to>>3)-(from>>3);
     const extra=Math.max(Math.abs(x),Math.abs(y))-Math.max(Math.abs(dx),Math.abs(dy));

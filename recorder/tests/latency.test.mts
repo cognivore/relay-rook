@@ -137,6 +137,34 @@ test("A check block can register twice and overshoot without erasing the check",
   assert.deepEqual(score("live"),["Re1+","Be5","a4"]);
 });
 
+test("A bishop can cross two more squares and land in the same scan as the reply",()=>{
+  const {read,score}=trial("6k1/8/8/1p6/8/8/8/2B3K1 w - - 0 1");
+  read("",{c1:".",d2:"B"});read("",{c1:".",e3:"B"});read("",{c1:"."});
+  read("Bg5",{},true);
+  const both=read("b4");
+  assert.ok(both.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")==="Bg5 b4"));
+  assert.deepEqual(score(),[]);
+  read("Kf2");
+  assert.deepEqual(score("live"),["Bg5","b4","Kf2"]);
+});
+
+test("A duplicated landing can disappear under a recapture before the lift clears",()=>{
+  const {read,score}=trial("4k3/8/1n6/8/8/8/4B3/6K1 b - - 0 1");
+  read("",{c4:"n"});read("",{b6:"."});
+  read("",{b6:".",d3:"B",e2:"."});
+  read("Nc4",{},true);read("Bxc4");
+  assert.deepEqual(score("live"),["Nc4","Bxc4"]);
+});
+
+test("An overshoot through the only pawn block cannot rewrite a checking queen move",()=>{
+  const {read,score}=trial("3q2k1/8/8/8/8/8/2P5/4K3 b - - 0 1");
+  read("",{d8:".",b6:"q"});read("Qa5+");
+  read("",{c3:"P"});read("",{c2:".",c4:"P"});
+  assert.deepEqual(score("live"),["Qa5+"]);
+  read("c3");read("Kh7");
+  assert.deepEqual(score("live"),["Qa5+","c3","Kh7"]);
+});
+
 test("GM3 sweeps retain competing orders, castle through a reply lift and recover a takeback",()=>{
   const turn=simulate("turn",160,50,100,3000,"sweep",1);
   assert.ok(turn.fits);assert.equal(turn.records.at(-1)!.confirmed,0);

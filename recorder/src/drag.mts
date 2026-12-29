@@ -40,9 +40,9 @@ export function resumeSlide(m:Step,frame:Placement,solver:Engine){
 // After a freeze or a break an adjusted landing and reply can be the first
 // complete position. Retain the literal turn count alongside the correction.
 export function answeredSlide(m:Step,frame:Placement,solver:Engine):readonly [Step,Step]|undefined{
-  if(!slider(m)||frame[m.to]!==".")return;
+  if(!slider(m)||frame[m.to]===m.after.board[m.to])return;
   for(const alt of solver.moves(m.before,m.from)){
-    if(alt.capture||!sameRay(m,alt.to)||frame[alt.to]!==alt.after.board[alt.to])continue;
+    if(alt.to===m.to||!sameRay(m,alt.to)||frame[alt.to]===".")continue;
     const reply=solver.direct(alt.after,frame)[0];
     if(reply)return Object.freeze([alt,reply]);
   }
@@ -132,6 +132,14 @@ export function handover(m:Step,frame:Placement,solver:Engine):Step|undefined{
   return solver.moves(m.before,m.from).find(alt=>{
     if(alt.to===m.to||!alt.changed.every(i=>frame[i]===alt.after.board[i]))return false;
     const extra=differences(alt.after.board,frame);
+    if(extra.length===3&&trail(alt.after.board,frame,extra)){
+      const from=extra.find(i=>frame[i]===".");
+      if(from===undefined||side(alt.after.board[from]!)!==alt.after.turn)return false;
+      const moves=solver.moves(alt.after,from);
+      return extra.every(i=>i===from||moves.some(next=>next.to===i&&next.after.board[i]===frame[i]));
+    }
+    if(extra.length===2&&extra.every(i=>frame[i]==="."))
+      return solver.partial(alt.after,frame).some(next=>next.capture&&extra.includes(next.to)&&extra.includes(next.from));
     return extra.length===1&&solver.partial(alt.after,frame).some(next=>
       extra.every(i=>side(frame[i]==="."?alt.after.board[i]!:frame[i]!)===alt.after.turn||next.capture&&next.to===i));
   });
