@@ -1951,9 +1951,17 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       if(pair&&!(state.stage==="moving"&&crossingCapture(current(state),frame,solver))&&
         state.lines.every(l=>l.plies.length>pair.source.plies.length+1||end(l).board!==frame)){
         const prefix=line(pair.source.plies.slice(0,-1),pair.source.penalty);
+        const exchange=extend(prefix,[pair.alt,pair.reply],at,"gap");
+        // After a detour the live line may end at a provisional stop.
+        // An apparent capture there can still be the same piece on its
+        // way to the witnessed target. Keep both until the next landing.
+        if(state.stage==="moving"&&pair.reply.capture&&pair.reply.after.board===frame&&
+           !state.possibleEnd.length&&crossingCapture(end(pair.source),frame,solver,pair.reply.from))
+          return ok(set({possibleEnd:frozen([exchange]),uncertainFrom:Math.min(prefix.plies.length,state.uncertainFrom??Infinity),
+            note:"The capture may still be moving. Waiting for the next landing."}));
         if(!pair.inbound)recent=frozen([]);
         shadows=frozen([]);beforeSignal=null;
-        const matched=seen([extend(prefix,[pair.alt,pair.reply],at,"gap")],at,"corrected");
+        const matched=seen([exchange],at,"corrected");
         return ok(pair.reply.after.board===frame||matched.stage==="limit"?matched:set({
           stage:"moving",note:"A reply landed during a delayed exchange. Waiting for the next landing."}));
       }

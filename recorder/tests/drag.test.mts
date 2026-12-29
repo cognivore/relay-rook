@@ -1066,3 +1066,28 @@ test("A return from d6 precedes the exchange on d5 even if the clock or a crossi
     verify();
   }
 });
+
+for(const target of ["d2","d3"] as const)test("A capturing rook returns from a detour and takes the queen on "+target,()=>{
+  for(const pace of [0,27,115]){
+    const {show,verify}=game("3R4/1k1q4/8/8/4p3/8/8/6K1 b - - 1 45");
+    for(const square of ["e6","d5","d4","d3"])show(54,"",{d7:".",[square]:"q"});
+    // The same readings can be a stop on d2 or an overshoot from d3.
+    if(target==="d2")show(54,"Qd2");
+    else show(54,"Qd3",{d2:"q",d3:"."});
+    show(111,"",{[target]:"."});
+    for(const square of ["e8","e7","e6","d5","d4"])
+      show(pace,"",{d8:".",[target]:".",[square]:"R"});
+    const crossing=target==="d3"?show(pace,"Rxd3"):show(pace,"",{d8:".",d2:".",d3:"R"});
+    assert.equal(crossing.confirmed,0);
+    assert.deepEqual(crossing.possibleEnd[0]?.plies.map(p=>p.step.san),["Qd3","Rxd3"]);
+    if(target==="d2"){
+      show(12,"",{d8:".",d2:".",d3:"R"});
+      show(pace,"Rxd2");
+    }
+    show(468,"e3");
+    if(target==="d2")show(225,"",{d2:".",c2:"R"});
+    show(33,"",{[target]:".",c3:"R"});
+    show(81,"Rd6");
+    verify();
+  }
+});
