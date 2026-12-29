@@ -7,7 +7,7 @@ import {laboratory} from "../src/lab.mts";
 import {replay} from "../src/session.mts";
 import {parseTrace,settings,type Sample} from "../src/trace.mts";
 import {simulate} from "../web/simulator.mts";
-import {shift,take} from "./trial.mts";
+import {shift,take,trial} from "./trial.mts";
 
 const start=take(position(initial));
 function source(...boards:readonly Placement[]):Scans{
@@ -134,4 +134,96 @@ test("A delayed sensor cannot justify inventing an invisible round trip before s
   assert.equal(run.records.at(-1)?.confirmed,0);
   assert.equal(run.partial,true);
   assert.doesNotMatch(run.confirmedPgn,/\b(?:a4|a5|Rb8|Nh6)\b/);
+});
+
+test("A rook reaching the victim after two crossings settles the capture before the recapture",()=>{
+  const {read,verify}=trial("5rk1/8/5p2/8/8/5R2/8/5RK1 w - - 0 1");
+  read("",{f3:".",f4:"R"});
+  read("",{f3:".",f5:"R",f6:"."});
+  read("",{f3:".",f6:"."});
+  read("Rxf6");
+  read("",{f8:".",f7:"r",f6:"."});
+  read("Rxf6");
+  read("",{f6:".",f1:".",f2:"R"});
+  read("",{f6:".",f1:".",f2:"R",f3:"R"});
+  for(const via of ["f3","f4","f5"])read("",{f6:".",f1:".",[via]:"R"});
+  read("Rxf6");
+  verify();
+});
+
+test("A delayed lift by the surviving rook cannot erase a checked king's recapture",()=>{
+  const {read,g,score}=trial("6k1/8/8/8/8/8/8/1K1R3R w - - 0 1");
+  read("Rh8+");
+  read("",{h8:"."});
+  read("",{h8:".",g8:"."});
+  read("Kxh8");
+  // The next rook's crossing square reports before its source clears.
+  read("",{e1:"R"});
+  assert.deepEqual(score("live"),g.history());
+  read("",{d1:".",e1:"R"});
+  read("Rh1+");
+  assert.deepEqual(score("live"),g.history());
+});
+
+test("A rook that disappears on the approach can be recaptured before its landing registers",()=>{
+  const {read,verify}=trial("k7/6r1/8/6B1/8/5N2/8/4K3 b - - 0 1");
+  read("",{g7:".",g6:"r"});
+  read("",{g7:"."});
+  read("Rxg5",{g5:"."});
+  read("Nxg5");
+  read("Ka7");
+  verify();
+});
+
+test("A missed bishop capture can be followed by a long sliding recapture on the same square",()=>{
+  const {read,verify}=trial("2r3k1/8/8/8/8/3B3R/2q5/6K1 w - - 0 1");
+  read("Bxc2",{c2:"q"});
+  read("",{c2:"q",c8:".",c7:"r"});
+  read("",{c2:"q",c8:".",c6:"r"});
+  for(const file of ["c6","c5","c4","c3"])read("",{c2:".",c8:".",[file]:"r"});
+  read("Rxc2");
+  verify();
+});
+
+test("A delayed king release can arrive while the queen crosses toward a capture",()=>{
+  const {read,verify}=trial("k4q2/5p2/3B4/8/8/8/8/3R2K1 w - - 0 1");
+  read("Kf1",{g1:"K"});
+  read("",{g1:"K",d6:"."});
+  read("",{g1:"K",d6:".",f8:".",e7:"q"});
+  read("",{d6:".",f8:".",e7:"q"});
+  read("Qxd6");
+  read("Rxd6");
+  verify();
+});
+
+test("A bishop overshoot and its immediate capture do not need a second move by each player",()=>{
+  const {read,verify}=trial("k4b2/8/8/8/5B2/8/8/6K1 b - - 0 1");
+  for(const via of ["e7","d6","c5"])read("",{f8:".",[via]:"b"});
+  read("Bd6",{d6:"."});
+  read("",{d6:".",f4:".",e5:"B"});
+  read("",{d6:".",f4:"."});
+  read("Bxd6");
+  verify();
+});
+
+test("A queen can leave a frozen square on its next move before that square ever registers",()=>{
+  const {read,g}=trial("6k1/8/8/8/4Q3/4q3/8/7K b - - 0 1");
+  for(const via of ["d4","c5"])read("",{e3:".",[via]:"q"});
+  read("Qb6",{b6:"."});
+  read("Qd4",{b6:"."});
+  read("",{b6:".",c6:"q"});
+  const v=read("Qd6");
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  if(v.lines.length>1)assert.equal(v.confirmed,0);
+});
+
+test("A duplicate stale crossing can be the actual square of a later return",()=>{
+  const {read,g}=trial("7k/8/8/4q3/6Q1/8/8/7K w - - 0 1");
+  for(const via of ["f5","e6"])read("",{g4:".",[via]:"Q"});
+  read("Qd7",{e6:"Q"});
+  read("",{e6:"Q",e5:".",d6:"q"});
+  read("Qc7",{e6:"Q"});
+  const v=read("Qe6");
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  if(v.lines.length>1)assert.equal(v.confirmed,0);
 });

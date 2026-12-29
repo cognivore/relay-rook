@@ -1,11 +1,22 @@
 import {cells,differences,squares,type Placement} from "./board.mts";
 import {centre} from "./result.mts";
+import {sameRay} from "./drag.mts";
 import type {View} from "./recorder.mts";
+import type {Engine} from "./search.mts";
+
+// A settled position breaks the timing inference unless the original
+// board permits this exact transfer, or a slide on the same ray.
+function linked(anchor:View,from:number,to:number,landing:boolean,solver:Engine){
+  const previous=anchor.lines[0]!.plies.at(-1)?.step;
+  if(solver.moves(previous?.after??anchor.start,from).some(m=>m.to===to))return true;
+  if(!landing||!previous||previous.capture||previous.to!==from)return false;
+  return sameRay(previous,to)&&solver.moves(previous.before,previous.from).some(m=>m.to===to);
+}
 
 // A solitary change may complete a tag transfer whose other end was already
 // visible several reports ago. A simultaneous independent transfer can be
 // left where it was. Both sensor values must actually have been witnessed.
-export function lagged(history:readonly View[],frame:Placement,at:number){
+export function lagged(history:readonly View[],frame:Placement,at:number,solver:Engine){
   const end=history.at(-1);
   if(history.length<3||!end?.board||centre(frame))return;
   const old=end.board;
@@ -15,24 +26,27 @@ export function lagged(history:readonly View[],frame:Placement,at:number){
   if(unpaired.length!==1)return;
   const k=unpaired[0]!,from=old[k]!,to=frame[k]!,landing=to!==".";
   const tag=landing?to:from;
-  // A lift and landing on consecutive reports already have a partner.
-  // Reusing a much older lift can resurrect a captured piece of this kind.
-  const prior=history.at(-2)!;
-  if(landing&&changed.length===1&&end.stage==="moving"&&prior.stage==="ready"&&prior.board){
-    const lifted=differences(prior.board,old);
-    if(lifted.length===1&&prior.board[lifted[0]!]===tag&&old[lifted[0]!]===".")return;
-  }
+  let settled=false;
   for(let i=history.length-1;i>0;i--){
     const step=history[i]!,previous=history[i-1]!.board,board=step.board;
     if(!previous||!board||previous[k]!==from||at-step.at>1000)return;
-    if(i===history.length-1||step.stage==="ready"||step.stage==="takeback")continue;
+    if(step.stage==="takeback")return;
+    if(step.stage==="ready"){settled=true;continue}
     const delta=differences(previous,board);
     const opposite=delta.filter(n=>landing?previous[n]===tag&&board[n]===".":board[n]===tag);
     if(opposite.length!==1||delta.some(n=>landing?board[n]===tag:previous[n]===tag))continue;
+    if(i===history.length-1)return;
     let base=i-1;
     while(base>=0&&history[base]!.stage!=="ready")base--;
     const anchor=history[base];
     if(!anchor||anchor.lines.length>1||anchor.reviewFrom!==null||anchor.pendingCastle)return;
+    if(settled){
+      if(anchor.board![k]!==from||landing&&end.stage!=="ready")return;
+      if(landing&&end.lines.some(l=>l.plies.slice(anchor.common).some(({origin,step:m})=>
+        (origin==="seen"||origin==="corrected")&&m.capture&&m.before.board[m.to]===tag)))return;
+      const j=opposite[0]!;
+      if(!linked(anchor,landing?j:k,landing?k:j,landing,solver))return;
+    }
     const count=(p:Placement)=>p.split(tag).length-1;
     const initial=count(anchor.board!);
     if(landing?history.slice(i).some(v=>count(v.board!)>=initial):count(board)<=initial)continue;

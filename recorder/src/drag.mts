@@ -2,7 +2,7 @@ import {differences,side,type Placement,type Position,type Step} from "./board.m
 import type {Ply} from "./recorder.mts";
 import type {Engine} from "./search.mts";
 
-function sameRay(m:Step,to:number){
+export function sameRay(m:Step,to:number){
   const dx=m.to%8-m.from%8,dy=(m.to>>3)-(m.from>>3);
   const x=to%8-m.from%8,y=(to>>3)-(m.from>>3);
   return dx*y===dy*x&&dx*x+dy*y>0;
