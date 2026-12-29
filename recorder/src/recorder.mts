@@ -1363,7 +1363,8 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       }
     }
     if(!pending||returnTo||normal.stage==="signal"||normal.stage==="limit")return normal;
-    if(normal.pendingCastle&&normal.revisions===pending.anchor.revisions)return normal;
+    if(normal.pendingCastle&&normal.revisions===pending.anchor.revisions&&
+        frame.includes("k")&&frame.includes("K"))return normal;
     // Complete castling and explicit physical takebacks have their own
     // checks. A lawful return to an earlier position can also be a repeat.
     if(normal.revisions>pending.anchor.revisions&&normal.lines[0]!.plies.at(-1)?.origin==="restored"&&pending.anchor.stage!=="moving")return normal;
@@ -1872,7 +1873,17 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     // stale square. A split pawn advance is an actual longer alternative.
     const shorter=state.lines.every(l=>l.plies.length>other[0]!.plies.length&&
       !splitAdvance(l.plies.slice(guess.anchor.common).map(p=>p.step)));
-    const all=state.stage==="ready"&&!shorter?[...fresh,...state.lines]:[...other];
+    // Two alternating handovers can leave the earlier square empty
+    // exactly when the reply lands. A fresh move from that square
+    // belongs to the next turn, even if a shorter slide also fits.
+    const handover=shorter&&state.stage==="ready"&&state.lines.some(l=>{
+      const [a,b,c]=l.plies.slice(-3);
+      return a?.origin==="overlap"&&b?.origin==="overlap"&&c?.at===at&&
+        a.at<b.at&&b.at<c.at&&c.step.from===a.step.to&&before.board?.[c.step.from]==="."&&
+        fresh.some(t=>t.plies.length===l.plies.length-1&&t.plies.at(-1)?.step.uci===b.step.uci&&
+          t.plies.at(-2)?.step.from===a.step.from&&t.plies.at(-2)?.step.to===c.step.to);
+    });
+    const all=handover?[...state.lines,...fresh]:state.stage==="ready"&&!shorter?[...fresh,...state.lines]:[...other];
     if(all.length>limits.branches)return result;
     recent=frozen([]);shadows=frozen([]);beforeSignal=null;
     if(alternate.reviewFrom!==null)preserveGap(alternate,alternate.reviewFrom);
@@ -1903,6 +1914,16 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       const variant=line([...match.plies.slice(0,i),
         Object.freeze({...pawn,step:short}),Object.freeze({...reply,step:take}),...match.plies.slice(i+2)],match.penalty);
       return ok(seen(frozen([match,variant]),at,"corrected"));
+    }
+    const swap=sensors.knights(match.plies,at,protectedCount);
+    if(swap){
+      const start=line(match.plies.slice(0,-3),match.penalty);
+      return ok(seen(frozen([extend(start,swap,at,"gap"),match]),at,"corrected"));
+    }
+    const turn=sensors.secondTurn(match.plies,at,protectedCount);
+    if(turn){
+      const start=line(match.plies.slice(0,turn.from),match.penalty);
+      return ok(seen(frozen([extend(start,turn.steps,at,"gap"),match]),at,"corrected"));
     }
     const shorter=twoSlides(match.plies,at,protectedCount,solver);
     if(!shorter)return result;

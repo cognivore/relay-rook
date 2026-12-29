@@ -62,7 +62,11 @@ export function continuationsAfterBreak(p:Position,frame:Placement,previous:Plac
         if(visits>=limits.nodes)return false;
         visits++;
         for(const m of solver.moves(pos,from)){
-          if(m.castle||m.promotion||path.some(prev=>prev.to===m.to))continue;
+          if(m.promotion||path.some(prev=>prev.to===m.to))continue;
+          // The rook can be in place while the king is already
+          // lifted for its next move. Account for both castling
+          // pieces before testing the reply against the raw board.
+          if(m.castle&&(hidden||frame[m.to]!=="."||m.changed.some(i=>i!==m.to&&frame[i]!==m.after.board[i])))continue;
           const piece=m.after.board[m.to]!;
           let suspect=hidden;
           if(frame[m.to]!==piece){
@@ -184,6 +188,20 @@ export function continuationsAfterBreak(p:Position,frame:Placement,previous:Plac
   // board. Check both legs, including checks, pins and changed rights.
   if(fresh&&context.checkReturn&&beforeBreak){
     const lifted=differences(p.board,beforeBreak),from=lifted[0];
+    // A king lifted before the gap may have escaped twice. A legal
+    // four-ply line can hide the first escape and a checking capture,
+    // then place the other side on move. Keep both turn orders.
+    if(lifted.length===1&&from!==undefined&&beforeBreak[from]==="."&&p.board[from]!.toLowerCase()==="k"&&
+       frame[from]==="."&&side(p.board[from]!)===p.turn){
+      const longer=solver.gap(p,frame,5,{...limits,plies:5,nodes:limits.nodes-visits});
+      visits+=longer.visits;
+      if(longer.limited)return finish(true);
+      for(const route of longer.routes){
+        const [escape,check,again]=route;
+        if(escape?.from===from&&check?.capture&&check.san.endsWith("+")&&again?.from===escape.to)
+          paths.push(route);
+      }
+    }
     if(lifted.length===1&&from!==undefined&&beforeBreak[from]==="."&&p.board[from]===frame[from]&&
         side(frame[from]!)===p.turn&&frame[from]!.toLowerCase()!=="p"){
       if(++visits>limits.nodes)return finish(true);

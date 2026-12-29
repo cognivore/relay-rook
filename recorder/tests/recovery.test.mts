@@ -721,3 +721,31 @@ test("A pawn sliding home between king shuffles cannot erase the repetition",()=
     sign(link==="continuous"?"complete":"prefix");
   }
 });
+
+test("A king lifted again after castling can still be off the board on reconnect",()=>{
+  const {s,g,read,play,sign}=interrupted("rnbqk2r/p2p3p/2p5/1p2P1p1/6P1/b1PPP1K1/1P2Q2P/RNB3N1 b kq - 1 14");
+  take(s.interrupt());
+  g.move("O-O");
+  play("bxa3",{g8:"."});
+  assert.equal(read({g8:"."}).confirmed,0);
+  play("Kg7",{h2:"."});
+  play("h3");
+  play("Rf2");
+  read();
+  sign();
+});
+
+test("The lifted king may have escaped a second check during a long gap",()=>{
+  const {s,g,read,play,sign}=interrupted("2k4r/ppp2pp1/2n1p3/7p/8/R1P5/3rKPNP/7R w - - 0 23");
+  read({e2:"."});
+  take(s.interrupt());
+  for(const san of ["Kf3","Rxf2+","Ke3","Rxg2"])g.move(san);
+  play("Rxa7");
+  const open=read();
+  assert.equal(open.confirmed,0);
+  assert.ok(open.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  play("Rxh2");
+  play("Raa1");
+  read();
+  sign();
+});

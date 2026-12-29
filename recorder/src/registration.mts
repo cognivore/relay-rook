@@ -26,6 +26,9 @@ export function twoSlides(plies:readonly Ply[],at:number,locked:number,solver:En
 // A late sensor can change *which* move appears to have come first. Retain
 // the onset of each uninterrupted vacancy, never across a connection cut.
 export function registration(solver:Engine){
+  // Keep a short, distinct history through internal replay. A previous
+  // session or an old handover must not supply a landing witness.
+  const points:Readonly<{board:Placement;at:number}>[]=[];
   const vacantSince=Array<number>(64).fill(Infinity);
   // Repeated reports of the vacancy must not reset the clock. Other
   // squares can change between this landing and the origin clearing.
@@ -73,6 +76,17 @@ export function registration(solver:Engine){
     for(let i=plies.length-2;i>=Math.max(0,plies.length-3);i--){
       const a=plies[i]!,b=plies[i+1]!;
       if(at-b.at>=1000)break;
+      // A reply can arrive before the missing knight. The next
+      // landing can still swap the identities of two legal knights.
+      if(a.origin==="gap"&&a.at===b.at&&a.step.before.board[a.step.from]!.toLowerCase()==="n"&&
+        points.some(({board,at:t})=>t<a.at&&t>=a.at-1000&&board[a.step.from]==="."&&
+          board[a.step.to]!==a.step.after.board[a.step.to]&&board[b.step.to]===b.step.after.board[b.step.to]))
+        safe=Math.min(safe,i);
+      // A slider reappearing on a crossing can be on its next
+      // turn. Do not confirm an apparent repair during that lift.
+      if(a.origin==="seen"&&b.origin==="disturbed"&&"rbq".includes(a.step.before.board[a.step.from]!.toLowerCase())&&
+        points.some(({board,at:t})=>t>=a.at&&t<=b.at&&board[a.step.to]==="."&&
+          board[b.step.to]===b.step.after.board[b.step.to]))safe=Math.min(safe,i);
       if(a.origin==="gap"&&a.at===b.at&&!a.step.capture&&b.step.capture&&a.step.to===b.step.to){
         const via=plies[i-1];
         const crossing=via?.origin==="disturbed"&&via.step.to===b.step.from&&
@@ -82,7 +96,70 @@ export function registration(solver:Engine){
     }
     return safe;
   }
+  // Two knights can each reach both observed squares. A late
+  // registration may reverse their landings, even across a capture.
+  function knights(plies:readonly Ply[],at:number,locked:number):Route|undefined{
+    if(plies.length<locked+3)return;
+    const a=plies.at(-3)!,b=plies.at(-2)!.step,c=plies.at(-1)!;
+    if(c.at!==at||at-a.at>1250||!(a.origin==="gap"||a.origin==="disturbed")||
+      a.step.from===c.step.from||a.step.before.board[a.step.from]!.toLowerCase()!=="n"||
+      a.step.before.board[c.step.from]!==a.step.before.board[a.step.from])return;
+    const missing=vacantSince[c.step.from]!<vacantSince[a.step.from]!;
+    if(!missing&&a.step.to===c.step.to)return;
+    const first=solver.moves(a.step.before,missing?c.step.from:a.step.from)
+      .find(m=>m.to===(missing?a.step.to:c.step.to));
+    const mid=first&&solver.moves(first.after,b.from).find(m=>m.uci===b.uci);
+    const last=mid&&solver.direct(mid.after,c.step.after.board).find(m=>m.from===(missing?a.step.from:c.step.from));
+    if(first&&mid&&last)return Object.freeze([first,mid,last]);
+  }
+  // The intervening move can arrive late. If a different landing of
+  // the first slider was still visible during that handover, reconstruct
+  // the reply and a fresh move by the slider from the earlier square.
+  function secondTurn(plies:readonly Ply[],at:number,locked:number):Alternative|undefined{
+    for(let i=Math.max(locked,plies.length-4);i+1<plies.length;i++){
+      const first=plies[i]!,second=plies[i+1]!,a=first.step,b=second.step,c=plies[i+2]?.step;
+      if(at-first.at>2000||a.capture||a.castle||!"rbq".includes(a.after.board[a.to]!.toLowerCase())||
+        c&&c.from!==a.to||!c&&b.from===a.to||
+        !(first.origin==="corrected"||first.origin==="gap"||second.origin==="gap"||second.origin==="overlap"))continue;
+      const tag=a.after.board[a.to]!,end=c?.to??a.to;
+      let j=points.length-2;
+      while(j>=0&&(points[j]!.board[a.from]!==tag||points[j]!.board[b.from]!==b.before.board[b.from]))j--;
+      if(j<0||points.length-j<3||at-points[j+1]!.at>2000)continue;
+      const base=points[j]!.board;
+      const reports=points.slice(j+1,-1).map(p=>p.board);
+      const handover=reports.findIndex(p=>p[b.to]===b.after.board[b.to]||
+        "rbq".includes(b.before.board[b.from]!.toLowerCase())&&
+        Math.abs(b.to-b.from)>1&&differences(base,p).some(sq=>p[sq]===b.before.board[b.from]&&
+          sameRay(b,sq)&&Math.abs(sq-b.from)<Math.abs(b.to-b.from)));
+      if(handover<0)continue;
+      const during=reports[handover]!;
+      if(during[end]===tag)continue;
+      for(const via of differences(base,during)){
+        if(via===a.to||during[via]!==tag||
+          !reports.slice(0,handover).some(p=>p[via]===tag&&p[b.from]===base[b.from]))continue;
+        const alt=solver.moves(a.before,a.from).find(m=>m.to===via&&!m.capture);
+        if(!alt||(via%8-a.from%8)*((a.to>>3)-(a.from>>3))!==
+          (a.to%8-a.from%8)*((via>>3)-(a.from>>3)))continue;
+        const reply=solver.moves(alt.after,b.from).find(m=>m.uci===b.uci);
+        const next=reply&&solver.direct(reply.after,(c??b).after.board).find(m=>m.from===via&&m.to===end);
+        if(!reply||!next)continue;
+        const steps=[alt,reply,next];
+        const tail=plies[i+3]?.step;
+        if(tail){
+          const finish=solver.direct(next.after,tail.after.board).find(m=>m.uci===tail.uci);
+          if(!finish)continue;
+          steps.push(finish);
+        }
+        return Object.freeze({from:i,steps:Object.freeze(steps)});
+      }
+    }
+  }
   function observe(previous:Placement|null,frame:Placement,at:number){
+    if(!previous)points.length=0;
+    if(previous!==frame){
+      if(points.length===16)points.shift();
+      points.push(Object.freeze({board:frame,at}));
+    }
     if(!previous){
       vacantSince.fill(Infinity);
       released.fill(undefined);
@@ -164,5 +241,5 @@ export function registration(solver:Engine){
       }
     }
   }
-  return Object.freeze({observe,orders,lateTransfer,watch,unsettled,possiblePawnReturn,briefStop});
+  return Object.freeze({observe,orders,lateTransfer,watch,unsettled,possiblePawnReturn,briefStop,secondTurn,knights});
 }

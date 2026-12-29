@@ -1,4 +1,5 @@
 import {differences,side,type Placement,type Step} from "./board.mts";
+import {localNoise} from "./disturbance.mts";
 import {sameRay} from "./drag.mts";
 import {score,type Engine,type Route,type SearchLimits} from "./search.mts";
 import type {View} from "./recorder.mts";
@@ -263,6 +264,20 @@ export function returned(history:readonly View[],frame:Placement,solver:Engine,p
   if(routes.length)return Object.freeze({prior,from:prior.common,routes});
 }
 
+// A frozen capture square can hide the arrival of both pieces.
+// Two separate pickups in turn order, followed by a landing on
+// the contested square, distinguish this from a static absence.
+function chain(route:Route,reports:readonly Placement[],frame:Placement){
+  const [a,b,c]=route;
+  if(!a||!b||!c||!b.capture||b.to!==a.to||
+    a.from===c.from||!a.capture&&(!c.capture||a.to!==c.to))return false;
+  const picked=reports.findIndex(r=>r[a.from]==="."&&r[b.from]===a.before.board[b.from]);
+  if(picked<0||!reports.slice(picked+1).some(r=>r[a.from]==="."&&r[b.from]==="."))return false;
+  if(a.capture&&!reports.some(r=>r[a.to]==="."))return false;
+  return frame[c.to]===c.after.board[c.to]&&frame[b.to]===c.after.board[b.to]&&
+    frame[a.from]==="."&&frame[b.from]==="."&&frame[c.from]===".";
+}
+
 // When reports for different moves interleave, an early guess can
 // leave the recorder following a misplaced piece long after it has
 // actually landed. Recheck the last exact board against the new one.
@@ -294,6 +309,14 @@ export function joined(history:readonly View[],state:View,frame:Placement,solver
         l.plies[prior.common-1]?.step.uci===moves[prior.common-1]!.step.uci)){
       const points=history.slice(i+1);
       const reports=points.map(v=>v.board!);
+      // A bump which stays put is not a fresh move. Do not erase a
+      // witnessed out-and-back just because counting the stationary
+      // piece as a move can explain the same final position.
+      if(later>=2&&reports.length&&state.lines[0]!.plies.slice(prior.common).every(p=>p.origin==="disturbed")){
+        const first=reports[0]!,diff=differences(start.board,first);
+        if(diff.length===2&&localNoise(start.board,first)&&diff.every(n=>frame[n]===first[n]&&
+          reports.every(r=>r[n]===first[n])))return;
+      }
       for(const depth of [2,3] as const){
         if(depth>limits.plies)break;
         const found=solver.gap(start,frame,depth,{...limits,nodes:remaining});
@@ -313,7 +336,7 @@ export function joined(history:readonly View[],state:View,frame:Placement,solver
           a&&b&&b.from===last.to&&sameRay(last,b.to)&&reports.some(board=>
             board[last.to]===board[b.to]&&board[b.to]===frame[b.to]&&board[a.from]===start.board[a.from]&&
             board[a.to]===start.board[a.to])))return;
-        const supported=found.routes.some(route=>route.every((m,k)=>{
+        const supported=found.routes.some(route=>chain(route,reports,frame)||route.every((m,k)=>{
           if(k===route.length-1)return changed.some(n=>m.changed.includes(n))||reports.some(b=>b[m.to]===m.after.board[m.to]);
           const tag=m.after.board[m.to]!;
           const arrived=reports.some(b=>b[m.to]===tag&&m.before.board[m.to]!==tag);

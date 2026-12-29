@@ -187,3 +187,96 @@ test("A routine duplicate on the way out is not a pawn returning home",()=>{
   read("Bxf6");
   verify();
 });
+
+test("Recaptures can leave a contested square dark until the third arrival",()=>{
+  const {read,verify}=trial("2qrr1k1/3n2p1/2p1pb1p/1bPp1p2/pP1P3P/P1R2NP1/3B1PB1/3QR1K1 b - - 3 30");
+  read("",{e6:"."});
+  read("",{e6:".",d4:"."});
+  read("e5",{},true);
+  read("dxe5",{},true);
+  read("Nxe5");
+  read("Nxe5");
+  read("Bxe5");
+  verify();
+});
+
+test("A third lift need not belong to the two pieces already exchanging",()=>{
+  const {read,verify}=trial("4r1k1/5ppp/1p3n2/p1qp4/Q7/2P2NP1/PP2rP1P/4RRK1 w - - 0 27");
+  read("",{e2:"."});
+  read("",{e2:".",e1:"."});
+  read("",{e2:".",e1:".",e8:"."});
+  read("",{e2:".",e1:".",e8:".",f3:"."});
+  read("Rxe2",{},true);
+  read("Rxe2",{f3:"."});
+  read("Nd4");
+  verify();
+});
+
+test("A delayed escape from check can distinguish a queen returning from a crossing",()=>{
+  const {read,score}=trial("3r3k/1p4p1/p6p/8/3pR2P/1Pq3P1/4QP2/6K1 b - - 4 37");
+  read("Qc1+");
+  read("",{h2:"K"});
+  read("",{h2:"K",c1:"."});
+  read("Kh2",{c1:"."});
+  assert.deepEqual(histories(read("Qc6")),["Qc1+ Kh2 Qc6","Qc6 Kh2"]);
+  assert.deepEqual(score(),[]);
+  assert.deepEqual(histories(read("Qd3")),["Qc1+ Kh2 Qc6 Qd3"]);
+});
+
+test("Two knights can exchange apparent destinations when the response arrives first",()=>{
+  const {read,score}=trial("1rbq1rk1/1p3pbp/p1n1p1p1/2pp1n2/P1P3P1/2NPPN2/1P2QPBP/1RB2RK1 b - - 0 12");
+  read("",{f5:"."});
+  read("Nfe7",{},true);
+  read("e4",{e7:"."});
+  read("",{e7:".",d4:"n"});
+  assert.deepEqual(score(),[]);
+  read("",{e7:".",d4:"n",c6:"."});
+  read("Nd4");
+  assert.deepEqual(histories(read("Qd1")),["Nfe7 e4 Nd4 Qd1","Nfd4 e4 Ne7 Qd1"]);
+  assert.deepEqual(score(),[]);
+});
+
+test("A rook can cross its origin after a reply starts on the other rank",()=>{
+  const {read,score,g}=trial("7k/p4p2/1br4p/n4N2/6R1/7P/6PK/8 w - - 10 41");
+  read("",{g4:".",f4:"R"});
+  read("Re4");
+  read("",{c6:".",d6:"r"});
+  read("",{c6:"."});
+  read("",{c6:".",e4:".",f4:"R"});
+  assert.deepEqual(score(),[]);
+  read("",{c6:".",e4:".",g4:"R"});
+  read("",{c6:".",e4:".",g4:"R",h4:"R"});
+  read("",{c6:".",e4:".",h4:"R"});
+  read("Re6",{e4:".",h4:"R"});
+  read("Rg4",{h4:"R"});
+  assert.equal(histories(read())[0],g.history().join(" "));
+  assert.deepEqual(score(),["Re4"]);
+});
+
+test("A stationary bump cannot replace a witnessed king escape during a capture",()=>{
+  const {read,verify}=trial("2b5/3k4/6B1/P1p1p3/3n4/BP6/3K4/2R5 w - - 0 36");
+  read("Bxc5");
+  read("Nxb3+");
+  read("",{g6:".",h7:"B"});
+  read("Ke1",{g6:".",h7:"B"});
+  read("Nxc1",{g6:".",h7:"B"});
+  read("Kd1",{g6:".",h7:"B"});
+  read("",{d7:".",g6:".",h7:"B"});
+  read("Ke6");
+  read("Bf8");
+  verify();
+});
+
+test("A pawn repair during two handovers must not collapse both bishop moves",()=>{
+  const {read,score,g}=trial("2b1k1nr/1p3ppp/n7/2b5/8/1Q6/P2qPPPP/RN2KBNR w KQk - 0 12");
+  read("Nxd2");
+  read("Bxf2+");
+  for(const move of ["","Kxf2","Kf8","Qb2"])read(move,{b7:"."});
+  read("",{c8:".",b7:"."});
+  read("Bf5",{b2:"."});
+  read("Qc3",{f5:"."});
+  assert.ok(histories(read("Bd7")).includes(g.history().join(" ")));
+  assert.deepEqual(score(),g.history().slice(0,5));
+  read("a3");
+  assert.deepEqual(histories(read("b5")),[g.history().join(" ")]);
+});
