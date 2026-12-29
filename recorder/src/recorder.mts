@@ -358,9 +358,9 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       // unseen double push can produce exactly the same report.
       if(!returnTo&&!reconnecting&&active.length===1&&next.length===1){
         const l=active[0]!,prior=l.plies.at(-1),take=next[0]!.plies.at(-1)!.step;
-        // A short crossing followed by a longer absence can mean a
-        // double push. Duplicates must not restart the vacancy clock.
-        const vanished=prior&&previous&&changedAt>=prior.at&&changedAt-prior.at<at-changedAt&&
+        // A crossing can occupy the same number of scans as the
+        // vacancy before en passant. Duplicates keep the first vacancy.
+        const vanished=prior&&previous&&changedAt>=prior.at&&changedAt-prior.at<=at-changedAt&&
           previous[prior.step.to]==="."&&differences(prior.step.after.board,previous).length===1;
         if(prior&&l.plies.length>protectedCount&&take.capture&&take.to===prior.step.to&&
             Math.abs(prior.step.to-prior.step.from)===8&&homePawn(prior.step.before.board,prior.step.from)){

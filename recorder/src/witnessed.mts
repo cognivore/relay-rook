@@ -52,6 +52,29 @@ export function witnessed(history:readonly View[],frame:Placement,at:number,solv
   if(departures.length<2||arrivals.length<2||![...peak].some(([tag,count])=>count>excess.get(tag)!))return;
   const routes=new Map<string,Route>();
   let left=limits.nodes;
+  // A checking piece may go out and back while its source is frozen.
+  // Require an isolated contact bracketing a complete legal answer.
+  // Without the checking square, a king displacement alone proves no trip.
+  function returningCheck(p:Position){
+    if(limits.plies<3||departures.length!==2||arrivals.length!==2)return;
+    const land=arrivals[0]!,lift=departures[1]!,from=departures[0]!,to=arrivals[1]!;
+    if(land.index!==lift.index||land.tag!==lift.tag||p.board[land.index]!=="."||
+       side(land.tag)!==p.turn||from.tag!==to.tag||side(from.tag)===p.turn||
+       land.at>=Math.min(from.at,to.at)||Math.max(from.at,to.at)>=lift.at||
+       at-history[land.at+1]!.at>1000)return;
+    for(let source=0;source<64;source++){
+      if(p.board[source]!==land.tag)continue;
+      if(--left<0)return;
+      const check=solver.moves(p,source).find(m=>m.to===land.index&&m.san.endsWith("+"));
+      const answer=check&&solver.moves(check.after,from.index).find(m=>m.to===to.index);
+      if(!check||!answer)continue;
+      const back=solver.direct(answer.after,frame).find(m=>m.from===land.index&&m.to===source);
+      if(!back)continue;
+      const route=Object.freeze([check,answer,back]);
+      routes.set(route.map(m=>m.uci).join(" "),route);
+      if(routes.size>limits.branches){left=-1;return}
+    }
+  }
   function search(p:Position,path:readonly Transfer[]){
     const prev=path.at(-1),same=path.at(-2);
     for(const lift of departures){
@@ -106,7 +129,8 @@ export function witnessed(history:readonly View[],frame:Placement,at:number,solv
     let paths=checked.get(p.fen);
     if(!paths){
       routes.clear();
-      search(p,Object.freeze([]));
+      returningCheck(p);
+      if(left>=0)search(p,Object.freeze([]));
       if(left<0)return;
       paths=Object.freeze([...routes.values()]);
       checked.set(p.fen,paths);

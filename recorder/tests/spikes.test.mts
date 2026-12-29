@@ -456,6 +456,50 @@ test("An opening queen returns to the square still showing its stale crossing",(
   verify();
 });
 
+test("A checking knight can return before its source has registered the lift",()=>{
+  const {g,read,verify}=trial("8/5k2/8/8/4N3/2K5/P7/8 w - - 0 1");
+  read("Ng5+",{e4:"N"});
+  read("Ke8",{e4:"N"});
+  const settled=read("Ne4");
+  assert.equal(settled.stage,"ready");
+  assert.deepEqual(settled.lines.map(l=>l.plies.map(p=>p.step.san)),[g.history()]);
+  read("Kd7");
+  verify();
+});
+
+test("Two checking knights leave the origin of the trip uncertain",()=>{
+  const {read,score}=trial("8/5k2/8/8/4N3/2K4N/P7/8 w - - 0 1");
+  read("Neg5+",{e4:"N"});
+  read("Ke8",{e4:"N"});
+  const restored=read("Ne4");
+  assert.deepEqual(restored.lines.map(l=>l.plies.map(p=>p.step.uci).join(" ")).sort(),
+    ["e4g5 f7e8 g5e4","h3g5 f7e8 g5h3"]);
+  assert.deepEqual(score(),[]);
+});
+
+test("An extra nonchecking tag does not establish a round trip",()=>{
+  const {read}=trial("8/5k2/8/8/4N3/2K5/P7/8 w - - 0 1");
+  read("",{g3:"N"});
+  read("",{g3:"N",f7:".",e8:"k"});
+  const v=read("",{f7:".",e8:"k"});
+  assert.equal(v.confirmed,0);
+  assert.ok(v.lines.every(l=>l.plies.length===0));
+});
+
+test("A pawn present for one scan and missing for one scan permits both captures",()=>{
+  const {g,read,score}=trial("7k/8/8/8/2p5/8/PP6/7K w - - 0 1");
+  const push=read("b3");
+  const lift=read("",{b3:"."});
+  const captured=read("cxb3");
+  assert.equal(lift.at-push.at,captured.at-lift.at);
+  assert.deepEqual(captured.lines.map(l=>l.plies.map(p=>p.step.uci).join(" ")).sort(),
+    ["b2b3 c4b3","b2b4 c4b3"]);
+  const reply=read("axb3");
+  assert.equal(reply.lines.length,2);
+  assert.ok(reply.lines.every(l=>l.plies.at(-1)?.step.san===g.history().at(-1)));
+  assert.deepEqual(score(),[]);
+});
+
 test("A repeated report during the lift cannot turn en passant into a certain ordinary capture",()=>{
   const {s,g,read,score}=trial("r3k2r/1p2ppb1/1p4pn/2ppP3/4nPP1/2P1BN2/PP2N2P/R5RK b q - 0 21");
   read("",{f7:".",f6:"p"});

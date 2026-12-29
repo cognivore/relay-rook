@@ -1065,15 +1065,26 @@ test("A fresh short landing after a full overshoot still resolves a direct captu
   finish();
 });
 
-test("A pawn appearing later on the same file is not the pawn that was just captured",()=>{
-  const {show,finish}=moving("rn1qkb1r/1b3ppp/p3pn2/1p6/P1pP4/4PN2/1P2BPPP/RNBQ1RK1 w kq - 2 10");
-  show("b3");
-  show("",{b3:"."});
-  show("cxb3");
-  show("",{b5:"."});
-  show("axb5");
-  show("Be7");
-  finish();
+test("A later capture on the same file cannot settle a missing en passant landing",()=>{
+  const fen="rn1qkb1r/1b3ppp/p3pn2/1p6/P1pP4/4PN2/1P2BPPP/RNBQ1RK1 w kq - 2 10";
+  const alternative=new Chess(fen);
+  alternative.move("b4");
+  assert.ok(alternative.move("cxb3").isEnPassant());
+  for(const held of [false,true]){
+    const {g,show,finish}=moving(fen);
+    show("b3");
+    if(held)show();
+    show("",{b3:"."});
+    const captured=show("cxb3");
+    assert.equal(g.fen(),alternative.fen());
+    assert.equal(captured.lines.length,held?1:2);
+    show("",{b5:"."});
+    show("axb5");
+    const end=show("Be7");
+    assert.deepEqual(end.lines.map(l=>l.plies.map(p=>p.step.san).join(" ")).sort(),
+      held?["b3 cxb3 axb5 Be7"]:["b3 cxb3 axb5 Be7","b4 cxb3 axb5 Be7"]);
+    finish(held?undefined:0);
+  }
 });
 
 test("A late scan of a rook checking and returning while the king moves",()=>{
