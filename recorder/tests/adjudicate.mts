@@ -30,6 +30,24 @@ const open:Open=(receive,failed)=>{
   });
 };
 
+// Compare the exported continuation, including an uncertain ending
+// that requires no engine. A legal shorter prefix is its own outcome.
+export function projection(moves:readonly string[],truth:readonly string[]){
+  return moves.some((m,i)=>m!==truth[i])?"wrong":moves.length===truth.length?"correct":"short";
+}
+
+export function ending(s:Session,truth:readonly string[]){
+  const {decision}=s.view();
+  assert.ok(decision,"Only evaluate the estimate after the game has a result.");
+  const projected=new Chess();
+  projected.loadPgn(s.pgn("estimate"),{strict:true});
+  const line=projected.history({verbose:true}).map(m=>m.lan);
+  const tags=projected.getHeaders();
+  assert.equal(tags.Result,decision.result);
+  if(line.length>decision.through)assert.ok(tags.RookEstimate,"Additional moves must be labelled in the estimate.");
+  return projection(line,truth);
+}
+
 // The oracle is withheld throughout reconstruction and comparison.
 export async function evaluate(s:Session,truth:readonly string[]){
   const {game,decision}=s.view();
@@ -42,8 +60,12 @@ export async function evaluate(s:Session,truth:readonly string[]){
   const projected=new Chess();
   projected.loadPgn(s.pgn("estimate",undefined,choice),{strict:true});
   assert.deepEqual(projected.history(),choice.line.plies.map(p=>p.step.san));
+  assert.equal(projected.getHeaders().Result,decision.result);
+  assert.equal(projected.getHeaders().RookConfirmedPly,String(decision.through));
+  assert.ok(projected.getHeaders().RookEstimate);
+  const estimate=projection(projected.history({verbose:true}).map(m=>m.lan),truth);
   assert.equal(safe,s.pgn());
   const exact=(l:typeof choice.line)=>l.plies.length===truth.length&&l.plies.every((m,i)=>m.step.uci===truth[i]);
   return Object.freeze({offered:game.lines.some(exact),first:exact(game.lines[0]!),portable:exact(portable(game).line),
-    selected:exact(choice.line),considered:choice.method!==null,engine:choice.method==="Stockfish 19 Lite",branches:game.lines.length});
+    estimate,selected:estimate==="correct",considered:choice.method!==null,engine:choice.method==="Stockfish 19 Lite",branches:game.lines.length});
 }

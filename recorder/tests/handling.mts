@@ -12,7 +12,7 @@ import {summary} from "../src/metrics.mts";
 import {select,tournament,type Match} from "./broadcast.mts";
 import {take} from "./trial.mts";
 import {rated} from "./ratings.mts";
-import {evaluate} from "./adjudicate.mts";
+import {ending,evaluate} from "./adjudicate.mts";
 import {detour} from "./off-axis.mts";
 
 const modes=Object.freeze(["slide","overshoot","knight","asymmetric","sweep","burst","freeze","combined","detour"] as const);
@@ -131,7 +131,10 @@ async function trial(game:Match,mode:Mode,seed:number,detail:boolean,compare:boo
   if(detail)console.error("Played",truth.join(" "),"Signed",line.join(" "));
   const focus=wrong?first:short?line.length:Math.max(0,wrongLive-1);
   const ranking=compare?await evaluate(desk.session(),truth):null;
-  return Object.freeze({id:game.id,crossings,overshoots,ranking,times:Object.freeze(times),wrong,short,wrongLive,beeps,
+  // On an undisputed score the estimate and signed line are identical.
+  const estimate=compare?ranking?.estimate??(status.signature?.incomplete?ending(desk.session(),truth):
+    wrong?"wrong":short?"short":"correct"):null;
+  return Object.freeze({id:game.id,crossings,overshoots,ranking,estimate,times:Object.freeze(times),wrong,short,wrongLive,beeps,
     unmarked:(wrong||short)&&!status.signature?.incomplete,ply:focus+1,actual:line[focus]??null,expected:truth[focus]??null});
 }
 
@@ -156,15 +159,20 @@ for(const name of modes){
   const times:number[]=[],issues=[];
   let short=0,wrong=0,live=0,beeps=0,unmarked=0,crossings=0,overshoots=0;
   const rankings=[];
+  const estimates=compare?{correct:0,wrong:0,short:0}:null;
   for(const game of games){
     const {times:elapsed,...r}=await trial(game,name,(seed^Math.imul(game.id+1,0x5bd1e995))>>>0,id!==undefined,compare);
     if(r.ranking)rankings.push(r.ranking);
+    if(estimates){
+      assert.ok(r.estimate);
+      estimates[r.estimate]++;
+    }
     for(const t of elapsed)times.push(t);
     if(r.wrong||r.short||r.wrongLive||r.beeps)issues.push(r);
     short+=Number(r.short);wrong+=Number(r.wrong);live+=Number(!!r.wrongLive);
     beeps+=r.beeps;unmarked+=Number(r.unmarked);crossings+=r.crossings;overshoots+=r.overshoots;
   }
-  records.push({mode:name,games:games.length,correct:games.length-short-wrong,wrong,short,unmarked,live,beeps,crossings,overshoots,timing:summary(times),rankings,issues});
+  records.push({mode:name,games:games.length,correct:games.length-short-wrong,wrong,short,unmarked,live,beeps,crossings,overshoots,timing:summary(times),rankings,estimates,issues});
 }
 const passed=!records.some(r=>r.wrong||r.unmarked||r.beeps);
 console.log(JSON.stringify({seed,node:process.version,source,records,passed}));

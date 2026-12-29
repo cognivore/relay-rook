@@ -1,10 +1,12 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {ratedScore,sampleOf} from "./ratings.mts";
-import {evaluate} from "./adjudicate.mts";
-import {replay} from "../src/session.mts";
+import {ending,evaluate,projection} from "./adjudicate.mts";
+import {replay,session} from "../src/session.mts";
+import {position} from "../src/board.mts";
+import {settings} from "../src/trace.mts";
 import {lesson} from "../src/examples.mts";
-import {take} from "./trial.mts";
+import {take,shift} from "./trial.mts";
 test("Each band has nine disjoint chronological samples. Omitted samples still select the original games",()=>{
   assert.deepEqual(sampleOf("0"),sampleOf("0:1"));
   assert.deepEqual(sampleOf("3:2"),{group:3,sample:2,from:1024,until:2048});
@@ -30,5 +32,25 @@ test("The offline test engine ranks the same candidates without receiving the hi
   const first=await evaluate(s,["e2e4","e7e5","g1f3"]),second=await evaluate(s,["g1f3","e7e5","e2e4"]);
   assert.equal(first?.engine,true);assert.equal(first.offered,true);assert.equal(second?.offered,true);
   assert.notEqual(first.selected,second.selected);
+  assert.deepEqual([first.estimate,second.estimate].sort(),["correct","wrong"]);
+  assert.equal(projection(["e2e4"],["e2e4","e7e5"]),"short");
+  assert.equal(projection(["e2e4","e7e5"],["e2e4"]),"wrong");
+  assert.equal(ending(take(replay(lesson("gesture").trace)),["g1f3","b8c6"]),"correct");
   assert.equal(await evaluate(take(replay(lesson("gesture").trace)),[]),null);
+});
+
+test("A result gesture can leave one unconfirmed king move in the estimated PGN",()=>{
+  const start=take(position("8/8/5k2/8/8/2K5/4P3/8 w - - 0 1"));
+  const s=session(settings(start));
+  take(s.sample(start.board,0,"pro36"));
+  const first=shift(start.board,{c3:".",d4:"K"});
+  take(s.sample(first,30,"pro36"));
+  assert.throws(()=>ending(s,[]),/after the game has a result/);
+  take(s.sample(shift(first,{f6:".",e5:"k"}),60,"pro36"));
+  const signed=take(s.advance(3060));
+  assert.equal(signed.decision?.through,0);
+  const confirmed=s.pgn();
+  assert.equal(ending(s,["c3d4"]),"correct");
+  assert.equal(ending(s,[]),"wrong");
+  assert.equal(s.pgn(),confirmed);
 });
