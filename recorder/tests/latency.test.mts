@@ -110,6 +110,33 @@ test("A pawn overshoot cannot rewrite an earlier single push into a double push"
   read("h5");read("e4");verify();
 });
 
+test("A double push may cross two early sensors and overshoot before coming back",()=>{
+  const {read,verify,score}=trial();
+  read("",{h2:".",h3:"P"});
+  read("",{h2:".",h3:"P",h4:"P"});
+  read("",{h2:".",h5:"P"});
+  assert.deepEqual(score(),[]);
+  read("h4");read("Nf6");verify();
+});
+
+test("Two opposing rook slides in the same sweep can look like four distinct turns",()=>{
+  const {read,g,s,score}=trial("2r3k1/8/8/8/8/8/8/2R3K1 b - - 0 1");
+  read("",{c8:".",b8:"r"});
+  read("Ra8",{c1:".",b1:"R"});
+  read("Ra1");
+  assert.ok(s.view().lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  assert.deepEqual(score(),[]);
+});
+
+test("A check block can register twice and overshoot without erasing the check",()=>{
+  const {read,score}=trial("4k3/8/5b2/8/8/8/P7/2R3K1 w - - 0 1");
+  read("",{c1:".",d1:"R"});read("Re1+");
+  read("",{e5:"b"});read("",{f6:"."});read("",{f6:".",d4:"b"});
+  assert.deepEqual(score("live"),["Re1+"]);
+  read("Be5");read("a4");
+  assert.deepEqual(score("live"),["Re1+","Be5","a4"]);
+});
+
 test("GM3 sweeps retain competing orders, castle through a reply lift and recover a takeback",()=>{
   const turn=simulate("turn",160,50,100,3000,"sweep",1);
   assert.ok(turn.fits);assert.equal(turn.records.at(-1)!.confirmed,0);

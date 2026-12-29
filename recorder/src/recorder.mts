@@ -308,7 +308,8 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       if(alternatives.length+next.length>limits.branches)return hold("limit","Too many possible landings during the reply. Keep the original readings.");
       if(alternatives.length)return seen([...alternatives,...next],at,"corrected");
     }
-    if(!reconnecting&&next.length&&(!returnTo||!state.possibleEnd.length))return seen(next,at,"seen");
+    const competing=next.length>0&&active.some(l=>end(l).turn!==anchor.turn);
+    if(!reconnecting&&next.length&&!competing&&(!returnTo||!state.possibleEnd.length))return seen(next,at,"seen");
     const corrected:Line[]=[];
     for(const l of active){
       const last=l.plies.at(-1)?.step;
@@ -321,6 +322,21 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           corrected.push(extend(line(l.plies.slice(0,-1),l.penalty),[replacement],at,"corrected"));
         }
       }
+    }
+    // When two opposing slides overlap, one more sensor update can be
+    // either a fresh move or the end of the same slide. Keep both legal
+    // histories until the next reply distinguishes their turns.
+    if(!reconnecting&&!returnTo&&competing&&corrected.length){
+      const shorter=corrected.filter(l=>{
+        const m=l.plies.at(-1)!.step;
+        return next.some(other=>{
+          const reply=other.plies.at(-1)!.step;
+          return m.to===reply.to&&m.before.turn===reply.before.turn&&m.from!==reply.from&&
+            m.after.board[m.to]===reply.after.board[reply.to]&&"brqp".includes(m.after.board[m.to]!.toLowerCase());
+        });
+      });
+      if(shorter.length+next.length>limits.branches)return hold("limit","Several slide orders fit the same landing. Keep the trace for review.");
+      if(shorter.length)return seen([...shorter,...next],at,"corrected");
     }
     // After a radio break a slide, correction or rewind may instead
     // represent a perfectly literal continuation of three half-moves.
@@ -564,13 +580,14 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       const revised:Line[]=[];
       for(const l of active){
         const prior=l.plies.at(-1);
-        if(!prior||l.plies.length<=protectedCount||!(prior.origin==="seen"||prior.origin==="corrected"))continue;
+        if(!prior||l.plies.length<=protectedCount)continue;
         const m=prior.step;
         const capture=crossingCapture(m.before,frame,solver,m.from);
         if(capture){
           set({uncertainFrom:Math.min(state.uncertainFrom??Infinity,l.plies.length-1)},false);
           return hold("moving","The piece is still crossing the board during a capture.",[capture.san]);
         }
+        if(prior.origin!=="seen"&&prior.origin!=="corrected")continue;
         const alt=handover(m,frame,solver);
         if(alt)revised.push(extend(line(l.plies.slice(0,-1),l.penalty),[alt],at,"corrected"));
       }
@@ -637,11 +654,15 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     // or the next reply before rewriting that earlier move.
     if(changes.length===2&&arrivals.length===1){
       const to=arrivals[0]!,from=changes.find(i=>frame[i]===".")!;
-      const pawn=anchor.turn==="w"?"P":"p";
-      if(anchor.board[from]===pawn&&frame[to]===pawn&&anchor.board[to]==="."&&
-        to-from===(anchor.turn==="w"?-16:16)&&!homePawn(anchor.board,from)&&
-        solver.moves(anchor,from).some(m=>m.to===(from+to)/2))
-        return hold("moving","A pawn may have slid beyond its landing. Waiting for the next reading.");
+      const pawn=anchor.board[from]!;
+      if((pawn==="p"||pawn==="P")&&frame[to]===pawn&&anchor.board[to]==="."&&
+          to-from===(pawn==="P"?-16:16)&&!homePawn(anchor.board,from)){
+        const last=active[0]!.plies.at(-1)?.step;
+        const moves=side(pawn)===anchor.turn?solver.moves(anchor,from):
+          last?.to===from?solver.moves(last.before,last.from):[];
+        if(moves.some(m=>m.to===(from+to)/2))
+          return hold("moving","A pawn may have slid beyond its landing. Waiting for the next reading.");
+      }
     }
     const afterLift=pair&&previous&&state.stage==="disturbed"&&arrivals.length>=2&&
       differences(anchor.board,previous).every(i=>previous[i]===".");
@@ -773,7 +794,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           remaining-=repair.visited;
           if(repair.limited)return hold("limit","Could not check every repair in time. Continue recording and review the gap.");
           for(const fix of repair.alternatives){
-            if(found.length&&(fix.distance>1||fix.index!==l.plies.length-1||l.plies.at(-1)?.origin!=="seen"||fix.extra.length!==1))continue;
+            if(found.length&&(fix.distance>1||fix.index!==l.plies.length-1||!["seen","corrected","gap"].includes(l.plies.at(-1)!.origin)||fix.extra.length!==1))continue;
             if(fix.extra.length>shortest)continue;
             if(fix.extra.length<shortest){revisions.length=0;shortest=fix.extra.length}
             const changed=fix.after.map((step,j)=>{
@@ -1226,8 +1247,9 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       const resume=resumed[0];
       const resolved=resume?.[0];
       const restoring=resolved?.landed&&previous?.[resolved.plies.at(-1)!.step.from]===".";
+      const duplicate=previous&&lostMaterial(previous,moving.board);
       const literal=()=>state.lines.some(l=>solver.direct(end(l),frame).length||passing(end(l),frame,solver).length||
-        crossingCapture(end(l),frame,solver));
+        crossingCapture(end(l),frame,solver)||duplicate&&solver.overlap(end(l),frame).length);
       // Two short opposing explanations can settle on the same report.
       // Prefer the one that changed fewer earlier moves, but retain both.
       if(resumed.length>1&&resumed.every(group=>group[0]!.complete)){

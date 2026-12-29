@@ -120,7 +120,7 @@ export function handover(m:Step,frame:Placement,solver:Engine):Step|undefined{
   return solver.moves(m.before,m.from).find(alt=>{
     if(alt.to===m.to||!alt.changed.every(i=>frame[i]===alt.after.board[i]))return false;
     const extra=differences(alt.after.board,frame);
-    return extra.length===1&&extra.every(i=>side(frame[i]==="."?alt.after.board[i]!:frame[i]!)===alt.after.turn)&&
-      solver.partial(alt.after,frame).length>0;
+    return extra.length===1&&solver.partial(alt.after,frame).some(next=>
+      extra.every(i=>side(frame[i]==="."?alt.after.board[i]!:frame[i]!)===alt.after.turn||next.capture&&next.to===i));
   });
 }

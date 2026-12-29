@@ -82,8 +82,13 @@ export function passing(p:Position,raw:Placement,solver:Engine):readonly Step[]{
   }
   if(victim!==undefined)return Object.freeze([]);
   const dx=via%8-from%8,dy=(via>>3)-(from>>3);
-  return Object.freeze(solver.moves(p,from).filter(m=>{
+  // The piece can travel one cell past a legal block of check. Keep the
+  // shorter block possible only when the reported square itself is illegal.
+  const moves=solver.moves(p,from);
+  const beyond="rbq".includes(raw[via]!.toLowerCase())&&!moves.some(m=>m.to===via);
+  return Object.freeze(moves.filter(m=>{
     const x=m.to%8-from%8,y=(m.to>>3)-(from>>3);
-    return x*dy===y*dx&&dx*x+dy*y>0&&Math.max(Math.abs(x),Math.abs(y))>Math.max(Math.abs(dx),Math.abs(dy));
+    const extra=Math.max(Math.abs(x),Math.abs(y))-Math.max(Math.abs(dx),Math.abs(dy));
+    return x*dy===y*dx&&dx*x+dy*y>0&&(extra>0||beyond&&!m.capture&&extra===-1);
   }));
 }
