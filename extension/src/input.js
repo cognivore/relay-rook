@@ -29,7 +29,6 @@
     let state=model.initial(initial), marks=initial.marks, painted=lastFrame, paintMarks, paintSelection, paintTarget;
     let grip, selected, cursor, hover, timer, delivery, proposal;
     let latestMarks=marks, feedback="";
-    const narrow=matchMedia("(pointer: coarse), (max-width: 900px)");
     let orbit=board.parentElement.hasAttribute("data-rook-turn");
     function render(next=state) {
       const scene=model.visible(next);
@@ -113,15 +112,18 @@
       feedback="Returned to "+attempt.from+". ";
       render(model.expire(state,attempt));
     }
-    function submit(from,to,confirm=false) {
+    function preview(from,to) {
+      if (!model.propose(state,from,to) || !current()) { cancel(); return; }
+      reset();
+      selected=from;
+      proposal=Object.freeze({host:state.host,from,to,name:layer.name(from,to) || from+"–"+to});
+      render();
+    }
+    // Only a fresh destination press or a physical move can reach the host.
+    function submit(from,to) {
       const next=model.propose(state,from,to);
       if (!next || !current()) { cancel(from?"Cancelled from "+from+".":""); return false; }
       reset();
-      if (confirm) {
-        selected=from;
-        proposal=Object.freeze({host:state.host,from,to,name:layer.name(from,to) || from+"–"+to});
-        return render();
-      }
       const attempt=next.pending;
       feedback="Playing "+from+" to "+to+". ";
       if (!render(next) || !click(from)) { rollback(attempt); return false; }
@@ -142,7 +144,7 @@
       render();
       canvas.focus({preventScroll:true});
     }
-    function tap(key,confirm) {
+    function tap(key) {
       if (state.pending) return;
       if (!current()) { cancel(); return; }
       if (proposal) {
@@ -154,7 +156,7 @@
       if (!key || key===selected) selected=undefined;
       else if (!selected || model.friendly(man,model.piece(state.host,selected)))
         selected=man==="." ? undefined : key;
-      else { submit(selected,key,confirm); return; }
+      else { preview(selected,key); return; }
       render();
     }
 
@@ -175,8 +177,7 @@
       canvas.focus({preventScroll:true});
       canvas.setPointerCapture(e.pointerId);
       cursor=undefined;
-      grip={id:e.pointerId,key,orbit,x:p.x,y:p.y,clientX:e.clientX,clientY:e.clientY,drag:false,proposal,
-        confirm:e.pointerType==="touch" || e.pointerType==="pen" || narrow.matches};
+      grip={id:e.pointerId,key,orbit,x:p.x,y:p.y,clientX:e.clientX,clientY:e.clientY,drag:false,proposal};
     }
     function move(e) {
       e.stopPropagation();
@@ -215,15 +216,15 @@
         if (held.proposal!==proposal) return;
         const key=layer.pick(p.x,p.y,false);
         if (held.left || held.key!==key) decline(proposal);
-        else tap(key,false);
+        else tap(key);
         return;
       }
       const moved=Math.hypot(e.clientX-held.clientX,e.clientY-held.clientY)>=5;
       if (held.drag || moved) {
         const key=layer.pick(p.x,p.y,false);
-        if (key && key!==held.key) submit(held.key,key,held.confirm);
+        if (key && key!==held.key) preview(held.key,key);
         else cancel(key?"Returned to "+key+".":"Dropped outside the board.");
-      } else tap(held.key,held.confirm);
+      } else tap(held.key);
     }
     function interrupt(e) {
       if (grip && grip.id===e.pointerId) cancel("Drag cancelled.");
@@ -246,12 +247,12 @@
       if (state.pending) return;
       const dir=layer.flipped()?-1:1;
       const clamp=n=>Math.max(0,Math.min(7,n));
-      if (proposal && !dx && !dy && !e.repeat) { tap(proposal.to,false); return; }
+      if (proposal && !dx && !dy && !e.repeat) { tap(proposal.to); return; }
       if (!cursor) cursor=selected || (dir===1?"e1":"e8");
       else if (dx||dy) {
         const i=grid.indexOf(cursor);
         cursor=grid.keyAt(8*clamp((i>>3)+dy*dir)+clamp(i%8+dx*dir));
-      } else { if (!e.repeat) tap(cursor,narrow.matches); return; }
+      } else { if (!e.repeat) tap(cursor); return; }
       render();
     }
     on(canvas,"pointerdown",down); on(canvas,"pointermove",move); on(canvas,"pointerup",up);

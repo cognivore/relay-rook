@@ -198,6 +198,9 @@ test("Only the completed square pair reaches the lesson. Graphics failure, choos
   await page.mouse.move(...await centre(page,"c3"),{steps:9});
   assert.deepEqual(await page.evaluate(()=>window.inputs),[]);
   await page.mouse.up();
+  await page.locator("[data-rook-proposal]").waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.inputs),[]);
+  await confirmAt(page,"c3");
   await page.waitForFunction(()=>window.inputs.length>=10);
   const pulse=key=>["pointerdown","mousedown","pointerup","mouseup","click"].map(type=>[type,false,key]);
   assert.deepEqual(await page.evaluate(()=>window.inputs),[...pulse("b1"),...pulse("c3")]);
@@ -279,6 +282,12 @@ async function drag(page,from,to,stop=false) {
   await page.mouse.move(...end,{steps:8});
   if (!stop) await page.mouse.up();
 }
+async function confirmAt(page,key) {
+  const pending=page.locator("[data-rook-proposal]");
+  await pending.waitFor();
+  assert.match(await pending.innerText(),new RegExp("Tap "+key+" again"));
+  await page.mouse.click(...await centre(page,key));
+}
 async function settled(page) {
   await page.locator(canvas+'[data-rook-input="ready"]:not([data-rook-moving])').waitFor();
   await frames(page);
@@ -308,6 +317,8 @@ test("A real pointer never starts a native portal. Rejected answers always resto
     assert.deepEqual(await page.evaluate(()=>window.trainer.clicks),clicks);
     assert.ok(changed(before,await imageOfBoard(page))>200,"The GM3 piece must leave its source during drag.");
     await page.mouse.up();
+    assert.deepEqual(await page.evaluate(()=>window.trainer.clicks),clicks);
+    await confirmAt(page,to);
     clicks.push(from,to);
     await page.waitForFunction(n=>window.trainer.replies===n,++replies);
     await settled(page);
@@ -337,6 +348,7 @@ test("A wrong capture restores both pieces. A correct tap attempt immediately af
   await frames(page); await settled(page);
   const before=await imageOfBoard(page);
   await drag(page,"d4","e5");
+  await confirmAt(page,"e5");
   await page.waitForFunction(()=>window.trainer.replies===1);
   await settled(page);
   assert.ok(changed(before,await imageOfBoard(page))<40);
@@ -345,6 +357,7 @@ test("A wrong capture restores both pieces. A correct tap attempt immediately af
   assert.equal(await page.locator(canvas).getAttribute("data-rook-input"),"selected");
   assert.deepEqual(await page.evaluate(()=>window.trainer.clicks),["d4","e5"]);
   await page.mouse.click(...await centre(page,"d5"));
+  await confirmAt(page,"d5");
   await page.waitForFunction(()=>window.trainer.replies===2);
   await settled(page);
   assert.deepEqual(await page.evaluate(()=>window.trainer.clicks),["d4","e5","d4","d5"]);
@@ -410,6 +423,7 @@ test("Sprites created after drop cannot paint above the board or enter the arrow
     });
   });
   await drag(page,"b1","c3");
+  await confirmAt(page,"c3");
   await page.locator("#released-sprite").waitFor({state:"attached"});
   await frames(page);
   const shot=await imageOfBoard(page);
@@ -422,8 +436,8 @@ test("Sprites created after drop cannot paint above the board or enter the arrow
   assert.deepEqual(await page.evaluate(()=>window.trainer.clicks),["b1","c3"]);
 });
 
-for (const touch of [true,false]) test(touch?"A finger cannot confirm its own move":"Narrow windows use a separate destination tap",withGM3,async t=>{
-  const {page}=await setup(t,{touch,width:touch?1050:880});
+for (const [touch,width] of [[true,1050],[false,880],[false,1366]]) test(touch?"A finger cannot confirm its own move":"A mouse needs a fresh destination click at "+width,withGM3,async t=>{
+  const {page}=await setup(t,{touch,width});
   await trainer(page);
   const click=async key=>{
     const [x,y]=await centre(page,key);
@@ -485,6 +499,7 @@ test("A replacement between activations retires the destination without touching
     });
   });
   await drag(page,"b1","c3");
+  await confirmAt(page,"c3");
   await page.waitForFunction(()=>window.inputs.length>0);
   await new Promise(resolve=>setTimeout(resolve,210));
   await settled(page);
@@ -559,6 +574,7 @@ test("Rebuilding the square grid during release keeps one canvas and never expos
     });
   });
   await drag(page,"b1","c3");
+  await confirmAt(page,"c3");
   await page.waitForFunction(()=>window.rebuild.complete);
   await settled(page);
   const report=await page.evaluate(()=>window.rebuild);
