@@ -4,6 +4,7 @@ import {createServer} from "node:net";
 import {join} from "node:path";
 import {mkdtemp,readFile,readdir,rm,stat,writeFile} from "node:fs/promises";
 import {once} from "node:events";
+import {Chess} from "chess.js";
 import {capture,options} from "../capture.mts";
 import {lesson,synthetic} from "../src/examples.mts";
 import {parseTrace} from "../src/trace.mts";
@@ -71,6 +72,20 @@ test("The timer signs a quiet board over the relay and the reset remains a separ
   assert.equal(dirs.length,2);
   const files=await Promise.all(dirs.map(d=>readFile(join(root,d,"confirmed.pgn"),"utf8")));
   assert.equal(files.filter(f=>f.includes('[RookSignedBy "gesture"]')).length,1);
+});
+test("A signed replay reports the same confirmed count as its saved PGN",async t=>{
+  const root=await mkdtemp("/tmp/rook-");
+  t.after(()=>rm(root,{force:true,recursive:true}));
+  const messages:string[]=[];
+  const conf=take(options(["--replay","samples/rook-capture-d2.rook","--out",root],"default"));
+  const status=take(await capture(conf,message=>{messages.push(message)},new AbortController().signal));
+  const [folder]=await readdir(root);
+  assert.ok(folder);
+  const saved=new Chess();
+  saved.loadPgn(await readFile(join(root,folder,"confirmed.pgn"),"utf8"),{strict:true});
+  assert.deepEqual(saved.history(),["Qd2","Rxd2","e3","Rd6"]);
+  assert.equal(status.decision?.through,saved.history().length);
+  assert.ok(messages.some(message=>message.includes("Signed 1/2-1/2 · 4 confirmed")),messages.join("\n"));
 });
 test("Capture rejects absent and contradictory controls before opening the relay",async()=>{
   for(const args of [["--hold-ms","-1"],["--hold-ms","500000"],["--fen","bad"],["--out"],["--black","--black"],

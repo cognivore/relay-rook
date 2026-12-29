@@ -65,7 +65,7 @@ async function createArchive(parent:string,game:Session,report:Report){
       await snapshot(dir,"live.pgn",scores[1]);
       await snapshot(dir,"estimate.pgn",scores[2]);
       revision=rev;
-      report((decision?"Signed "+decision.result:v.stage)+" · "+v.confirmed+" confirmed · "+v.common+" shared · "+cuts+" breaks");
+      report((decision?"Signed "+decision.result:v.stage)+" · "+(decision?.through??v.confirmed)+" confirmed · "+v.common+" shared · "+cuts+" breaks");
     }
   }
   return {flush,pending:()=>game.view().events-saved};
