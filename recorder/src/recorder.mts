@@ -69,6 +69,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
   type Rewind=Readonly<{sources:readonly Line[];common:number;removed:number}>;
   let shadows:readonly Alternatives[]=frozen([]),returnTo:Rewind|null=null;
   let beforeLanding:Placement|null=null;
+  let lastRepeat=-Infinity,sampling=false;
   let state=restore?.view??startView(start),evidence:readonly Placement[]=frozen([]),protectedCount=restore?.protectedCount??0;
   let beforeSignal:Readonly<{view:View;rewind:Rewind|null}>|null=null;
   const sensors=registration(solver);
@@ -272,7 +273,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       const unchanged=state.stage==="ready"&&(state.confirmed===Math.min(state.common,state.reviewFrom??Infinity,contested(shadows,active[0]!.plies,at))||state.pendingCastle);
       if(unchanged)return state;
       const tail=active[0]!.plies.at(-1);
-      const sliding=active.length===1&&tail&&beforeLanding&&crossing(tail,beforeLanding,at,solver);
+      const sliding=active.length===1&&tail&&beforeLanding&&crossing(tail,beforeLanding,at,solver,sampling);
       if(state.stage==="ready"&&sliding)return state;
       return set({stage:"ready",uncertainFrom:null,restore:0,candidates:frozen([]),confirmed:state.pendingCastle||sliding?state.confirmed:state.common,
         note:state.pendingCastle?"Rook move or castling. Wait for the next action or confirm the rook move.":
@@ -1248,9 +1249,12 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     const previous=state.board,priorAt=state.at,changed=frame!==previous;
     sensors.observe(previous,frame,at);
     if(changed){
+      // A board sending regular heartbeats can sample a crossing twice.
+      // Decide from the stream before arrival, not the duplicate itself.
+      sampling=at-lastRepeat<1000;
       const origin=state.lines[0]!.plies.at(-1)?.origin;
-      beforeLanding=state.stage==="moving"&&(origin==="overlap"||origin==="disturbed")?null:previous;
-    }
+      beforeLanding=!sampling&&state.stage==="moving"&&(origin==="overlap"||origin==="disturbed")?null:previous;
+    }else if(state.stage==="ready"&&at>priorAt&&at-priorAt<=250)lastRepeat=at;
     // A king on the way to the centre can appear to require a different
     // reply to a check several moves ago. Preserve the last exact position
     // through king handling, including transfers with no separate lift.
@@ -1498,6 +1502,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       stage:alternate.stage,confirmed:Math.min(revised.confirmed,alternate.confirmed)}));
   }
   function interrupt(){
+    lastRepeat=-Infinity;sampling=false;
     recent=frozen([]);
     if(state.stage!=="reconnect"&&state.stage!=="waiting"&&(!returnTo||state.possibleEnd.length||shadows.length)){
       const lines=recovery?.lines??frozen([...state.lines,...state.possibleEnd,...shadows.flatMap(group=>group.map(s=>line(s.plies)))]);

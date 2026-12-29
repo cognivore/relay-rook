@@ -259,3 +259,17 @@ test("The last legal pawn square can be an overshoot even when the nearer sensor
     verify();
   }
 });
+
+test("Two consecutive sweeps can miss the nearer square before a pawn comes back",()=>{
+  const {show,verify}=game();
+  show(60);
+  const past={g2:".",g4:"P"};
+  show(60,"",past);
+  const heartbeat=show(60,"",past);
+  assert.deepEqual(moves(heartbeat),["g4"]);
+  assert.equal(heartbeat.confirmed,0);
+  show(60,"g3");show(180,"h5");
+  show(180,"Nf3");show(180,"h4");
+  // Only the pawn on g3 can make the next capture.
+  show(180,"gxh4");verify();
+});

@@ -11,7 +11,7 @@ const slider=(m:Step)=>!m.capture&&"rbq".includes(m.before.board[m.from]!.toLowe
 
 // Repeated samples at a crossing do not establish a release. Keep the live
 // square, but let the next move or a longer pause settle the confirmation.
-export function crossing(ply:Ply,previous:Placement,at:number,solver:Engine){
+export function crossing(ply:Ply,previous:Placement,at:number,solver:Engine,sampling=false){
   const {step:m}=ply;
   const elapsed=at-ply.at;
   if(elapsed>=1000||m.capture||previous===m.after.board||
@@ -19,7 +19,8 @@ export function crossing(ply:Ply,previous:Placement,at:number,solver:Engine){
       !"rbqp".includes(m.before.board[m.from]!.toLowerCase()))return false;
   // A piece can come back from the very end of a legal ray. The
   // penultimate square is still a candidate even on a double pawn move.
-  const inFlight=ply.origin==="corrected"||previous[m.from]==="."||previous[m.to]===m.after.board[m.to];
+  const inFlight=sampling||ply.origin==="corrected"||ply.origin==="seen"&&previous!==m.before.board||
+    previous[m.from]==="."||previous[m.to]===m.after.board[m.to];
   if(!inFlight&&ply.origin==="gap")return false;
   const alternatives=solver.moves(m.before,m.from).filter(s=>s.to!==m.to&&sameRay(m,s.to)&&
     (inFlight||Math.abs(s.to-m.from)>Math.abs(m.to-m.from)));
