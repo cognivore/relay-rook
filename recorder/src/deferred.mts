@@ -182,6 +182,36 @@ export function deferred(history:readonly View[],frame:Placement,at:number,solve
   }
 }
 
+// The last stale tag can clear when the opposing slider is still
+// passing the overshoot. The victim was seen back on its release
+// square before the capture. Check that exchange from the original
+// position when the capturing slider reaches the same square.
+function pastExchange(prior:View,history:readonly View[],frame:Placement,solver:Engine,locked:number):RouteMatch|undefined{
+  if(prior.lines.length!==1||prior.possibleEnd.length!==1||prior.stage!=="moving"||!prior.board)return;
+  const plies=prior.possibleEnd[0]!.plies,from=plies.length-2;
+  if(from<locked||prior.common!==plies.length)return;
+  const first=plies[from]!.step,take=plies[from+1]!.step;
+  if(first.capture||!take.capture||take.to!==first.to||take.after.board!==prior.board||
+     frame[take.to]!=="."||!"rbq".includes(first.after.board[first.to]!.toLowerCase()))return;
+  const updates=differences(prior.board,frame);
+  if(updates.length!==2)return;
+  const to=updates.find(k=>frame[k]===take.after.board[take.to]);
+  if(to===undefined||!sameRay(first,to)||!sameRay(take,to))return;
+  const via=prior.lines[0]!.plies[from]!.step;
+  if(via.before.fen!==first.before.fen||via.from!==first.from||via.to===first.to||via.to===to)return;
+  const tag=first.after.board[first.to]!;
+  for(let i=history.length-2;i>=0;i--){
+    const board=history[i]!.board;
+    if(!board||board[via.to]!==tag)break;
+    if(board[first.to]===tag)break;
+    if(board[to]!==tag)continue;
+    const stop=solver.moves(first.before,first.from).find(m=>m.to===to);
+    const reply=stop&&solver.direct(stop.after,frame).find(m=>m.capture&&m.from===take.from&&m.to===to);
+    if(stop&&reply)return Object.freeze({prior,from,routes:Object.freeze([Object.freeze([stop,reply])])});
+    break;
+  }
+}
+
 // The crossing was the last clean position. The sensor saw a
 // farther stop, but the complete board arrived only after a capture
 // on that square. The reply must account for every other change.
@@ -194,7 +224,9 @@ function takenInTransit(prior:View,history:readonly View[],frame:Placement,solve
   if(diff.length!==3||frame[m.from]!==".")return;
   const to=diff.find(n=>side(frame[n]!)===m.after.turn);
   if(to===undefined||!sameRay(m,to)||Math.abs(to-m.from)<=Math.abs(m.to-m.from)||
-    !history.some(v=>v.at>=p.at&&v.board?.[to]===tag))return;
+    // Reports in the same Bluetooth burst can share a time. Only a
+    // contact seen after this particular landing extends the slide.
+    !history.some(v=>v.lines[0]!.plies.at(-1)===p&&v.board?.[to]===tag))return;
   const first=solver.moves(m.before,m.from).find(step=>step.to===to);
   const take=first&&solver.direct(first.after,frame).find(step=>step.capture&&step.to===to);
   if(first&&take)return Object.freeze({prior,from:prior.common-1,routes:Object.freeze([Object.freeze([first,take])])});
@@ -334,7 +366,7 @@ export function joined(history:readonly View[],state:View,frame:Placement,solver
   if(state.stage==="ready"||state.pendingCastle||state.reviewFrom!==null)return;
   const previous=history.at(-1);
   if(previous&&state.at-previous.at<1000){
-    const taken=takenInTransit(previous,history,frame,solver,protectedCount);
+    const taken=pastExchange(previous,history,frame,solver,protectedCount)??takenInTransit(previous,history,frame,solver,protectedCount);
     if(taken)return taken;
   }
   if(state.possibleEnd.length)return;

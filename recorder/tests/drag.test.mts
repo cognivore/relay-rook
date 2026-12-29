@@ -1006,3 +1006,24 @@ test("A removed pawn and a lingering queen tag do not split one rook capture int
   show(240,"Rxb5");
   verify();
 });
+
+test("A return from d6 precedes the exchange on d5 even if the clock or a crossing sensor freezes",()=>{
+  for(const frozen of [false,true]){
+    const {show,verify}=game("2rr2k1/5p2/1pn2q2/p1b3pp/8/PQ2PNBP/1P3PP1/3R1RK1 w - - 0 25");
+    const held:Readonly<Record<string,string>>=frozen?{d2:"R"}:{};
+    const delay=frozen?26:0;
+    show(142,"",{d1:".",d2:"R"});
+    for(const sq of ["d3","d4","d5","d6"])show(delay,"",{d1:".",...held,[sq]:"R"});
+    show(delay,"Rd5",held);
+    show(frozen?246:0,"",{d5:".",...held});
+    for(const sq of ["d7","d6"])show(delay,"",{d8:".",d5:".",...held,[sq]:"r"});
+    if(frozen)show(30,"",{d8:".",d5:".",d6:"r"});
+    show(119,"Rxd5");
+    show(424,"",{d5:"."});
+    show(40,"",{d5:".",b3:".",c4:"Q"});
+    show(131,"Qxd5");
+    show(383,"g4");
+    show(300,"Qxh5");
+    verify();
+  }
+});
