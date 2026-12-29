@@ -12,7 +12,8 @@ export const profiles=Object.freeze([
   {id:"edge",title:"Lose link before signing",hint:"On the final gesture the radio goes away 1 ms before signing. A fresh reading must restart the entire hold."},
   {id:"tear",title:"Bad tag during signing",hint:"An unreadable piece arrives just before the timer expires. No further valid readings arrive."},
   {id:"quiet",title:"Reconnect in silence",hint:"After a disconnect only the clock resumes. A late packet from the old connection must never sign the slip."},
-  {id:"storm",title:"Mixed faults",hint:"Combine a dropped notification, a malformed burst, a radio outage, stale callbacks and duplicate values."}
+  {id:"storm",title:"Mixed faults",hint:"Combine a dropped notification, a malformed burst, a radio outage, stale callbacks and duplicate values."},
+  {id:"twice",title:"Repeated disconnects",hint:"A bad burst knocks the link out in each half of play. Each reconnect sends a stale reading, then a fresh one twice. Very short sequences can fit only one outage."}
 ] as const);
 for(const f of profiles)Object.freeze(f);
 export type Profile=typeof profiles[number]["id"];
@@ -71,10 +72,14 @@ export function transmit(source:Scans,profile:Profile,seed:number,hold:number|nu
   if(!final)throw new Error("A simulated connection needs its initial board report. The sensor schedule was empty.");
   const changes=source.filter((frame,i)=>i===0||frame.board!==source[i-1]?.board);
   const roll=(Math.imul(seed,1664525)+1013904223)>>>0;
-  const choice=1+roll%Math.max(1,changes.length-2);
+  // Split at an actual change to give each outage its own fresh report.
+  // The existing single-outage profiles retain their seed schedules.
+  const split=profile==="twice"&&changes.length>=5?Math.floor((changes.length-1)/2):null;
+  const choice=1+roll%Math.max(1,split===null?changes.length-2:split-1);
   const trigger=changes[choice]??final;
-  const reconnect=changes[Math.min(changes.length-1,choice+1+(roll>>>15)%2)]??final;
-  const mixed=profile==="storm";
+  const retry=split===null?null:split+1+(roll>>>8)%(changes.length-split-2);
+  const again=retry===null?null:changes[retry];
+  const mixed=profile==="storm"||profile==="twice";
   const cut=profile==="blackout"||mixed;
   const signTest=profile==="edge"||profile==="quiet"||profile==="tear";
   let lastGesture=final;
@@ -89,10 +94,10 @@ export function transmit(source:Scans,profile:Profile,seed:number,hold:number|nu
   function emit(scan:Scan,action:Action,why:string,at=scan.at,board=scan.board){
     send(Object.freeze({at,index:scan.index,board,action,why,visible:scan.visible||!!why}));
   }
-  let previous=source[0]!.board,out=false;
+  let previous=source[0]!.board,reconnect:Scan|null=null;
   for(const s of source){
     if(signTest&&s.at>=offAt)break;
-    if(s===trigger){
+    if(s===trigger||s===again){
       if(profile==="damage"||mixed){
         emit(s,"short","A truncated notification arrived.");
         emit(s,"unknown","A sensor reported an impossible piece code.");
@@ -104,15 +109,19 @@ export function transmit(source:Scans,profile:Profile,seed:number,hold:number|nu
         emit(s,"restart","The board connected again with a fresh clock.");
       }
       if(cut){
-        emit(s,"lost","The radio link dropped. Play continued.");out=true;
+        const index=s===again&&retry!==null?retry:choice;
+        const missed=profile==="twice"?1:1+(roll>>>15)%2;
+        reconnect=changes[Math.min(changes.length-1,index+missed)]??final;
+        emit(s,"lost","The radio link dropped. Play continued.");
       }
     }
-    if(out&&s.at>=reconnect.at){
+    const resumed=reconnect!==null&&s.at>=reconnect.at;
+    if(resumed){
       emit(s,"restart","Connected again. Waiting for a fresh position.");
       emit(s,"stale","An old connection returned a late position.",s.at,previous);
-      out=false;
+      reconnect=null;
     }
-    if(out){
+    if(reconnect){
       emit(s,"drop",s.visible?"This change happened while disconnected.":"");
       continue;
     }
@@ -121,7 +130,7 @@ export function transmit(source:Scans,profile:Profile,seed:number,hold:number|nu
       emit(s,"data","An earlier report arrived out of order on this link.",s.at,previous);
       emit(s,"data","The current reading arrived again.");
     }
-    if((profile==="echo"&&s===trigger)||(mixed&&s===reconnect))
+    if((profile==="echo"&&s===trigger)||(mixed&&resumed))
       emit(s,"data","The board sent the same notification twice.");
     previous=s.board;
   }

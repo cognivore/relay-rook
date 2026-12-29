@@ -14,7 +14,7 @@ import {summary} from "../src/metrics.mts";
 import {take} from "./trial.mts";
 
 const root=take(position(initial));
-const modes=Object.freeze(["direct","capture","handoff","missing","offset","pairs","sliding","mixed","variable","radio","radio-variable"] as const);
+const modes=Object.freeze(["direct","capture","handoff","missing","offset","pairs","sliding","mixed","variable","radio","radio-variable","radio-twice"] as const);
 function initialSeed(){
   const arg=process.argv.find(v=>v.startsWith("--seed="))?.slice(7);
   if(arg===undefined)return 0x989311;
@@ -103,7 +103,7 @@ function output(line:readonly Turn[],mode:Mode,n:number){
   const samples:Array<Readonly<{board:Placement;ply:number;landed:boolean}>>=[];
   const send=(board:Placement,ply:number,landed=false)=>samples.push(Object.freeze({board,ply,landed}));
   send(root.board,0);
-  if(mode==="variable"||mode==="radio-variable")variable(line,noise(seedInput^Math.imul(n+1,0x5bd1e995)),send);
+  if(mode==="variable"||mode==="radio-variable"||mode==="radio-twice")variable(line,noise(seedInput^Math.imul(n+1,0x5bd1e995)),send);
   else for(const [i,m]of line.entries()){
     const next=line[i+1];
     if(mode==="mixed"&&next){
@@ -163,7 +163,7 @@ function output(line:readonly Turn[],mode:Mode,n:number){
   send(end,line.length);send(end,line.length);
   return Object.freeze(samples);
 }
-function transmission(stream:ReturnType<typeof output>,seed:number){
+function transmission(stream:ReturnType<typeof output>,seed:number,profile:"storm"|"twice"){
   const packets:Injection[]=[];
   const choose=noise(seed);
   let at=0;
@@ -171,7 +171,7 @@ function transmission(stream:ReturnType<typeof output>,seed:number){
     at+=8+choose(26)+(stream[index-1]?.landed?50+choose(730):0)+(index===stream.length-1?1500:0);
     return Object.freeze({at,index,board:f.board,visible:true});
   });
-  transmit(Object.freeze(physical),"storm",seed,3000,{send:e=>packets.push(e)});
+  transmit(Object.freeze(physical),profile,seed,3000,{send:e=>packets.push(e)});
   return Object.freeze(packets);
 }
 const size=process.argv.includes("--long")?120:12;
@@ -186,7 +186,7 @@ const issued=selection?await tournament(selection,focus):null;
 const corpus:readonly Match[]=issued?.games??games(focus!==undefined?focus+1:size);
 const records=[];
 for(const mode of modes){
-  const radio=mode==="radio"||mode==="radio-variable";
+  const radio=mode==="radio"||mode==="radio-variable"||mode==="radio-twice";
   if(process.argv.includes("--radio")&&!radio)continue;
   let dropped=0,stale=0,cuts=0,rejected=0;
   let plies=0,landings=0,correctNow=0,wrongCommitted=0,exact=0,retained=0,bad=0,late=0,estimate=0;
@@ -204,7 +204,7 @@ for(const mode of modes){
     const stream=output(line,mode,n);
     let at=0;
     const wait=noise(seedInput+31*n);
-    const air=lab?transmission(stream,seedInput^Math.imul(n+1,0x1020305)):null;
+    const air=lab?transmission(stream,seedInput^Math.imul(n+1,0x1020305),mode==="radio-twice"?"twice":"storm"):null;
     for(let i=0;i<(air??stream).length;i++){
       const event=air?.[i],f=stream[event?.index??i]!;
       if(event)at=event.at;
@@ -263,8 +263,10 @@ for(const mode of modes){
     }
     if(lab){
       const counts=lab.counts();
-      assert.equal(counts.stale,1);assert.equal(counts.faults,0);
-      assert.equal(s.view().rejected,3);assert.equal(s.view().cuts,1);
+      const changes=stream.filter((f,i)=>f.board!==stream[i-1]?.board).length;
+      const episodes=mode==="radio-twice"&&changes>=5?2:1;
+      assert.equal(counts.stale,episodes);assert.equal(counts.faults,0);
+      assert.equal(s.view().rejected,3*episodes);assert.equal(s.view().cuts,episodes);
       dropped+=counts.dropped;stale+=counts.stale;rejected+=s.view().rejected;cuts+=s.view().cuts;
     }
     const v=s.view().game;

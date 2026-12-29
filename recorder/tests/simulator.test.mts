@@ -182,3 +182,46 @@ test("After a radio break a double pawn advance can still be two turns in either
     assert.doesNotMatch(s.pgn(),/\ba4\b|\ba3\b/);
   }
 });
+
+test("A lost e4, a read on f3 and a lift during the repair settle without a hand edit",()=>{
+  const run=simulate("pawn",0,0,0,3000,"storm",1);
+  assert.deepEqual(run.records.filter(r=>r.action==="drop").map(r=>r.event),[1]);
+  const first=run.records.find(r=>r.event===2&&r.action==="data")!;
+  assert.equal(first.confirmed,0);
+  assert.equal(first.reported[45],"P");
+  assert.ok(run.records.some(r=>r.event===6&&r.reported[36]==="P"&&r.reported[61]==="."));
+  assert.equal(run.records.at(-1)?.moves,"4. e4 Bb7 5. Qc2 Qh4 6. Bd3 f5 7. Nf3 Qh6 8. e5 Ne7");
+  assert.equal(run.records.at(-1)?.result,"1-0");
+  assert.equal(run.partial,false);
+  assert.equal(run.match,true);
+  assert.doesNotMatch(run.confirmedPgn,/\be3\b/);
+});
+
+test("Two independent outages reject each link’s late callback and replay the same score",()=>{
+  const run=simulate("pawn",0,0,0,3000,"twice",1);
+  assert.equal(run.cuts,2);
+  assert.equal(run.stale,2);
+  assert.equal(run.dropped,2);
+  assert.equal(run.rejected,6);
+  const resumed=run.records.filter(r=>r.action==="restart");
+  assert.equal(resumed.length,2);
+  assert.notEqual(resumed[0]?.run,resumed[1]?.run);
+  for(const stale of run.records.filter(r=>r.action==="stale")){
+    assert.equal(stale.outcome,"stale");
+    assert.equal(stale.stale,true);
+    assert.equal(stale.hold,null);
+    assert.equal(stale.result,null);
+  }
+  const recovered=take(replay(take(parseTrace(run.trace))));
+  assert.equal(recovered.view().cuts,2);
+  assert.equal(recovered.pgn(),run.confirmedPgn);
+  assert.equal(recovered.view().decision?.result,"1-0");
+  assert.match(run.estimate,/Ne7/);
+  assert.equal(run.match,true);
+  assert.ok(run.records.at(-1)!.confirmed<=10);
+  if(run.partial)assert.match(run.confirmedPgn,/\[RookScore "partial"\]/);
+  const brief=simulate("unknown",0,0,0,3000,"twice",1);
+  assert.equal(brief.cuts,1);
+  assert.equal(brief.stale,1);
+  assert.equal(brief.rejected,3);
+});

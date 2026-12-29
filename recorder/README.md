@@ -61,8 +61,11 @@ const run = RookSimulation.simulate("bishop", 0, 0, 0, 3000, "storm", 17)
 
 The arguments select a scenario from `RookSimulation.menu`, scan period, placement delay, lift delay, hold time, a profile from `RookSimulation.faults` and a seed. This example drops the knight reply and bishop capture, then recovers both from the recapture. Sensor timings are whole milliseconds from 0 to 500. A zero period reports changes. Use `null` for manual signing. Seeds range from 0 to 999999. Compare `run.records`, `run.confirmedPgn`, `run.estimate` and `run.trace`.
 
+Try `simulate("pawn", 0, 0, 0, 3000, "storm", 1)` on the same object. The first report of e4 is lost. A displaced pawn reads on f3 while Black replies. The players straighten it as White lifts a bishop. Step through e5 and the next reply to see the corrected line. With `"twice"`, the link drops once in each half of play if there are enough changes. The previous link sends a late callback on each reconnection. Very short examples have a single interruption.
+
 - `npm run opening` enumerates legal three-ply openings and checks delayed recovery after the next reply.
 - `npm run stress -- --seed=17` uses synthetic games. To inspect a single failure use `node tests/stress.mts --seed=17 --case=variable:0`.
+- `node tests/stress.mts --radio --seed=17` checks single and repeated outages. Add `--case=radio-twice:0` to inspect the first game with both interruptions.
 - For tournament replay, decompress the December 2024 or December 2025 Lichess broadcast archive from https://database.lichess.org/#broadcasts as `evidence/2024.pgn` or `evidence/2025.pgn`. The reader checks the edition digest before returning games. Run `node tests/stress.mts --blitz=2025` or `rust-script tests/sweep.rs 17 4 --blitz=2025` for four workers. Archive moves come from Lichess broadcasts under CC BY-SA 4.0. Sensor faults, timings and king placements are simulated.
 
 Count incorrect signed moves, shorter marked scores and temporary false confirmations separately. A matching final position alone cannot verify a game.

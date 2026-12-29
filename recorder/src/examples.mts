@@ -13,6 +13,7 @@ export const examples=Object.freeze([
   {id:"castle",title:"Rook arrives first",hint:"The rook lands on f1 before the king moves. The rest of the gesture changes the score to castling."},
   {id:"gesture",title:"Signing the slip",hint:"The first placement lasts two seconds. A longer hold is needed with the default setting."},
   {id:"ruling",title:"Result after a disputed move",hint:"A pawn appears three squares ahead. The players give Black the win by placing the kings. The cause stays open."},
+  {id:"pawn",title:"A pawn on the wrong sensor",hint:"A pawn appears on f3 while both sides keep playing. A later advance to e5 reveals where it started."},
   {id:"unknown",title:"An unresolved order",hint:"Either white move could have come first. The score names the uncertainty even when the players signal a draw."},
 ] as const);
 for(const e of examples)Object.freeze(e);
@@ -35,6 +36,7 @@ export function synthetic(board:Placement,relay=false){
 }
 export function lesson(id:Example):Lesson{
   const fen=id==="rights"?"4k3/8/8/8/3p4/8/4P3/4K1N1 w - - 0 1":
+    id==="pawn"?"rnbqk1nr/p1pp1ppp/1p2p3/8/1bPP4/2N5/PP2PPPP/R1BQKBNR w KQkq - 2 4":
     id==="castle"?"4k3/4p3/8/8/8/8/8/R3K2R w KQ - 0 1":initial;
   const config=settings(known(position(fen)));
   const g=new Chess(fen);
@@ -116,6 +118,25 @@ export function lesson(id:Example):Lesson{
     case "unknown":
       g.move("e4");g.move("e5");
       play("Nf3","Both Nf3 first and e4 first fit. No turn order is invented.");break;
+    case "pawn":{
+      play("e4","White advances two squares.");
+      const drift={e4:".",f3:"P"};
+      play("Bb7","Black replies. The e-pawn has slipped over f3, a square it could not reach.",drift);
+      play("Qc2","The queen moves while the pawn still reads on f3.",drift);
+      play("Qh4","Black replies before the players straighten the pawn.",drift);
+      show("White lifts the bishop while the pawn is still out of place.",{...drift,f1:"."});
+      show("The pawn is back on e4. White is still holding the bishop.",{f1:"."});
+      play("Bd3","The bishop lands. Play never stopped.");
+      play("f5","Black advances the f-pawn.");
+      play("Nf3","The knight lands on the square the pawn used to cover.");
+      play("Qh6","The queen moves away from the knight.");
+      play("e5","Only a pawn on e4 could advance to e5 in one turn.");
+      play("Ne7","Black replies. Check the recovered move order against the score.");
+      const signal={e1:".",e8:".",d5:"K",e4:"k"};
+      show("The players signal a White win.",signal);
+      show("The kings have stayed on d5 and e4 for three seconds.",signal,3000);
+      return Object.freeze({trace:Object.freeze({config,events:Object.freeze(events)}),notes:Object.freeze(notes),truth:Object.freeze(g.history())});
+    }
     case "gesture":
       play("Nf3","White’s knight lands.");
       play("Nc6","Black replies.");
