@@ -440,3 +440,50 @@ test("Two knights can recapture on the same square while the destination is froz
   assert.equal(histories(v)[0],g.history().join(" "),histories(v).join(" / "));
   assert.deepEqual(score(),[]);
 });
+
+test("A queen crossing on the return trip can appear to revise the turn before the reply",()=>{
+  const {read,g,score}=trial("r2q1rk1/pp3pp1/1n1b1p1p/1Q1p4/3P4/2N1P3/PP2NPPP/R4RK1 b - - 3 13");
+  read("Qe8");
+  read("",{b5:"."});
+  read("",{b5:".",e8:"."});
+  read("Qb3",{e8:"."});
+  read("",{e8:".",e7:"q"});
+  read("",{e8:"."});
+  read("Qe6");
+  const v=read("Rac1");
+  assert.ok(histories(v).includes(g.history().join(" ")),histories(v).join(" / "));
+  assert.deepEqual(score(),[]);
+});
+
+test("A diagonal overshoot at the first landing can precede a horizontal slide",()=>{
+  const {read,g,score}=trial("r2qrbk1/1b5p/p4Pp1/2p1p1P1/2p1P3/2N3N1/PPP4Q/1K1R3R b - - 1 23");
+  read("",{d8:"."});
+  read("",{d8:".",b6:"q"});
+  read("",{d8:"."});
+  read("",{d8:".",c3:"."});
+  read("Qc7",{},true);
+  read("Nd5",{c7:"."});
+  for(const square of ["d7","e7"])read("",{c7:".",[square]:"q"});
+  read("Qf7");
+  const v=read("Nb6");
+  assert.ok(histories(v).includes(g.history().join(" ")),histories(v).join(" / "));
+  assert.deepEqual(score(),[]);
+});
+
+test("Overshooting onto the first rook's square does not reverse a witnessed exchange",()=>{
+  const {read,verify}=trial("6k1/8/4pp1p/6p1/p1pP4/3bP2P/1r3PP1/R2R2K1 w - - 0 42");
+  read("Rab1");read("",{b1:"."});read("",{b1:".",d3:".",c2:"b"});
+  read("Bxb1");read("",{b1:"."});read("",{b1:".",d1:".",c1:"R"});
+  read("Rxb1");read("",{a1:"R",b1:"."});read();
+  verify();
+});
+
+test("A slide through a pawn's empty source after an exchange is a new turn",()=>{
+  const {read,s,verify}=trial("r3r1k1/1b3ppp/8/p7/1ppNP1B1/P1PnP2P/1PKN2P1/3R1R2 w - - 0 21");
+  read("axb4");read("axb4");read("cxb4");
+  for(const sq of ["a7","a6","a5","a4","a3"])read("",{a8:".",[sq]:"r"});
+  const reply=read("Ra2");
+  assert.equal(reply.lines.length,1);
+  take(s.observe(reply.board!,reply.at+1100));
+  verify();
+});

@@ -253,7 +253,10 @@ export function registration(solver:Engine){
       if(from<locked)return;
       const a=plies[from]!,b=plies[from+1]!.step,c=plies[from+2]!;
       const early=vacantSince[c.step.from]!,late=vacantSince[a.step.from]!;
-      if(!(early<late&&late<=at&&at-early<=1800))continue;
+      // A later overshoot can touch the original source square.
+      // That new vacancy cannot reorder an already finished exchange.
+      if(!(early<late&&late<=c.at&&at-early<=1800)||
+        points.some(p=>p.at<early&&p.board===a.step.after.board))continue;
       const exchange=a.step.to===b.to&&b.to===c.step.to&&b.capture&&c.step.capture&&
         a.step.before.board[a.step.from]===a.step.before.board[c.step.from];
       if(!exchange&&!(a.origin==="overlap"&&c.origin==="gap"))continue;
@@ -287,6 +290,30 @@ export function registration(solver:Engine){
         c&&c.from!==a.to||!c&&b.from===a.to||
         !(first.origin==="corrected"||first.origin==="gap"||second.origin==="gap"||second.origin==="overlap"))continue;
       const tag=a.after.board[a.to]!,end=c?.to??a.to;
+      if(c&&first.origin==="corrected"){
+        // A delayed reply can move the apparent first stop onto the
+        // second trip, even around a corner. Test the exact earlier
+        // position and a one-square overshoot along its incoming ray.
+        const possible=solver.moves(a.before,a.from).filter(m=>!m.capture&&m.to!==a.to);
+        const alternatives:Alternative[]=[];
+        for(const stop of possible){
+          let arrived=points.length-1;
+          while(arrived>=0&&points[arrived]!.board!==stop.after.board)arrived--;
+          if(arrived<0||at-points[arrived]!.at>2000)continue;
+          const later=points.slice(arrived+1);
+          const handover=later.findIndex(p=>p.board[b.from]==="."||p.board[b.to]===b.after.board[b.to]);
+          const crossing=later.findIndex(p=>p.board[a.to]===tag);
+          if(handover<0||crossing<handover||later.some(p=>p.board===a.after.board))continue;
+          for(const via of possible){
+            if(via!==stop&&(!sameRay(via,stop.to)||Math.abs(via.to-via.from)>=Math.abs(stop.to-stop.from)||
+               Math.abs(via.to%8-stop.to%8)>1||Math.abs((via.to>>3)-(stop.to>>3))>1))continue;
+            const order=replay(plies,i,[via,b,{from:via.to,to:end},...plies.slice(i+3).map(p=>p.step)]);
+            if(order&&sameRay(order.steps[2]!,a.to)&&!alternatives.some(x=>x.steps[0]!.to===via.to))
+              alternatives.push(order);
+          }
+        }
+        if(alternatives.length)return Object.freeze(alternatives);
+      }
       let j=points.length-2;
       while(j>=0&&(points[j]!.board[a.from]!==tag||points[j]!.board[b.from]!==b.before.board[b.from]))j--;
       if(j<0||points.length-j<3||at-points[j+1]!.at>2000)continue;
