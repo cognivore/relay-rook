@@ -7,7 +7,7 @@ import {continuationsAfterBreak,hiddenTurns} from "./recovery.mts";
 import {reconcile} from "./reconcile.mts";
 import {excursion,joined,returned} from "./deferred.mts";
 import {witnessed} from "./witnessed.mts";
-import {registration,twoSlides} from "./registration.mts";
+import {directCapture,registration,twoSlides} from "./registration.mts";
 import {landed,localNoise,masks,passing} from "./disturbance.mts";
 import {answeredSlide,crossing,crossingCapture,delayedCapture,frozenOvershoot,handover,lateLanding,missedTarget,passingStop,resumeSlide,sweptCapture,sameRay,trail} from "./drag.mts";
 import {engine,score,standard,type Route,type SearchLimits} from "./search.mts";
@@ -928,6 +928,19 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     // Check the whole observation before accepting any single disturbed move.
     const changes=delta;
     const arrivals=changes.filter(i=>frame[i]!==".");
+    // A capture can finish on the same scan as the reply overshoots.
+    // Do not invent extra queen or rook turns to legitimise a pawn jump.
+    if(changes.length===4&&arrivals.length===2&&previous&&!reconnecting){
+      for(const from of changes){
+        if(frame[from]!=="."||!homePawn(anchor.board,from)||side(anchor.board[from]!)===anchor.turn)continue;
+        const unit=anchor.turn==="w"?8:-8,beyond=from+3*unit;
+        if(frame[beyond]!==anchor.board[from]||anchor.board[beyond]!==".")continue;
+        const start=changes.find(k=>frame[k]==="."&&side(anchor.board[k]!)===anchor.turn);
+        if(start!==undefined&&solver.moves(anchor,start).some(m=>previous[m.to]===frame[m.to]&&
+           m.changed.every(k=>frame[k]===m.after.board[k])&&solver.moves(m.after,from).some(doubleAdvance)))
+          return hold("unmatched","A pawn appeared three ranks ahead as the other move landed. Waiting for the return or a missing reply.");
+      }
+    }
     // An overshoot by a pawn already off its home rank can look exactly
     // like a correction to an earlier double push. Wait for the release
     // or the next reply before rewriting that earlier move.
@@ -1167,7 +1180,18 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         let shortest=Infinity;
         // Keep the literal extra turn and the witnessed slide together.
         if(depth===2&&answered){revisions.push(answered);shortest=1}
-        for(const l of active){
+        // Independent older move orders can share a slide in progress.
+        // Carry the same repair through each line with its own rights.
+        // An exact answer on every line needs no deeper correction.
+        if(depth===2&&active.length>1&&!reconnecting&&!landing&&state.uncertainFrom===null&&
+          last&&active.every(l=>l.plies.at(-1)?.step.uci===last.step.uci)){
+          for(const l of active){
+            const slide=slideWithReply(l);
+            if(slide){revisions.push(slide.answer);shortest=1}
+          }
+        }
+        const covered=active.length>1&&revisions.length===active.length;
+        for(const l of covered?[]:active){
           const repair=reconcile(l.plies,frame,protectedCount,solver,{...limits,nodes:remaining,plies:found.length?1:depth},
             found.length?null:landing?.prefix.plies.length??null,evidence);
           remaining-=repair.visited;
@@ -1975,7 +1999,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       // reinstall that guess after the live line has already revised it.
       if(fit&&fit.anchor.common>=protectedCount&&(!last||frame[last.to]!==last.after.board[last.to]||
         commonPrefix([state.lines[0]!,fit.anchor.lines[0]!])>=fit.anchor.common)){
-        const options=fit.anchor.lines.flatMap(l=>fit.routes.map(r=>extend(l,r,at,"gap")));
+        const options=fit.continuations.map(({source,route})=>extend(source,route,at,"gap"));
         if(options.every(l=>l.plies.length<=maximumPlies)){
           recent=frozen([]);delayed=undefined;shadows=frozen([]);beforeSignal=null;
           return ok(seen(frozen(options),at,"gap"));
@@ -1983,8 +2007,19 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       }
     }
     if(result.kind!=="ok"||previous.board===frame||restore||policy||state.stage!=="ready"||
-       previous.stage==="reconnect"||state.lines.length!==1||state.pendingCastle||
+       previous.stage==="reconnect"||state.pendingCastle||
        state.reviewFrom!==null||state.possibleEnd.length||recovery||landing)return result;
+    const pairs:Line[]=[];
+    for(const l of state.lines){
+      const pair=directCapture(l.plies,at,protectedCount,solver);
+      if(!pair)continue;
+      const candidate=extend(line(l.plies.slice(0,pair.from),l.penalty),pair.steps,at,"gap");
+      if(![...pairs,...state.lines].some(x=>x.plies.length===candidate.plies.length&&
+        commonPrefix([x,candidate])===x.plies.length))pairs.push(candidate);
+    }
+    if(pairs.length&&pairs.length+state.lines.length<=limits.branches)
+      return ok(seen(frozen([...pairs,...state.lines]),at,"corrected"));
+    if(state.lines.length!==1)return result;
     const match=state.lines[0]!;
     // En passant and a capture after a single push leave identical
     // boards. A doubled tag or a gap through the reply can make a

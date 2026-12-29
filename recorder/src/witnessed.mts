@@ -5,7 +5,8 @@ import type {Engine,Route,SearchLimits} from "./search.mts";
 
 type Contact=Readonly<{at:number;index:number;tag:string}>;
 type Transfer=Readonly<{move:Step;first:number;last:number}>;
-type Match=Readonly<{anchor:View;routes:readonly Route[]}>;
+type Continuation=Readonly<{source:View["lines"][number];route:Route}>;
+type Match=Readonly<{anchor:View;continuations:readonly Continuation[]}>;
 
 // Search only witnessed transfers, never a quiet move invented to get
 // the turn right. A landing can arrive before its lift. Consecutive moves
@@ -24,8 +25,7 @@ export function witnessed(history:readonly View[],frame:Placement,at:number,solv
   const anchor=history[index];
   if(!anchor?.board||anchor.pendingCastle||history.length-index<3||at-anchor.at>3000||anchor.reviewFrom!==null)return;
   const origin=anchor.lines[0]!.plies.at(-1)?.step.after??anchor.start;
-  if(frame===origin.board||origin.board!==anchor.board||
-    anchor.lines.some(l=>(l.plies.at(-1)?.step.after??anchor.start).fen!==origin.fen))return;
+  if(frame===origin.board||origin.board!==anchor.board)return;
   const changed=differences(origin.board,frame);
   if(changed.length>8||!changed.some(i=>frame[i]!==".")||!frame.includes("K")||!frame.includes("k"))return;
   const departures:Contact[]=[],arrivals:Contact[]=[];
@@ -55,10 +55,15 @@ export function witnessed(history:readonly View[],frame:Placement,at:number,solv
   function search(p:Position,path:readonly Transfer[]){
     const prev=path.at(-1),same=path.at(-2);
     for(const lift of departures){
-      if(lift.at<=(same?.last??-1)||side(lift.tag)!==p.turn||p.board[lift.index]!==lift.tag)continue;
+      if(side(lift.tag)!==p.turn||p.board[lift.index]!==lift.tag)continue;
+      // Three tags trading on one square establish turn order even
+      // when the first attacker's origin clears after the next lift.
+      const overlap=same&&lift.at<=same.last;
+      if(overlap&&(!prev?.move.capture||!same.move.capture||prev.move.to!==same.move.to||
+          lift.at<=same.first||lift.index===same.move.from))continue;
       if(--left<0)return;
       for(const move of solver.moves(p,lift.index)){
-        if(move.castle)continue;
+        if(move.castle||overlap&&(!move.capture||move.to!==same.move.to))continue;
         for(const land of arrivals){
           if(land.index!==move.to||land.tag!==move.after.board[move.to]||land.at<=(same?.last??-1))continue;
           const first=Math.min(lift.at,land.at),last=Math.max(lift.at,land.at);
@@ -68,7 +73,7 @@ export function witnessed(history:readonly View[],frame:Placement,at:number,solv
             if(path.length===0)continue;
             const route=Object.freeze(next.map(x=>x.move));
             routes.set(route.map(m=>m.uci).join(" "),route);
-            if(routes.size*anchor!.lines.length>limits.branches){left=-1;return}
+            if(routes.size>limits.branches){left=-1;return}
           }else if(next.length<limits.plies){
             search(move.after,next);
             if(left<0)return;
@@ -77,6 +82,23 @@ export function witnessed(history:readonly View[],frame:Placement,at:number,solv
       }
     }
   }
-  search(origin,Object.freeze([]));
-  if(left>=0&&routes.size)return Object.freeze({anchor,routes:Object.freeze([...routes.values()])});
+  // Two histories can return to one placement with different rights,
+  // counters or turns. Share the search only for identical positions.
+  // A single budget covers all histories and their continuations.
+  const checked=new Map<string,readonly Route[]>(),continuations:Continuation[]=[];
+  for(const source of anchor.lines){
+    const p=source.plies.at(-1)?.step.after??anchor.start;
+    if(p.board!==origin.board)return;
+    let paths=checked.get(p.fen);
+    if(!paths){
+      routes.clear();
+      search(p,Object.freeze([]));
+      if(left<0)return;
+      paths=Object.freeze([...routes.values()]);
+      checked.set(p.fen,paths);
+    }
+    if(paths.length+continuations.length>limits.branches)return;
+    for(const route of paths)continuations.push(Object.freeze({source,route}));
+  }
+  if(continuations.length)return Object.freeze({anchor,continuations:Object.freeze(continuations)});
 }

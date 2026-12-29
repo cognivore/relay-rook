@@ -1138,3 +1138,96 @@ test("A displaced pawn held through a rook transfer still belongs to its home sq
   show("Kc3");
   finish();
 });
+
+test("A rook crosses d8 as the replying knight starts to slide",()=>{
+  const {show,finish}=moving("2r1B3/4Pp2/p4Pkp/3N4/2p5/P6P/2P5/6K1 b - - 0 40");
+  show("",{d8:"r",e8:"."});
+  show("Rxe8",{d8:"r",c6:"N"});
+  show("Nc7",{c6:"N"});
+  show();
+  show("",{f6:"."});
+  show("Kxf6");
+  show("Nxe8+");
+  show("Kxe7");
+  show("Nc7");
+  finish();
+});
+
+test("A pawn slides past f4 while the queen capture is still clearing",()=>{
+  const {show,finish}=moving("2rqnrk1/1p1Bbp1p/3p2p1/p2Pp3/2P5/3QB3/PP1N1PPP/R4RK1 b - - 0 16");
+  show("",{d7:"."});
+  show("Qxd7",{d8:"q"});
+  show("",{f2:".",f5:"P"});
+  show("f4");
+  show("exf4");
+  show("Bxf4");
+  finish();
+});
+
+test("A queen crosses an empty d3 with the captured pawn already off the board",()=>{
+  const {show,g,finish}=moving("rnbqkbnr/pppp1ppp/8/8/3pP3/8/PPP2PPP/RNBQKBNR w KQkq - 0 3");
+  show("",{d1:".",d2:"Q"});
+  show("",{d1:".",d2:"Q",d4:"."});
+  show("",{d1:".",d3:"Q",d4:"."});
+  show("",{d1:".",d4:"."});
+  g.move("Qxd4");
+  show("Nc6");
+  show("Qe3");
+  show("Nf6");
+  finish(0);
+});
+
+test("The first tag of a triple exchange may outlast the last attacker's lift",()=>{
+  const {show,finish}=moving("q3bb2/2B2k1p/PrN1ppp1/1P1p4/3P4/1P5P/4QPPK/2R5 b - - 2 36");
+  show("Rxc6",{b6:"r"});
+  show("bxc6",{b6:"r"});
+  show("",{b6:"r",c6:".",d7:"b"});
+  show("",{b6:"r",c6:".",d7:"b",e8:"."});
+  show("",{c6:".",d7:"b",e8:"."});
+  show("Bxc6");
+  show("Bg3");
+  finish();
+});
+
+test("A triple exchange preserves the move counters of both histories after a possible takeback",()=>{
+  const {show,g,finish}=moving("q3bb2/2B3kp/PrN1ppp1/1P1p4/3P4/1P5P/4QPP1/2R4K b - - 2 36");
+  show("Rb7");show("Bg3");g.move("Rb6");show("Bc7");
+  show("Kf7");show("Kh2");
+  show("Rxc6",{b6:"r"});
+  show("bxc6",{b6:"r"});
+  show("",{b6:"r",c6:".",d7:"b"});
+  show("",{b6:"r",c6:".",d7:"b",e8:"."});
+  show("",{c6:".",d7:"b",e8:"."});
+  show("Bxc6");
+  const landing=show("Bg3");
+  assert.deepEqual(landing.lines.map(l=>l.plies.at(-1)!.step.after.number).sort(),[39,41]);
+  for(const l of landing.lines)for(let i=1;i<l.plies.length;i++)
+    assert.equal(l.plies[i]!.step.before.fen,l.plies[i-1]!.step.after.fen);
+  finish(0);
+});
+
+test("Both histories accept a king landing that only became legal when a rook finished sliding",()=>{
+  const {show,g,finish}=moving("7R/8/5k2/5p1p/8/4P1P1/r7/5K2 b - - 0 87");
+  show("Ra3");show("Rh7");g.move("Ra2");show("Rh8");
+  for(const square of ["c2","d2","g2"])show("",{a2:".",[square]:"r"});
+  g.move("Rh2");
+  const reply=show("Kg1");
+  assert.equal(reply.stage,"ready");
+  assert.deepEqual(reply.lines.map(l=>l.plies.map(p=>p.step.san)),[g.history(),["Rh2","Kg1"]]);
+  show("Re2");show("Rxh5");
+  finish(0);
+});
+
+test("A reply three files into a slide can look like an extra rook move in both histories",()=>{
+  const {show,g,finish}=moving("7R/8/5k2/5p1p/8/4P1P1/r7/5K2 b - - 0 87");
+  show("Ra3");show("Rh7");g.move("Ra2");show("Rh8");
+  for(const square of ["c2","d2","e2"])show("",{a2:".",[square]:"r"});
+  g.move("Rh2");
+  const reply=show("Kg1");
+  assert.equal(reply.lines.length,4);
+  assert.equal(reply.lines.filter(l=>l.plies.at(-1)?.step.san==="Kg1").length,2);
+  show("Re2");
+  const settled=show("Rxh5");
+  assert.deepEqual(settled.lines.map(l=>l.plies.map(p=>p.step.san)),[g.history(),["Rh2","Kg1","Re2","Rxh5"]]);
+  finish(0);
+});

@@ -6,6 +6,32 @@ import type {Engine,Route} from "./search.mts";
 type Leg=Readonly<{from:number;to:number;uci?:string}>;
 type Alternative=Readonly<{from:number;steps:Route}>;
 
+// A moving rook can cross d8, take on e8 and be reported at
+// exactly the same time as a reply. The crossing is not proof that
+// the capture came *after* that reply. Check the whole position.
+export function directCapture(plies:readonly Ply[],at:number,locked:number,solver:Engine):Alternative|undefined{
+  const last=plies.at(-1);
+  if(last?.origin!=="gap"||at-last.at>1000)return;
+  for(const depth of [3,5]){
+    const from=plies.length-depth;
+    if(from<locked)continue;
+    const a=plies[from]!,b=plies.at(-2)!;
+    const first=a.step,final=last.step;
+    if(at-a.at>1900||first.capture||b.at!==last.at||
+       !sameRay(first,final.to)||!"rbq".includes(first.after.board[first.to]!.toLowerCase()))continue;
+    if(depth===3){
+      if(a.at!==last.at||first.to!==final.from||!final.capture)continue;
+    }else{
+      const via=plies[from+1]!,take=plies[from+2]!;
+      if(take.at!==via.at||!take.step.capture||take.step.from!==first.to||
+        take.step.to!==via.step.to||via.step.from!==final.to||final.from!==take.step.to)continue;
+    }
+    const move=solver.moves(first.before,first.from).find(m=>m.to===final.to&&m.capture);
+    const reply=move&&solver.direct(move.after,final.after.board).find(m=>m.uci===b.step.uci);
+    if(move&&reply)return Object.freeze({from,steps:Object.freeze([move,reply])});
+  }
+}
+
 // A, B, A, B can be two continuous slides. Replay both rays
 // from the original position. Only challenge a run where at least
 // one handover was inferred and neither crossing was a capture.
