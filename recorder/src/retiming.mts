@@ -26,9 +26,12 @@ export function lagged(history:readonly View[],frame:Placement,at:number){
     while(base>=0&&history[base]!.stage!=="ready")base--;
     const anchor=history[base];
     if(!anchor||anchor.lines.length>1||anchor.reviewFrom!==null||anchor.pendingCastle)return;
-    const count=(p:Placement)=>p.split(tag).length;
+    const count=(p:Placement)=>p.split(tag).length-1;
     const initial=count(anchor.board!);
     if(landing?history.slice(i).some(v=>count(v.board!)>=initial):count(board)<=initial)continue;
+    // The duplicate must persist until its source clears. A legal capture
+    // during that interval can account for the surplus disappearing sooner.
+    const taken=!landing&&history.slice(i).some(v=>count(v.board!)<=initial)?tag:null;
     const snapshots=history.slice(base+1).map(({board:raw,at},j)=>{
       if(j+base+1<i)return Object.freeze({board:raw!,at});
       const candidate=cells(raw!.slice(0,k)+to+raw!.slice(k+1));
@@ -37,7 +40,7 @@ export function lagged(history:readonly View[],frame:Placement,at:number){
     });
     if(snapshots.some(s=>centre(s.board)))return;
     if(changed.length>1)snapshots.push(Object.freeze({board:frame,at}));
-    return Object.freeze({anchor,snapshots:Object.freeze(snapshots),name:squares[k]});
+    return Object.freeze({anchor,snapshots:Object.freeze(snapshots),name:squares[k],taken});
   }
 }
 

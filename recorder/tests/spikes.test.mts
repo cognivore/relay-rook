@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {differences,initial,position,type Placement} from "../src/board.mts";
+import {differences,initial,position,squares,type Placement} from "../src/board.mts";
 import {lesson} from "../src/examples.mts";
 import {scans,transmit,type Injection,type Scans} from "../src/faults.mts";
 import {laboratory} from "../src/lab.mts";
@@ -87,4 +87,51 @@ test("An intermediate king lift in a burst still cancels a gesture, even if the 
   assert.equal(run.records.at(-1)?.result,"1/2-1/2");
   assert.ok(run.records.every(x=>x.result!=="1-0"));
   assert.equal(simulate("gesture",0,0,0,null,"burst",1).records.at(-1)?.result,null);
+});
+
+test("A late b8 release repairs the earlier bishop square without rewriting the wire observations",()=>{
+  const run=simulate("bishop",50,75,0,3000,"freeze",1);
+  const trace=take(parseTrace(run.trace));
+  const samples=trace.events.filter((e):e is Sample=>e.kind==="sample");
+  assert.ok(samples.some(e=>e.board[squares.indexOf("d3")]==="B"));
+  assert.ok(samples.some(e=>e.board[squares.indexOf("b8")]==="n"&&e.board[squares.indexOf("c6")]==="n"));
+  const last=run.records.at(-1)!;
+  assert.equal(last.moves,"1. e4 e5 2. Bc4 Nc6 3. Bxf7+ Kxf7");
+  assert.equal(last.confirmed,6);
+  assert.equal(take(replay(trace)).pgn(),run.confirmedPgn);
+  assert.doesNotMatch(run.confirmedPgn,/Bd3/);
+});
+
+test("The knight returning during a takeback can clear its old square after the replacement line begins",()=>{
+  const run=simulate("undo",0,0,0,3000,"freeze",1);
+  assert.equal(run.records.at(-1)!.moves,"1. e4 c5 2. Nc3");
+  assert.equal(run.match,true);
+  assert.equal(take(replay(take(parseTrace(run.trace)))).pgn(),run.confirmedPgn);
+});
+
+test("Retiming a pawn and knight keeps legal split advances and does not manufacture a unique move order",()=>{
+  for(const run of [
+    simulate("turn",25,10,50,3000,"freeze",1),
+    simulate("turn",50,75,0,3000,"freeze",77331),
+    simulate("turn",25,10,50,3000,"sweep",10),
+    simulate("turn",40,160,15,3000,"sweep",5),
+  ]){
+    const last=run.records.at(-1)!;
+    assert.ok(last.options.includes("1. a3 a6 2. a4 Nc6 3. Nf3"));
+    if(last.options.some(line=>line.startsWith("1. a4")))assert.equal(last.confirmed,0);
+  }
+  for(const seed of [3,77331]){
+    const run=simulate("unknown",50,75,0,3000,"sweep",seed);
+    assert.equal(run.fits,true);
+    assert.equal(run.records.at(-1)?.confirmed,0);
+    assert.equal(run.partial,true);
+  }
+});
+
+test("A delayed sensor cannot justify inventing an invisible round trip before signing",()=>{
+  const run=simulate("ruling",250,150,100,3000,"freeze",1);
+  assert.equal(run.records.at(-1)?.result,"0-1");
+  assert.equal(run.records.at(-1)?.confirmed,0);
+  assert.equal(run.partial,true);
+  assert.doesNotMatch(run.confirmedPgn,/\b(?:a4|a5|Rb8|Nh6)\b/);
 });

@@ -1341,14 +1341,22 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       preserveGap(guess.anchor,guess.anchor.common);
       return ok(set({note:"The delayed reading conflicts with the inferred return of a piece. Kept the earlier score for review."}));
     }
-    const lift=alternate.stage==="moving"&&state.stage!=="ready"&&solver.partial(current(alternate),frame).length>0;
+    // A pawn two ranks ahead can have taken one turn or two. A partial
+    // reply does not settle that distinction, even after retiming.
+    const lift=alternate.stage==="moving"&&state.stage!=="ready"&&
+      !alternate.lines.some(l=>l.plies.length>guess.anchor.common&&doubleAdvance(l.plies.at(-1)!.step))&&
+      solver.partial(current(alternate),frame).length>0;
     if((alternate.stage!=="ready"&&!lift)||alternate.board!==frame||alternate.pendingCastle||alternate.uncertainFrom!==null)return result;
+    if(invisibleReturn(alternate,guess.anchor.common))return result;
+    if(guess.taken&&alternate.lines.some(l=>!l.plies.slice(Math.max(0,guess.anchor.common-1))
+      .some(({step:m})=>m.capture&&m.before.board[m.to]===guess.taken)))return result;
     const other=alternate.lines;
     const fresh=other.filter(a=>!state.lines.some(b=>a.plies.length===b.plies.length&&commonPrefix([a,b])===a.plies.length));
     if(!fresh.length)return result;
     // Prefer a witnessed transfer to adding turns just to accommodate a
-    // stale square. Retain competing lines of equal length for later play.
-    const shorter=state.lines.every(l=>l.plies.length>other[0]!.plies.length);
+    // stale square. A split pawn advance is an actual longer alternative.
+    const shorter=state.lines.every(l=>l.plies.length>other[0]!.plies.length&&
+      !splitAdvance(l.plies.slice(guess.anchor.common).map(p=>p.step)));
     const all=state.stage==="ready"&&!shorter?[...fresh,...state.lines]:[...other];
     if(all.length>limits.branches)return result;
     recent=frozen([]);shadows=frozen([]);beforeSignal=null;
