@@ -1960,11 +1960,11 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     }))return result;
     const resumed=priorGuess&&(before.stage!=="ready"||state.stage==="takeback")&&recent.includes(priorGuess.anchor)&&at-priorGuess.anchor.at<1600&&
       priorGuess.snapshots.length<16?Object.freeze({...priorGuess,snapshots:frozen([...priorGuess.snapshots,Object.freeze({board:frame,at})])}):undefined;
-    // Continue a witnessed crossing or late landing through the next
-    // handover. The next arrival can otherwise restart from a stale
-    // board. A lone removal may itself be the start of a capture.
+    // Prefer a pending correction while its refreshed square still
+    // agrees. Another contact can supersede it once the piece moves on.
+    const consistent=resumed&&resumed.landing===frame[resumed.index];
     const guess=staleSource(recent,frame,at,solver,protectedCount)??
-      (resumed&&resumed.kind!=="lift"?resumed:lagged(recent,frame,at,solver)??resumed);
+      (consistent?resumed:lagged(recent,frame,at,solver)??resumed);
     if(!guess||state.stage==="takeback"&&guess!==resumed||state.stage==="signal"||state.pendingCastle)return result;
     const trial=assemble(start,policy,{view:guess.anchor,protectedCount:Math.max(protectedCount,
       Math.min(guess.anchor.confirmed,guess.anchor.common-1))});

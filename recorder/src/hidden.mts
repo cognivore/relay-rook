@@ -86,7 +86,7 @@ export function staleSource(history:readonly View[],frame:Placement,at:number,so
     });
     if(snapshots.some(s=>centre(s.board)))return;
     snapshots.push(Object.freeze({board:frame,at}));
-    return Object.freeze({kind:"crossing" as const,anchor:prior,snapshots:Object.freeze(snapshots),name:squares[through],taken:null});
+    return Object.freeze({index:through,landing:frame[through]!,anchor:prior,snapshots:Object.freeze(snapshots),name:squares[through],taken:null});
   }
 }
 

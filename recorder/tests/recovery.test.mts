@@ -1383,3 +1383,26 @@ test("An ambiguous pawn capture keeps the later bishop move through a rook lift"
   show("Qc2");
   finish(1);
 });
+
+test("A rook passing a second square during a recapture supersedes the first crossing",()=>{
+  const {g,show,finish}=moving("7r/1b1kbp2/p2ppp2/q1r4p/Pp1NP3/1P1P3Q/2RBKPPP/2R5 w - - 3 21");
+  show("",{c2:"."});
+  show("",{c2:".",c3:"R"});
+  show("",{c2:"."});
+  show("Rc4");
+  show();
+  show("",{c4:"."});
+  show("",{c4:".",c5:"."});
+  g.move("Rxc4");
+  show("",{c1:".",c4:"."});
+  show("",{c1:".",c4:".",c2:"R"});
+  show("",{c1:".",c4:"."});
+  show("",{c1:".",c4:".",c3:"R"});
+  show("",{c1:".",c4:"."});
+  show("Rxc4");
+  show("",{d6:"."});
+  show("d5");
+  show("",{c4:"."});
+  show("Rc1");
+  finish();
+});
