@@ -11,6 +11,8 @@ import {reasons,results,type Result} from "../src/result.mts";
 import {encode,header,maxChars,parseTrace,settings,startLine,type Control,type Start} from "../src/trace.mts";
 import type {Message,Phase} from "../src/port.mts";
 import {anonymous,supported,type Export} from "../src/score.mts";
+import {warning} from "../src/warning.mts";
+import {sound} from "./sound.mts";
 import {library} from "./library.mts";
 import {link} from "./link.mts";
 import {player} from "./player.mts";
@@ -51,6 +53,22 @@ let noticeTimer=0;
 function notice(reason:string){
   text("notice",reason);show("notice",true);
   clearTimeout(noticeTimer);noticeTimer=window.setTimeout(()=>show("notice",false),5000);
+}
+const blocked=warning(),tone=sound(notice),soundKey="rook.score.warning.1";
+let warningVisible=false;
+function clearWarning(reset=false){
+  if(reset)blocked.reset();else blocked.interrupt();
+  if(warningVisible){show("checkBoard",false);warningVisible=false}
+}
+function checkWarning(at:number,sample=false){
+  if(document.hidden||testing||phase!=="online"&&phase!=="connecting"){clearWarning();return}
+  const now=performance.now();
+  if(sample)blocked.sample(live().view(),at,now);
+  const state=blocked.tick(at,now);
+  if(warningVisible!==(state!=="quiet")){
+    warningVisible=!warningVisible;show("checkBoard",warningVisible);
+  }
+  if(state==="warn"&&input("warnSound").checked)tone.beep();
 }
 function localError(action:string,e:unknown){
   const code=e instanceof DOMException&&/^[A-Za-z]+$/.test(e.name)?e.name:"unavailable";
@@ -199,7 +217,7 @@ function navigate(name:string){
 function decide(cmd:Control,ticket:Ticket){
   const result=desk.decide(ticket,cmd,config.mode==="tournament"&&cmd.action!=="end"?"arbiter":"player");
   if(result.kind==="invalid"){alertUser(result.reason);return false}
-  manualTicket=null;show("alert",false);save(live());draw();return true;
+  clearWarning(true);manualTicket=null;show("alert",false);save(live());draw();return true;
 }
 function review(cmd:Control,ticket:Ticket){
   if(config.mode==="tournament")ask("Record the arbiter’s correction?","Only use this control to enter a decision that has already been made.",()=>decide(cmd,ticket));
@@ -210,18 +228,19 @@ function observe(input:Input,at:number){
   const result=record(desk,input,at);
   if(result.kind==="fault"){disconnect(result.reason);return}
   if(result.kind==="rejected"){
-    rejected++;save(live());alertUser(result.reason);schedule();return;
+    clearWarning();rejected++;save(live());alertUser(result.reason);schedule();return;
   }
   if(result.before!==live()){
-    save(result.before);manualTicket=null;slipTicket=null;
+    clearWarning(true);save(result.before);manualTicket=null;slipTicket=null;
     if(dialog("slip").open)dialog("slip").close();
     if(dialog("confirm").open)dialog("confirm").close();
     if(connected())notice("Recording the new game. The previous game has a separate trace.");
   }
   if(result.changed)save(live());
+  if("board" in input)checkWarning(at,true);
 }
 function disconnect(reason?:string){
-  channel.stop();
+  clearWarning();channel.stop();
   phase="stopped";
   if(!testing&&desk.connected()){
     const stopped=desk.offer({kind:"disconnect"},clock);
@@ -287,8 +306,9 @@ const liveRadio=Object.freeze({
     if(!("board" in input)){
       if(input.kind==="tick"){
         if(live().view().signal&&!testing){observe(input,at);schedule()}
-        return;
+        checkWarning(at);return;
       }
+      clearWarning();
       if(input.kind==="disconnect")previousAt=null;
       if(testing&&probe)probe=requireValue(bench(probe,null,at));
       else if(input.kind==="rejected"||desk.connected())observe(input,at);
@@ -313,6 +333,7 @@ const channel=link(ingest,disconnect);
 function connect(){
   if(connected()){disconnect();return}
   if(!canStart())return;
+  if(input("warnSound").checked)tone.enable();
   clockBase=clock;
   el("choices").replaceChildren();show("alert",false);previousAt=null;
   phase="searching";channel.scan();schedule();
@@ -322,7 +343,7 @@ function replace(next:Start,recording?:Session){
   if(connected())disconnect();
   save(live());
   if(recording)recording.interrupt();
-  config=next;desk=table(next,recording);clockBase=0;clock=0;probe=null;testing=false;
+  clearWarning(true);config=next;desk=table(next,recording);clockBase=0;clock=0;probe=null;testing=false;
   playback.close();manualTicket=null;slipTicket=null;clearMetrics();
   if(recording)save(recording);
   navigate("game");
@@ -390,6 +411,18 @@ function setup(){
   }
   for(const b of list("[data-result]"))b.onclick=()=>selectResult(results.find(v=>v===b.dataset.result)??null);
   for(const code of "KQRBNPkqrbnp")addChoice("testTag",code,label(code));
+  const toggle=input("warnSound");
+  try{
+    const saved=localStorage.getItem(soundKey);
+    if(saved===null||saved==="on"||saved==="off")toggle.checked=saved!=="off";
+    else notice("Could not read the sound preference. The board warning is on. Check Settings.");
+  }catch{notice("Sound preferences are unavailable. The board warning is on in this window.")}
+  toggle.onchange=()=>{
+    if(toggle.checked)tone.enable();else tone.cancel();
+    try{localStorage.setItem(soundKey,toggle.checked?"on":"off")}
+    catch{notice("The sound change applies in this window only. Check device storage before reopening.")}
+  };
+  el("trySound").onclick=()=>tone.enable(true);
   el("connect").onclick=connect;
   el("retryStorage").onclick=()=>{if(writeFault&&!writing){retries=0;flush()}};
   el("demo").onclick=()=>example("bishop");
@@ -455,13 +488,13 @@ function setup(){
   };
   el("beginTest").onclick=()=>{
     if(!fresh()){alertUser("Finish the open game or start a new recording in Settings before clearing the board.");return}
-    probe=ready(requireValue(tag(input("testTag").value)));testing=true;lastBench=null;disable("testTag",true);clearMetrics();draw();
+    clearWarning(true);probe=ready(requireValue(tag(input("testTag").value)));testing=true;lastBench=null;disable("testTag",true);clearMetrics();draw();
   };
   el("saveTest").onclick=()=>{if(probe)channel.save("csv",cycleCSV(probe),"RookScore-sensor")};
   el("closeTest").onclick=()=>{testing=false;disable("testTag",false);clearMetrics();draw()};
   window.addEventListener("pagehide",()=>{if(connected())disconnect()});
   document.addEventListener("visibilitychange",()=>{
-    if(document.hidden){playback.pause();if(connected()&&!channel.native)disconnect("Recording paused. Return to the board and reconnect.")}
+    if(document.hidden){clearWarning();tone.cancel();playback.pause();if(connected()&&!channel.native)disconnect("Recording paused. Return to the board and reconnect.")}
   });
   window.addEventListener("error",()=>alertUser("An app error interrupted this action. Keep the trace and reopen the app."));
   window.addEventListener("unhandledrejection",()=>alertUser("An operation did not finish. Preserve the trace and retry."));

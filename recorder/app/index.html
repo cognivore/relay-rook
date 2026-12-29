@@ -24,6 +24,7 @@
 </header>
 <main>
   <p id="alert" hidden role="alert"></p>
+  <p id="checkBoard" class="card" hidden role="alert">The live score can’t follow this position yet. Check the pieces or keep playing. Recording continues.</p>
   <div id="notice" hidden role="status"></div>
   <div id="recovery" class="card" hidden>
     <p id="storageWarning" role="alert"></p>
@@ -130,6 +131,12 @@
     </div>
     <div class="actions"><button id="settingsSave" class="main">Save settings</button><button id="fresh">New recording</button></div>
     <p class="muted" id="settingNote"></p>
+    <article class="card">
+      <h3>Board warning</h3>
+      <label class="check"><input type="checkbox" id="warnSound" checked> Beep if the recorder gets stuck</label>
+      <p class="muted">One short beep after two seconds on a position the recorder can’t explain. This setting takes effect immediately. The sound makes no ruling about play.</p>
+      <button type="button" id="trySound">Test sound</button>
+    </article>
     <details class="card"><summary>Recording and privacy</summary>
       <p>Keep the app open while recording. A disconnect cancels the signing timer. On return, the recorder tries to recover missed moves. When the evidence supports several lines, the standard export stops at the last shared move. Save the trace for later review.</p>
       <p>Ask the organiser before using any device in a competition. The slip is a local record. It does not replace an official scoresheet or an arbiter.</p>

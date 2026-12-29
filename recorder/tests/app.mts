@@ -14,6 +14,7 @@ import {shift,take} from "./trial.mts";
 type Logs=Readonly<{run:number;op:string;contents?:string;ext?:string;reference?:number}>;
 declare global{interface Window{
   calls:Logs[];
+  tones:number[];
   archiveTrial:{fault:"normal"|"aborted"|"quota";at:number;writes:number};
 }}
 const browser=await chromium.launch({executablePath:process.env.CHROME??"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",headless:true});
@@ -235,6 +236,44 @@ try{
   assert.equal(await page.isVisible("#alert"),false);
   await page.click("#connect");
   assert.equal((await readCalls(page)).at(-1)!.op,"scan");
+  // The browser's real Web Audio nodes run on a headless test host. Observe
+  // the oscillator starts independently of the text and settings controls.
+  await page.addInitScript(()=>{
+    window.tones=[];
+    const original=OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start=function(when){
+      window.tones.push(this.frequency.value);
+      return original.call(this,when);
+    };
+  });
+  await page.reload();
+  await page.click("#connect");
+  const dispute=lesson("ruling").trace.events.map(e=>{
+    assert.equal(e.kind,"sample");return {...notification(e.board),at:e.at+100};
+  });
+  const tones=()=>page.evaluate(()=>window.tones);
+  const tick=async(at:number)=>host(page,[{kind:"tick",at}]);
+  await host(page,[{kind:"state",state:"online"},...dispute.slice(0,4)]);
+  await tick(3500);
+  assert.equal(await page.isVisible("#checkBoard"),false,"An old batch must stay quiet on delivery");
+  await page.waitForTimeout(2070);await tick(5600);
+  assert.equal(await page.isVisible("#checkBoard"),true);
+  await host(page,[{...dispute[3],at:5700}]);await tick(5800);
+  assert.deepEqual(await tones(),[740]);
+  await host(page,[{...dispute[2],at:5900}]);
+  assert.equal(await page.isVisible("#checkBoard"),false);
+  await page.click('[data-page="setup"]');await page.uncheck("#warnSound");
+  await host(page,[{...dispute[3],at:6000}]);
+  await page.waitForTimeout(2070);await tick(8100);
+  assert.equal(await page.isVisible("#checkBoard"),true);
+  assert.deepEqual(await tones(),[740],"Mute applies to the open game");
+  await page.click("#connect");
+  assert.equal(await page.isVisible("#checkBoard"),false);
+  await page.reload();await page.click('[data-page="setup"]');
+  assert.equal(await page.isChecked("#warnSound"),false);
+  await page.click("#trySound");
+  await page.waitForFunction(()=>window.tones.length===1);
+  assert.equal(await page.isChecked("#warnSound"),false,"Preview never re-enables the warning");
   await ctx.close();
   const local=await browser.newPage();
   local.on("pageerror",e=>errors.push(e.message));
