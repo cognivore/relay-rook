@@ -1291,6 +1291,23 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
               if(v.stage==="limit")return v;
               return set({possibleEnd:frozen(revisions)},false);
             }
+            // The continuation above plays the apparently repaired
+            // piece last. When three transfers changed at least five
+            // squares it may have moved first, with the same reply in
+            // between. Search that depth before accepting the repair.
+            if(forward.length&&shortest===2&&changes.length>=5&&forward.some(l=>{
+              const first=l.plies.at(-3)!.step,later=l.plies.at(-1)!.step;
+              return evidence.some(b=>later.changed.some(i=>b[i]!==anchor.board[i])&&
+                first.changed.every(i=>b[i]===anchor.board[i]));
+            })){
+              const triple=solver.gap(anchor,frame,3,{...limits,nodes:remaining});
+              if(triple.limited||triple.routes.length+revisions.length>limits.branches)
+                return hold("limit","Too many orders fit the returning piece. Keep the reports for review.");
+              if(triple.routes.length){
+                const paths=triple.routes.map(route=>extend(best,route,at,"gap",score(route,evidence)));
+                return seen([...paths,...revisions].sort((a,b)=>a.penalty-b.penalty),at,"corrected");
+              }
+            }
             if(forward.length)return seen([...forward,...revisions],at,"corrected");
           }
           const updated=seen(revisions,at,"corrected");

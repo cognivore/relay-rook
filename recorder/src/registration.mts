@@ -42,17 +42,21 @@ export function twoSlides(plies:readonly Ply[],at:number,locked:number,solver:En
     const n=plies.length-depth;
     if(n<locked)return;
     const a=plies[n]!,b=plies[n+1]!,c=plies[n+2]!,d=plies[n+3]!;
-    if(plies.at(-1)!.at!==at||at-a.at>2000||a.step.capture||b.step.capture||
+    // A recapture can take a full board traversal. Test how quickly
+    // the second piece started, independently of the drag duration.
+    const meeting=c.origin==="gap"&&c.at===d.at&&c.step.to===d.step.to&&d.step.capture;
+    if(plies.at(-1)!.at!==at||(meeting?b.at-a.at:at-a.at)>2000||a.step.capture||b.step.capture||
       a.step.to!==c.step.from||b.step.to!==d.step.from||
       !(c.origin==="gap"||b.origin==="gap"||b.origin==="disturbed")||
       !sameRay(a.step,c.step.to)||!sameRay(b.step,d.step.to)||
-      ![a,b].every(p=>"rbq".includes(p.step.before.board[p.step.from]!.toLowerCase())))continue;
+      !"rbq".includes(a.step.before.board[a.step.from]!.toLowerCase())||
+      !"rbqp".includes(b.step.before.board[b.step.from]!.toLowerCase()))continue;
     const first=solver.moves(a.step.before,a.step.from).find(m=>m.to===c.step.to);
     const reply=first&&solver.direct(first.after,d.step.after.board).find(m=>m.from===b.step.from&&m.to===d.step.to);
     if(!first||!reply)continue;
     if(depth===4)return Object.freeze({from:n,steps:Object.freeze([first,reply])});
     const next=plies[n+4]!;
-    if(!first.capture||!reply.capture||reply.to!==first.to)continue;
+    if((!first.capture&&!meeting)||!reply.capture||reply.to!==first.to)continue;
     const final=solver.direct(reply.after,next.step.after.board).find(m=>m.uci===next.step.uci);
     if(final)return Object.freeze({from:n,steps:Object.freeze([first,reply,final])});
   }
@@ -107,6 +111,18 @@ export function registration(solver:Engine){
     // return only if the crossing lit again or the full advance
     // disappeared as quickly as its preceding contact cleared.
     const move=pawn.step;
+    // Non-overlapping reports can show the same overshoot. If the
+    // far tag clears faster than the pawn traversed the crossing, a
+    // missed return is consistent with an ordinary diagonal capture.
+    const cleared=vacantSince[move.to]!;
+    if(pawn.origin==="corrected"&&cleared>=pawn.at&&cleared<at){
+      const near=(move.from+move.to)/2,tag=move.before.board[move.from];
+      const j=points.findIndex(p=>p.at===pawn.at&&p.board[move.to]===tag);
+      const crossing=points[j-1];
+      if(crossing&&crossing.board[near]===tag&&crossing.board[move.from]==="."&&
+        cleared-pawn.at<pawn.at-crossing.at&&
+        points.some(p=>p.at===cleared&&p.board[reply.from]===reply.before.board[reply.from]))return true;
+    }
     if(pawn.origin==="disturbed"&&pawnContact(pawn,reply,at,(move.from+move.to)/2))return true;
     return contact!==undefined&&at-contact.at<=1100&&contact.move.from===move.from&&
       contact.move.before.fen===move.before.fen&&

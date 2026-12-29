@@ -263,3 +263,38 @@ test("A recapture registers before its origin clears and a queen is already slid
   take(s.observe(landed.board,landed.at+500));
   assert.deepEqual(score(),g.history());
 });
+
+test("A pawn clearing the farther square faster than it crossed the nearer one can have doubled back",()=>{
+  for(const lift of [187,415]){
+    const {s,score}=trial("6k1/5pp1/8/4P3/8/8/8/6K1 b - - 0 1");
+    const base=s.view().start.board;
+    const moved=shift(base,{f7:"."});
+    take(s.observe(shift(moved,{f6:"p"}),100));
+    take(s.observe(shift(moved,{f5:"p"}),152));
+    take(s.observe(moved,lift));
+    const vacant=shift(moved,{e5:"."});
+    take(s.observe(vacant,487));
+    take(s.observe(shift(vacant,{f6:"P"}),533));
+    const v=take(s.observe(shift(vacant,{f6:"p",g7:"."}),907));
+    const histories=v.lines.map(l=>l.plies.map(p=>p.step.san).join(" "));
+    assert.deepEqual(histories,lift===187?["f5 exf6 gxf6","f6 exf6 gxf6"]:["f5 exf6 gxf6"]);
+    assert.deepEqual(score(),lift===187?[]:["f5","exf6"]);
+  }
+});
+
+test("A slow rook recapture can outlast two seconds while its victim is still missing",()=>{
+  const {s,score}=trial("2k4r/8/8/8/8/8/2K5/R2Q3q w - - 0 1");
+  const clear=shift(s.view().start.board,{d1:"."});
+  take(s.observe(shift(clear,{e1:"Q"}),100));
+  take(s.observe(shift(clear,{f1:"Q"}),150));
+  take(s.observe(shift(clear,{g1:"Q"}),200));
+  take(s.observe(clear,250));
+  take(s.observe(shift(clear,{h8:".",h7:"r"}),550));
+  const lifted=shift(clear,{h8:".",h1:"."});
+  take(s.observe(shift(lifted,{h7:"r"}),700));
+  for(let rank=6;rank>=2;rank--)take(s.observe(shift(lifted,{["h"+rank]:"r"}),800+(6-rank)*300));
+  const v=take(s.observe(shift(lifted,{h1:"r"}),2300));
+  const candidates=v.lines.map(l=>l.plies.map(p=>p.step.san).join(" "));
+  assert.ok(candidates.includes("Qxh1 Rxh1"),candidates.join(" / "));
+  assert.deepEqual(score(),[]);
+});

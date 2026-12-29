@@ -280,3 +280,49 @@ test("A pawn repair during two handovers must not collapse both bishop moves",()
   read("a3");
   assert.deepEqual(histories(read("b5")),[g.history().join(" ")]);
 });
+
+test("A three-ply handover can put the returning bishop first, even if a two-ply repair also fits",()=>{
+  const {read,g,score}=trial("rnbqkb1r/pp2pppp/5n2/2pP4/2P5/3P4/PP3PPP/RNBQKBNR b - - 0 1");
+  read("Bg4");read("Be2");
+  read("",{f5:"b"});
+  read("Bf5",{f3:"N"});
+  read("Nf3",{e6:"p"});
+  read("e5",{e6:"p"});
+  read();
+  const v=read("Nc3");
+  assert.ok(histories(v).includes(g.history().join(" ")),histories(v).join(" / "));
+  assert.ok(histories(v).includes("Bg4 Be2 e5 Nf3 Bf5 Nc3"));
+  assert.deepEqual(score(),["Bg4","Be2"]);
+});
+
+test("A queen and double pawn push can each slide across a reported stop",()=>{
+  const {read,g,score}=trial("r2qkbnr/p3pppp/2p5/3pP3/3Q1B2/8/PPb1NPPP/RN2K2R b - - 0 1");
+  read("",{c7:"q"});
+  read("",{c7:"q",d8:"."});
+  read("",{c7:"q",b6:"q",d8:"."});
+  read("",{b6:"q",d8:"."});
+  read("Qa5",{b6:"q"});
+  read("",{b3:"P"});
+  read("",{b3:"P",b2:"."});
+  const v=read("b4");
+  assert.ok(histories(v).includes(g.history().join(" ")),histories(v).join(" / "));
+  assert.ok(histories(v).includes("Qb6 b3 Qa5+ b4"));
+  assert.deepEqual(score(),[]);
+});
+
+test("A frozen queen and a sliding capture can both clear before a quiet next move",()=>{
+  const {read,g,score}=trial();
+  for(const m of ["e4","d5","exd5","Qxd5","Nc3"])read(m);
+  read("",{d5:".",e5:"q"});
+  read("",{d5:".",f5:"q"});
+  read("",{d5:".",f5:"q",g5:"q"});
+  read("Qh5",{f5:"q"});
+  const lifted={h5:".",f5:"q"};
+  read("",lifted);
+  for(const via of ["e2","f3","g4"])read("",{...lifted,d1:".",[via]:"Q"});
+  read("",{h5:".",d1:".",g4:"Q"});
+  read("Qxh5");
+  const v=read("e6");
+  assert.ok(histories(v).includes(g.history().join(" ")),histories(v).join(" / "));
+  assert.deepEqual(score(),["e4","d5","exd5","Qxd5","Nc3"]);
+});
