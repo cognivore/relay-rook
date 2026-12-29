@@ -1,0 +1,23 @@
+{"schema":"rook-score/1","start":"3R4/1k1q4/8/8/4p3/8/8/6K1 b - - 1 45","mode":"casual","bottom":"white","holdMs":3000}
+{"kind":"sample","at":0,"board":"...R.....k.q........................p.........................K.","format":"simulation"}
+{"kind":"sample","at":54,"board":"...R.....k..........q...............p.........................K.","format":"simulation"}
+{"kind":"sample","at":108,"board":"...R.....k.................q........p.........................K.","format":"simulation"}
+{"kind":"sample","at":162,"board":"...R.....k.........................qp.........................K.","format":"simulation"}
+{"kind":"sample","at":216,"board":"...R.....k..........................p......q..................K.","format":"simulation"}
+{"kind":"sample","at":270,"board":"...R.....k..........................p..............q..........K.","format":"simulation"}
+{"kind":"sample","at":381,"board":"...R.....k..........................p.........................K.","format":"simulation"}
+{"kind":"sample","at":408,"board":"....R....k..........................p.........................K.","format":"simulation"}
+{"kind":"sample","at":435,"board":".........k..R.......................p.........................K.","format":"simulation"}
+{"kind":"sample","at":462,"board":".........k..........R...............p.........................K.","format":"simulation"}
+{"kind":"sample","at":489,"board":".........k.................R........p.........................K.","format":"simulation"}
+{"kind":"sample","at":516,"board":".........k.........................Rp.........................K.","format":"simulation"}
+{"kind":"sample","at":543,"board":".........k..........................p......R..................K.","format":"simulation"}
+{"kind":"sample","at":555,"board":".........k..........................p......R..................K.","format":"simulation"}
+{"kind":"sample","at":1023,"board":".........k.................................Rp.................K.","format":"simulation"}
+{"kind":"sample","at":1081,"board":".........k................................R.p.................K.","format":"simulation"}
+{"kind":"sample","at":1139,"board":".........k........................R.........p.................K.","format":"simulation"}
+{"kind":"sample","at":1197,"board":".........k................R.................p.................K.","format":"simulation"}
+{"kind":"sample","at":1255,"board":".........k.........R........................p.................K.","format":"simulation"}
+{"kind":"sample","at":1905,"board":".........k.........R........................p.................K.","format":"simulation"}
+{"kind":"sample","at":3255,"board":"...................R.......Kk...............p...................","format":"simulation"}
+{"kind":"signature","at":6255}

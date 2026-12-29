@@ -121,6 +121,20 @@ try{
   await page.setInputFiles("#import",file(encode(lesson("undo").trace)));
   await page.locator("#moveList").filter({hasText:"c5"}).waitFor();
   await page.click("#back");
+  // Both files begin with the same fourteen observations. A later
+  // landing decides which square belongs in the exported exchange.
+  for(const target of ["d2","d3"]){
+    await page.click('[data-page="games"]');
+    await page.setInputFiles("#import","samples/rook-capture-"+target+".rook");
+    await page.locator("#finish").waitFor();
+    await page.click("#pgn");
+    const exported=new Chess();
+    exported.loadPgn((await readCalls(page)).at(-1)?.contents??"",{strict:true});
+    assert.deepEqual(exported.history(),["Q"+target,"Rx"+target,"e3","Rd6"]);
+    assert.equal(exported.getHeaders().Result,"1/2-1/2");
+    assert.equal(exported.getHeaders().RookScore,undefined);
+    await page.click("#back");
+  }
   await page.click('[data-page="setup"]');await checks(page,"Settings");
   assert.equal(await page.textContent("#rulesLicence"),await readFile("node_modules/chessops/LICENSE.txt","utf8"));
   assert.equal(await page.textContent("#resultLicence"),await readFile("node_modules/@badrap/result/LICENSE","utf8"));
