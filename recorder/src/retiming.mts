@@ -1,4 +1,4 @@
-import {cells,differences,squares,type Placement} from "./board.mts";
+import {cells,differences,side,squares,type Placement} from "./board.mts";
 import {centre} from "./result.mts";
 import {sameRay} from "./drag.mts";
 import type {View} from "./recorder.mts";
@@ -23,8 +23,14 @@ export function lagged(history:readonly View[],frame:Placement,at:number,solver:
   const changed=differences(old,frame);
   if(changed.length>3)return;
   const unpaired=changed.filter(k=>!changed.some(j=>j!==k&&(frame[k]!=="."?old[j]===frame[k]:frame[j]===old[k])));
-  if(unpaired.length!==1)return;
-  const k=unpaired[0]!,from=old[k]!,to=frame[k]!,landing=to!==".";
+  // A stalled landing may refresh on the exact scan that another
+  // piece of that side is lifted. Leave the independent lift alone.
+  const lift=unpaired.find(i=>frame[i]===".");
+  const simultaneous=unpaired.length===2&&lift!==undefined&&end.stage==="disturbed";
+  const k=simultaneous?unpaired.find(i=>i!==lift&&old[i]==="."&&side(frame[i]!)===side(old[lift]!)):
+    unpaired.length===1?unpaired[0]:undefined;
+  if(k===undefined)return;
+  const from=old[k]!,to=frame[k]!,landing=to!==".";
   const tag=landing?to:from;
   let settled=false;
   for(let i=history.length-1;i>0;i--){
@@ -40,12 +46,15 @@ export function lagged(history:readonly View[],frame:Placement,at:number,solver:
     while(base>=0&&history[base]!.stage!=="ready")base--;
     const anchor=history[base];
     if(!anchor||anchor.lines.length>1||anchor.reviewFrom!==null||anchor.pendingCastle)return;
-    if(settled){
-      if(anchor.board![k]!==from||landing&&end.stage!=="ready")return;
+    if(settled||simultaneous){
+      if(anchor.board![k]!==from||landing&&end.stage!=="ready"&&!simultaneous)return;
       if(landing&&end.lines.some(l=>l.plies.slice(anchor.common).some(({origin,step:m})=>
         (origin==="seen"||origin==="corrected")&&m.capture&&m.before.board[m.to]===tag)))return;
       const j=opposite[0]!;
-      if(!linked(anchor,landing?j:k,landing?k:j,landing,solver))return;
+      if(!linked(anchor,landing?j:k,landing?k:j,landing,solver)){
+        if(simultaneous&&old[j]!=="."&&side(old[j]!)!==side(tag))continue;
+        return;
+      }
     }
     const count=(p:Placement)=>p.split(tag).length-1;
     const initial=count(anchor.board!);

@@ -2,7 +2,7 @@ import {cells,differences,invalid,ok,side,type Parsed,type Placement,type Positi
 import {contested,displacement,follow,type Shadow,type Alternatives} from "./shadow.mts";
 import {central,centre} from "./result.mts";
 import {invisibleReturn,lagged} from "./retiming.mts";
-import {hidden,pastVictim,recapture,staleSource,transit,unseenTarget} from "./hidden.mts";
+import {followsCrossing,hidden,pastVictim,recapture,staleSource,transit,unseenTarget} from "./hidden.mts";
 import {continuationsAfterBreak,hiddenTurns} from "./recovery.mts";
 import {reconcile} from "./reconcile.mts";
 import {registration} from "./registration.mts";
@@ -988,6 +988,9 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           }
         }
         if(revisions.length){
+          if(shortest===2&&!reconnecting&&!found.length&&previous&&
+            revisions.every(l=>followsCrossing(l.plies.at(-1)!.step,l.plies.at(-2)!.step,previous,frame)))
+            return hold("moving","An exchange may still be in progress. Waiting for the landing.");
           revisions.sort((a,b)=>a.penalty-b.penalty);
           if(found.length){
             if(revisions.length+found.length>limits.branches)return hold("limit","Several legal histories fit. Save the reports for review.");
@@ -1535,7 +1538,16 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     }
     // The trace stays unmodified. Keep at most 16 distinct observed boards.
     recent=frozen([...recent.slice(-15),before]);
-    if(before.stage==="ready"&&state.stage==="ready")return result;
+    if(before.stage==="ready"&&state.stage==="ready"&&state.lines.length===1)return result;
+    if(state.stage==="takeback"&&returnTo&&state.possibleEnd.length===0){
+      const crossed=transit(recent,frame,at,solver,protectedCount);
+      if(crossed&&crossed.routes.length<=limits.branches&&crossed.routes.every(r=>r.length===3&&r[0]!.from===r[2]!.to)){
+        const origin=crossed.prior.lines[0]!;
+        const prefix=line(origin.plies.slice(0,crossed.from),origin.penalty);
+        const options=crossed.routes.map(route=>extend(prefix,route,at,"gap"));
+        return ok(set({possibleEnd:frozen(options),note:"The earlier position may also be a repetition. Waiting for the next move."}));
+      }
+    }
     if(state.stage!=="takeback"&&state.stage!=="signal"&&!state.pendingCastle){
       const crossed=transit(recent,frame,at,solver,protectedCount);
       if(crossed){
@@ -1543,7 +1555,8 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         const prefix=line(prior.lines[0]!.plies.slice(0,from),prior.lines[0]!.penalty);
         const options=routes.map(route=>extend(prefix,route,at,"gap"));
         const fresh=options.filter(a=>!state.lines.some(b=>commonPrefix([a,b])===a.plies.length&&a.plies.length===b.plies.length));
-        const exact=state.stage==="ready"&&state.lines.some(l=>l.plies.length<=options[0]!.plies.length)?state.lines:[];
+        const exact=state.stage==="ready"&&state.lines.some(l=>l.plies.length<=options[0]!.plies.length)?
+          state.lines.filter(l=>commonPrefix([l,prior.lines[0]!])>=Math.min(prior.confirmed,from)):[];
         if(fresh.length&&fresh.length+exact.length<=limits.branches){
           recent=frozen([]);shadows=frozen([]);beforeSignal=null;
           return ok(seen([...exact,...fresh],at,"corrected"));
@@ -1554,7 +1567,9 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         state.lines.every(l=>l.plies.length>pair.source.plies.length+1||end(l).board!==frame)){
         const prefix=line(pair.source.plies.slice(0,-1),pair.source.penalty);
         recent=frozen([]);shadows=frozen([]);beforeSignal=null;
-        return ok(seen([extend(prefix,[pair.alt,pair.reply],at,"gap")],at,"corrected"));
+        const matched=seen([extend(prefix,[pair.alt,pair.reply],at,"gap")],at,"corrected");
+        return ok(pair.reply.after.board===frame||matched.stage==="limit"?matched:set({
+          stage:"moving",note:"A reply landed during a delayed exchange. Waiting for the next landing."}));
       }
     }
     const resumed=priorGuess&&recent.includes(priorGuess.anchor)&&at-priorGuess.anchor.at<1600&&

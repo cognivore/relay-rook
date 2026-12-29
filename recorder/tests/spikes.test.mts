@@ -151,6 +151,129 @@ test("A rook reaching the victim after two crossings settles the capture before 
   verify();
 });
 
+test("The hidden double advance can refresh on the same scan as a knight lift",()=>{
+  const {read,verify}=trial("rnbqk2r/ppp1ppbp/6p1/3p4/2PPnB2/2N2N2/PP2PPPP/R2QKB1R b KQkq - 5 6");
+  read("",{c7:".",c6:"p"});
+  read("c5",{c5:"."});
+  read("",{c5:".",d5:"."});
+  read("cxd5",{c5:"."});
+  read("",{c5:".",c3:"."});
+  read("",{e4:".",c3:"."});
+  read("Nxc3");
+  read("bxc3");
+  verify();
+});
+
+function settledTrial(fen:string){
+  const game=trial(fen);
+  function verify(){
+    const {at,board}=game.s.view();
+    assert.ok(board);
+    take(game.s.observe(board,at+1100));
+    game.verify();
+  }
+  return Object.freeze({read:game.read,verify});
+}
+
+test("An overshot capture can register only when the victim changes directly to the recapturing queen",()=>{
+  const {read,verify}=settledTrial("3r1rk1/1pp2pp1/2q1b2p/4R3/p7/P1BP3P/1PP2PP1/R2Q2K1 b - - 2 18");
+  read("Rd5");
+  read("Qe2");
+  read("",{d5:"."});
+  read("",{d5:".",f5:"r"});
+  read("Rxe5",{e5:"R"});
+  for(const via of ["e3","e4"])read("",{e2:".",e5:"R",[via]:"Q"});
+  read("",{e2:".",e5:"R"});
+  read("Qxe5");
+  read("f6");
+  verify();
+});
+
+test("An identical rook can recapture on a square that never changes its tag",()=>{
+  const {read,verify}=settledTrial("r5k1/6pp/q3p3/n2pNp2/PQ1PnP2/4P3/1P2b1PP/2R2RK1 b - - 0 23");
+  read("Bxf1",{f1:"R"});
+  for(const via of ["d1","e1"])read("",{c1:".",f1:"R",[via]:"R"});
+  read("Rxf1");
+  read("Qe2");
+  verify();
+});
+
+test("The first lift of a recaptured rook can arrive during the second rook's last slide",()=>{
+  const {read,verify}=settledTrial("3r2k1/1pp2pp1/2n1n2p/p3pN2/P3P1PP/2P2N2/1P3PK1/R2rR3 b - - 2 27");
+  for(const via of ["c1","b1"])read("",{d1:".",[via]:"r"});
+  read("Rxa1",{a1:"R"});
+  for(const via of ["d1","c1","b1"])read("",{e1:".",a1:"R",[via]:"R"});
+  read("",{a1:".",b1:"R",e1:"."});
+  read("Rxa1");
+  read("Rd3");
+  verify();
+});
+
+test("A victim disappearing after the next capture distinguishes the knight's two routes",()=>{
+  const {read,verify}=settledTrial("r1b1r1k1/1pq2p1p/2p2np1/p1n1p3/P1P1P3/2PNB1PP/2QR1PB1/3R2K1 b - - 0 21");
+  read("Ncxe4",{e4:"P"});
+  read("",{e4:"P",e5:"."});
+  read("Nxe5",{e4:"P"});
+  read("",{e4:"P",d2:"."});
+  read("Nxd2",{e4:"P"});
+  read();
+  read("Bf4");
+  verify();
+});
+
+test("A knight's unseen round trip during a repetition cannot turn into an automatic takeback",()=>{
+  const {read,score,g}=trial("3qrrk1/pppb1npp/1b6/3PRp2/3P1P2/2NB1Q2/PP3BPP/4R1K1 w - - 15 19");
+  for(const move of ["Bc4","Nd6","Bd3"])read(move);
+  read("Nf7",{f7:"."});
+  read("Bc4",{f7:"."});
+  read("Nd6");
+  read("Bd3");
+  read("",{d3:".",e2:"B"});
+  read();
+  for(const move of ["Nf7","h3","a6"])read(move);
+  const v=read();
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  assert.deepEqual(score(),g.history().slice(0,v.confirmed));
+});
+
+test("A check can send the king through a square whose report is frozen for the whole reply",()=>{
+  const {read,g}=trial("8/1R4p1/4Pk1p/3K3P/8/2p5/1pr5/8 w - - 0 55");
+  for(const via of ["c7","d7","e7"])read("",{b7:".",[via]:"R"});
+  read("Rf7+");
+  read("Kg5",{g5:"."});
+  read("",{g5:".",g7:"."});
+  read("Rxg7+",{g5:"."});
+  const v=read("Kh4");
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  if(v.lines.length>1)assert.equal(v.confirmed,0);
+});
+
+test("A knight can capture after its unseen landing without choosing between equal routes",()=>{
+  const {read,g}=trial("7k/pprnq1bp/3pB2r/1P1PpQ2/N1n1Pp2/1R6/P4PP1/2B2RK1 b - - 4 27");
+  read("Nf8",{f8:"."});
+  read("Rc3",{f8:"."});
+  read("",{f8:".",e6:"."});
+  const v=read("Nxe6");
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  assert.ok(v.lines.length>1);
+  assert.equal(v.confirmed,0);
+});
+
+test("A moving reply crossing the disputed rook's file does not prove it captured that rook",()=>{
+  const {read,verify}=settledTrial("2rr2k1/1p3qp1/p1n1p1bp/4P3/Q3pP2/2N1B2P/PP4P1/2R2RK1 w - - 2 25");
+  read("",{c1:".",d1:"R"});
+  read("",{c1:".",e1:"R"});
+  read("Rcd1",{d1:"."});
+  for(const via of ["d7","d6","d5","d4"])read("",{d1:".",d8:".",[via]:"r"});
+  read("Rd3",{d1:"."});
+  read("",{d1:".",e4:"."});
+  read("",{d1:".",e4:".",c3:"."});
+  read("Nxe4",{d1:"."});
+  read();
+  read("Rxe3");
+  verify();
+});
+
 test("A delayed lift by the surviving rook cannot erase a checked king's recapture",()=>{
   const {read,g,score}=trial("6k1/8/8/8/8/8/8/1K1R3R w - - 0 1");
   read("Rh8+");
