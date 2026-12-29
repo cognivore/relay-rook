@@ -347,7 +347,13 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           return other.plies.length+2===l.plies.length&&prev?.to===m.from&&
             prev.from===2*m.from-m.to&&!homePawn(prev.before.board,prev.from);
         });
-    }))return hold("moving","A pawn could be passing the final square of the previous turn.");
+    })){
+      // If a reply lands before the tag returns, the pawn may really
+      // have advanced a second time. Keep that turn through the lift.
+      if(next.length>limits.branches)return hold("limit","Too many advances fit the lift. Keep the original reports.");
+      set({possibleEnd:frozen(next)},false);
+      return hold("moving","A pawn could be passing the final square of the previous turn.");
+    }
     if(!reconnecting&&next.length&&!competing&&(!returnTo||!state.possibleEnd.length))return seen(next,at,"seen");
     const corrected:Line[]=[];
     for(const l of active){
@@ -680,7 +686,31 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         const capture=crossingCapture(end(l),frame,solver);
         return capture?[capture.san]:[];
       });
-      if(captures.length)return hold("moving","The piece is sliding towards a possible capture.",captures);
+      if(captures.length){
+        // When prior move counts differ, this same board can be a
+        // completed exchange by the opposite side. Save both readings.
+        if(limits.plies>=2&&active.some(l=>end(l).turn!==anchor.turn)){
+          const exact=inferred(active,frame,at);
+          if(!exact)return hold("limit","Too many possible replies during a crossing. Keep the original readings.");
+          if(exact.length)set({possibleEnd:exact},false);
+        }
+        // The target might instead be lying off the board while
+        // a different piece is answering the slider. Check its return.
+        if(previous&&previous!==frame){
+          const absent:Shadow[]=[];
+          for(const l of active){
+            const p=end(l),take=crossingCapture(p,frame,solver);
+            if(!take||previous[take.to]!==".")continue;
+            for(const m of landed(p,frame,solver)){
+              const path=extend(l,[m],at,"disturbed");
+              const held=lifted(m.after,frame,path.plies,at,take.to);
+              if(held)absent.push(held);
+            }
+          }
+          if(absent.length&&absent.length<=limits.branches)shadows=frozen([frozen(absent),...shadows].slice(0,6));
+        }
+        return hold("moving","The piece is sliding towards a possible capture.",captures);
+      }
       const transfer=sensors.lateTransfer(anchor,frame,evidence);
       if(transfer)return hold("moving","A late lift may have overlapped the next move. Waiting for the final landing.",[transfer.san]);
       const revised:Line[]=[];
@@ -719,7 +749,10 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
             return take.capture&&take.from===stop.to&&reply.to===take.to;
           });
           if(alternatives.length){
-            set({possibleEnd:frozen(alternatives),uncertainFrom:Math.min(state.uncertainFrom??Infinity,best.plies.length-1)},false);
+            const safe=Math.min(state.uncertainFrom??Infinity,best.plies.length-1);
+            const changed=seen(revised,at,"corrected");
+            if(changed.stage==="limit")return changed;
+            set({possibleEnd:frozen(alternatives),uncertainFrom:safe},false);
             return hold("moving","A slide and an immediate capture fit. Waiting for the next landing.");
           }
         }
@@ -727,6 +760,26 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         if(changed.stage==="limit")return changed;
         return hold("moving","Revised the landing while the next piece was already moving.");
       }
+    }
+    // A second capture can restore the original tag while a third,
+    // unrelated piece is still off the board. Require the attacker's
+    // arrival in the preceding report and the same missing tag on both.
+    if(vacant.length===3&&previous&&limits.plies>=2&&state.stage==="disturbed"&&vacant.every(i=>frame[i]===".")){
+      const trades:Line[]=[];
+      for(const l of active){
+        const p=end(l);
+        for(const first of landed(p,previous,solver)){
+          if(!first.capture||frame[first.to]!==p.board[first.to])continue;
+          for(const reply of landed(first.after,frame,solver)){
+            if(!reply.capture||reply.to!==first.to)continue;
+            const absent=differences(reply.after.board,frame);
+            if(absent.length!==1||previous[absent[0]!]!==".")continue;
+            if(trades.length>=limits.branches)return hold("limit","Too many captures fit the missing tag. Keep the original readings.");
+            trades.push(extend(extend(l,[first],priorAt,"disturbed"),[reply],at,"disturbed"));
+          }
+        }
+      }
+      if(sameBoard(trades))return visible(trades,"disturbed");
     }
     if(vacant.length===2&&vacant.every(i=>frame[i]===".")&&limits.plies>=2){
       const pairs=inferred(active,frame,at);
@@ -1519,6 +1572,8 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       const continuing=inPlay.filter(group=>group[0]!.to!==null&&group[0]!.landed&&consistent(group)).sort((a,b)=>span(b)-span(a))[0];
       const movingOn=continuing?.[0];
       if(continuing&&movingOn&&!resuming&&!literal()){
+        if(optional.some(l=>solver.direct(end(l),frame).length||solver.overlap(end(l),frame).length))
+          return ok(attempt(frame,at,previous,priorAt));
         // A lift at the handover does not favour a displaced piece over
         // an ordinary continuation that accounts for the same landing.
         const lifting=previous&&differences(moving.board,previous).every(i=>previous[i]===".");

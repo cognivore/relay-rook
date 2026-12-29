@@ -400,3 +400,60 @@ test("Repaired tags do not revive a disproved timing guess on the next bump",()=
   show(495,"",rook);show(20,"h6",rook);show(407,"Kh1",rook);
   show(118,"",{...rook,c4:"."});show(8,"",{c4:"."});show(20,"c3");verify();
 });
+
+test("A knight lifted after landing need not have fallen victim to a bishop passing the next diagonal",()=>{
+  const {show,verify}=game("7r/p7/4B1kn/8/2b5/6P1/6K1/8 b - - 2 36");
+  show(90,"Ng8");
+  show(12,"",{g8:"."});
+  for(const move of ["Bf7+","Kxf7","Kf2","Bb3"])show(120,move,{g8:"."});
+  show(120,"Ke3");
+  show(120,"Bd1");
+  verify();
+});
+
+test("A single pawn advance after a missed reply can look like the end of a longer slide",()=>{
+  const {g,read}=trial("5qr1/3k1pp1/8/P7/8/8/K7/8 w - - 2 33");
+  read("Kb1",{d7:"."});
+  read("Kd6");
+  read("a6",{},true);
+  assert.ok(read("Kc7").lines.length>1);
+  read("a7");
+  read("g5",{b1:"."});
+  assert.deepEqual(moves(read("Ka2")),g.history());
+});
+
+test("Capture and recapture on b4 restore an identical tag while the queen is held off d8",()=>{
+  const {show,verify}=game("1nQq2kb/7n/7p/p1p5/PP2p3/2P1P3/3B2KR/RN6 w - - 1 28");
+  show(80,"Rxh6");
+  show(90,"Bg7");
+  show(12,"",{d8:"."});
+  for(const move of ["Qd7","cxb4","cxb4"])show(80,move,{d8:"."});
+  const reply=show(90,"Nc6",{d8:"."});
+  assert.deepEqual(moves(reply),["Rxh6","Bg7","Qd7","cxb4","cxb4","Nc6"]);
+  for(const move of ["Qxg7+","Kxg7","Kg1","Kxh6"])show(110,move);
+  verify();
+});
+
+test("A rook crossing a possible capture in one history can be a finished exchange in the other",()=>{
+  const {g,read}=trial();
+  const pairs="f4 d6 e3 h5 f5 b5 Nh3 Be6 Qxh5 Nh6 Qxh6 Bc4 g3 Be2 Kxe2 Qd7 Qh5 Rxh5 Kd3 Rxh3".split(" ");
+  pairs.forEach((move,i)=>{
+    const v=read(move,{},i%2===0);
+    assert.deepEqual(moves(v).slice(0,v.confirmed),g.history().slice(0,v.confirmed));
+  });
+  assert.deepEqual(moves(read("Bxh3")),g.history());
+});
+
+test("A queen crossing b6 and c7 to take a rook on d8 doesn't buy a turn on d6",()=>{
+  const {show,verify}=game("6k1/1b3r2/p1r2Qp1/q3R2p/8/5P2/PpP3PP/1K1R4 w - - 0 23");
+  show(100,"",{d1:"."});
+  show(93,"",{d1:".",d6:"R"});
+  show(93,"Rd8",{a5:"."});
+  show(93,"",{a5:".",b6:"q",d8:"."});
+  show(279,"",{a5:".",c7:"q",d8:"."});
+  show(186,"Qxd8");
+  show(465,"Qxd8+",{e7:"Q"});
+  show(93);
+  show(390,"Kg7");
+  verify();
+});
