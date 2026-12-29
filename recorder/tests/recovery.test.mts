@@ -950,3 +950,53 @@ test("A late removal can still resolve a capture after two bishop overshoots",()
   show("Kh8");
   finish();
 });
+
+test("The kings cannot promote a missing bishop contact to a signed move",()=>{
+  const {play,sign}=interrupted("rn1qkb1r/1pp2ppb/p3pn1p/3p4/3P1BPP/2N1PP2/PPP5/R2QKBNR w KQkq - 1 8");
+  play("Bd3",{d3:".",e2:"B"});
+  sign("partial");
+});
+
+test("A bishop landing seen only through an overlapping exchange still resolves the recapture",()=>{
+  const {show,finish}=moving("rn1qkb1r/1pp2ppb/p3pn1p/3p4/3P1BPP/2N1PP2/PPP5/R2QKBNR w KQkq - 1 8");
+  show("",{f1:"."});
+  show("",{f1:".",e2:"B"});
+  show("Bd3",{e2:"B"});
+  show("",{d3:".",g6:"b"});
+  show("",{d3:".",h7:".",f5:"b",e4:"b"});
+  show("Bxd3",{e4:"b"});
+  show();
+  show("Qxd3",{d2:"Q"});
+  show("c5",{c6:"p"});
+  show();
+  show("Nge2");
+  finish();
+});
+
+test("A late pawn lift completes the exchange beyond the first clear bishop reading",()=>{
+  const {show,finish}=moving("r1br2k1/pp1n1ppp/n2N4/3pp1P1/3P3P/4PN2/PP1K1P2/2R2B1R w - - 3 18");
+  show("",{f1:".",e2:"B"});
+  show("",{f1:".",e2:"B",a6:".",d3:"B"});
+  show("",{f1:".",a6:".",d3:"B",b5:"B",c4:"B"});
+  show("Bxa6",{b5:"B"});
+  show("bxa6",{b7:"p"});
+  show();
+  show("Nxe5");
+  show("Nxe5");
+  show("dxe5");
+  finish();
+});
+
+test("A queen passing through the centre can be taken at the far end of her slide",()=>{
+  const {show,finish}=moving("1r4rk/pR4qp/2p5/2P2p2/4p2P/2Q1PpP1/P4P2/5B1K w - - 0 36");
+  show("",{c3:".",d4:"Q"});
+  show("",{c3:".",g7:".",f6:"Q",e5:"Q"});
+  show("Qxg7+",{f6:"Q"});
+  show("Rxg7",{g8:"r"});
+  show();
+  show("Rxb8+");
+  show("Rg8");
+  show("Rxg8+");
+  show("Kxg8");
+  finish();
+});

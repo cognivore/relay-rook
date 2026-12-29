@@ -1,4 +1,4 @@
-import {centre,qualifier,type Declaration} from "./result.mts";
+import {centre,central,qualifier,type Declaration} from "./result.mts";
 import {Chess} from "chess.js";
 import {initial,type Position} from "./board.mts";
 import type {Ply,View} from "./recorder.mts";
@@ -58,6 +58,12 @@ export function supported(view:View){
   const bound=Math.min(view.common-view.restore,view.reviewFrom??Infinity,view.uncertainFrom??Infinity,
     view.pendingCastle?view.confirmed:Infinity);
   const tail=view.lines[0]!.plies.at(-1);
+  // A result cannot confirm the provisional contact left behind by
+  // an unresolved slide. Kings on the centre squares may displace
+  // pieces, so only use a missing landing outside those four cells.
+  if(tail&&bound>view.confirmed&&bound===view.lines[0]!.plies.length&&view.board&&
+     tail.origin!=="selected"&&!central(tail.step.to)&&tail.step.after.board[tail.step.to]!.toLowerCase()!=="k"&&
+     view.board[tail.step.to]!==tail.step.after.board[tail.step.to])return view.confirmed;
   if(bound>0&&tail&&bound===view.lines[0]!.plies.length&&view.board&&centre(view.board)){
     const last=tail.step,man=last.before.board[last.from]!;
     if(man.toLowerCase()==="k"&&view.board[last.to]===man&&tail.origin!=="selected"&&!last.san.endsWith("#"))

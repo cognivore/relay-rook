@@ -182,6 +182,24 @@ export function deferred(history:readonly View[],frame:Placement,at:number,solve
   }
 }
 
+// The crossing was the last clean position. The sensor saw a
+// farther stop, but the complete board arrived only after a capture
+// on that square. The reply must account for every other change.
+function takenInTransit(prior:View,history:readonly View[],frame:Placement,solver:Engine,locked:number):RouteMatch|undefined{
+  const p=prior.lines[0]!.plies.at(-1),m=p?.step;
+  if(!m||prior.lines.length!==1||prior.common<=locked||m.capture||frame[m.to]!=="."||
+    !"rbq".includes(m.after.board[m.to]!.toLowerCase()))return;
+  const tag=m.after.board[m.to]!;
+  const diff=differences(m.before.board,frame);
+  if(diff.length!==3||frame[m.from]!==".")return;
+  const to=diff.find(n=>side(frame[n]!)===m.after.turn);
+  if(to===undefined||!sameRay(m,to)||Math.abs(to-m.from)<=Math.abs(m.to-m.from)||
+    !history.some(v=>v.at>=p.at&&v.board?.[to]===tag))return;
+  const first=solver.moves(m.before,m.from).find(step=>step.to===to);
+  const take=first&&solver.direct(first.after,frame).find(step=>step.capture&&step.to===to);
+  if(first&&take)return Object.freeze({prior,from:prior.common-1,routes:Object.freeze([Object.freeze([first,take])])});
+}
+
 // A gap ending in a capture can hide a quiet reply. The missing
 // piece may reappear on another square, or the capturing slider
 // may still be on the way to the actual exchange.
@@ -313,8 +331,13 @@ function chain(route:Route,reports:readonly Placement[],frame:Placement){
 // actually landed. Recheck the last exact board against the new one.
 // Require a witnessed route and retain any other legal ordering.
 export function joined(history:readonly View[],state:View,frame:Placement,solver:Engine,protectedCount:number,limits:SearchLimits):RouteMatch|undefined{
-  if(state.possibleEnd.length||state.stage==="ready"||state.pendingCastle||state.reviewFrom!==null)return;
+  if(state.stage==="ready"||state.pendingCastle||state.reviewFrom!==null)return;
   const previous=history.at(-1);
+  if(previous&&state.at-previous.at<1000){
+    const taken=takenInTransit(previous,history,frame,solver,protectedCount);
+    if(taken)return taken;
+  }
+  if(state.possibleEnd.length)return;
   if(previous&&state.at-previous.at<1000){
     const missed=missedLanding(previous,frame,solver,protectedCount);
     if(missed)return missed;
