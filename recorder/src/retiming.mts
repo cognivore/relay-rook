@@ -41,18 +41,18 @@ export function lagged(history:readonly View[],frame:Placement,at:number,solver:
     const delta=differences(previous,board);
     const opposite=delta.filter(n=>landing?previous[n]===tag&&board[n]===".":board[n]===tag);
     if(opposite.length!==1||delta.some(n=>landing?board[n]===tag:previous[n]===tag))continue;
-    if(i===history.length-1)return;
+    if(i===history.length-1)continue;
     let base=i-1;
     while(base>=0&&history[base]!.stage!=="ready")base--;
     const anchor=history[base];
     if(!anchor||anchor.lines.length>1||anchor.reviewFrom!==null||anchor.pendingCastle)return;
     if(settled||simultaneous){
-      if(anchor.board![k]!==from||landing&&end.stage!=="ready"&&!simultaneous)return;
+      if(anchor.board![k]!==from||landing&&end.stage!=="ready"&&end.stage!=="moving"&&!simultaneous)return;
       if(landing&&end.lines.some(l=>l.plies.slice(anchor.common).some(({origin,step:m})=>
         (origin==="seen"||origin==="corrected")&&m.capture&&m.before.board[m.to]===tag)))return;
       const j=opposite[0]!;
       if(!linked(anchor,landing?j:k,landing?k:j,landing,solver)){
-        if(simultaneous&&old[j]!=="."&&side(old[j]!)!==side(tag))continue;
+        if(!landing||simultaneous&&old[j]!=="."&&side(old[j]!)!==side(tag))continue;
         return;
       }
     }
@@ -61,7 +61,7 @@ export function lagged(history:readonly View[],frame:Placement,at:number,solver:
     if(landing?history.slice(i).some(v=>count(v.board!)>=initial):count(board)<=initial)continue;
     // The duplicate must persist until its source clears. A legal capture
     // during that interval can account for the surplus disappearing sooner.
-    const taken=!landing&&history.slice(i).some(v=>count(v.board!)<=initial)?tag:null;
+    const taken=!landing&&count(old)<=initial?tag:null;
     const snapshots=history.slice(base+1).map(({board:raw,at},j)=>{
       if(j+base+1<i)return Object.freeze({board:raw!,at});
       const candidate=cells(raw!.slice(0,k)+to+raw!.slice(k+1));

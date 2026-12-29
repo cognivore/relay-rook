@@ -1,5 +1,5 @@
 import {differences,side,type Placement,type Position,type Step} from "./board.mts";
-import {crossingCapture} from "./drag.mts";
+import {crossingCapture,sameRay} from "./drag.mts";
 import type {Ply} from "./recorder.mts";
 import type {Engine,Route} from "./search.mts";
 
@@ -10,6 +10,40 @@ type Alternative=Readonly<{from:number;steps:Route}>;
 // the onset of each uninterrupted vacancy, never across a connection cut.
 export function registration(solver:Engine){
   const vacantSince=Array<number>(64).fill(Infinity);
+  // The apparent endpoint of a slide can be the contact that froze.
+  // Seeing the same piece further along its path, then seeing it lifted,
+  // is also consistent with the other player capturing it there.
+  type Contact=Readonly<{index:number;move:Step;at:number}>;
+  let contact:Contact|undefined;
+  function watch(plies:readonly Ply[],previous:Placement|null,frame:Placement,at:number){
+    if(!previous){contact=undefined;return}
+    const last=plies.at(-1);
+    if(!last||previous===frame||at-last.at>=1000||contact?.move===last.step)return;
+    const m=last.step,tag=previous[m.to]!;
+    if(m.after.board!==previous||m.capture||!"rbqp".includes(tag.toLowerCase())||frame[m.to]!==tag)return;
+    const delta=differences(previous,frame);
+    if(delta.some(i=>frame[i]===tag&&previous[i]==="."&&sameRay(m,i)&&
+        solver.moves(m.before,m.from).some(s=>s.to===i&&!s.capture)))
+      contact=Object.freeze({move:m,index:plies.length-1,at});
+  }
+  function unsettled(plies:readonly Ply[],at:number){
+    let safe=Infinity;
+    if(contact&&at-contact.at<1000){
+      const m=plies[contact.index]?.step;
+      if(m&&m.uci===contact.move.uci&&m.before.fen===contact.move.before.fen)safe=contact.index;
+    }
+    // A missing piece followed by an apparent capture can instead be
+    // a still-unreported landing and a quiet reply on that square.
+    // One more reply may still precede the missing tag. A further
+    // turn or a second of settling lets the normal checks take over.
+    for(let i=plies.length-2;i>=Math.max(0,plies.length-3);i--){
+      const a=plies[i]!,b=plies[i+1]!;
+      if(at-b.at>=1000)break;
+      if(a.origin==="gap"&&a.at===b.at&&!a.step.capture&&b.step.capture&&a.step.to===b.step.to)
+        safe=Math.min(safe,i);
+    }
+    return safe;
+  }
   function observe(previous:Placement|null,frame:Placement,at:number){
     if(!previous)vacantSince.fill(Infinity);
     else if(previous!==frame)for(const i of differences(previous,frame))
@@ -87,5 +121,5 @@ export function registration(solver:Engine){
       }
     }
   }
-  return Object.freeze({observe,orders,lateTransfer});
+  return Object.freeze({observe,orders,lateTransfer,watch,unsettled});
 }

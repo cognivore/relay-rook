@@ -601,3 +601,178 @@ test("A knight lifted before a break can be taken after a missed reply while a d
   assert.equal(v.common,2);
   assert.deepEqual(score(),g.history().slice(0,v.confirmed));
 });
+
+test("A knight clears while the capturing pawn arrives before its own square clears",()=>{
+  const {show,verify}=game("r2qkbnr/pp3ppp/2p1b3/2n1p3/3pP3/1B1P2N1/PPP2PPP/R1BQK1NR b KQkq - 0 8");
+  show(282,"",{b3:"."});
+  show(94,"Nxb3",{b3:"."});
+  show(188,"axb3",{a2:"P"});
+  show(94);
+  show(188,"Qc7");
+  verify();
+});
+
+test("A double push reported alongside its crossing remains possible after the en passant lift",()=>{
+  const {show}=game("8/2r1bp2/b3p1k1/1p1pP1p1/p1rP2P1/P2N1K2/1P1B1P2/R1R5 b - - 2 35");
+  show(220,"",{f7:".",f6:"p"});
+  show(264,"f5",{f6:"p"});
+  show(66,"",{f5:"."});
+  show(66,"",{f5:".",e5:"."});
+  show(66,"exf6");
+  const v=show(264,"Bxf6");
+  assert.deepEqual(v.lines.map(l=>l.plies[0]!.step.san),["f5","f6"]);
+  assert.equal(v.confirmed,0);
+});
+
+test("A queen dragged beyond its victim before the origin clears cannot change an earlier move",()=>{
+  const {show,verify}=game("r3r1k1/ppp2ppp/3b1q2/n4b2/2BP1n2/1Q2BN2/PP1N1PPP/R2R2K1 w - - 9 16");
+  show(320,"Qc3");
+  show(306,"",{c4:"."});
+  show(52,"",{c4:".",a5:"."});
+  show(36,"Nxc4");
+  show(483,"",{c5:"Q"});
+  show(12,"",{c3:".",c5:"Q"});
+  show(39,"Qxc4",{c5:"Q"});
+  show(46);
+  verify();
+});
+
+test("A rook approaching a bishop's overshoot does not undo its return",()=>{
+  const {show,verify}=game("8/2p5/2p5/3p1kp1/8/B1r2PK1/P3R3/1b6 w - - 0 48");
+  show(264,"Bb4");
+  show(40,"",{c5:"B"});
+  show(65);
+  show(334,"",{c4:"r"});
+  show(26,"Rc4");
+  show(388,"",{b4:"."});
+  show(18,"Be7");
+  verify();
+});
+
+test("A checked king's diagonal can be blocked by the same bishop on its way back",()=>{
+  const {show,verify}=game("1R3bk1/q2r3p/6p1/3bB3/4p3/P6P/1Q2BPP1/6K1 b - - 2 37");
+  show(375,"",{d5:".",c6:"b"});
+  show(225,"Bb7",{c6:"b"});
+  show(75);
+  show(75,"",{d3:"B"});
+  show(75,"Bc4+",{c6:"b"});
+  show(75,"",{b7:".",c6:"b"});
+  show(75,"Bd5",{c6:"b"});
+  show(75);
+  show(300,"Qb4");
+  verify();
+});
+
+test("A knight can pass through another earlier legal landing as the opposing queen clears",()=>{
+  const {show,verify}=game("2R5/1p1rqppk/n3p1b1/P3P2p/1p1N3P/4QBP1/1P3P2/6K1 w - - 1 29");
+  show(300,"Nb5");
+  show(300,"Rd3");
+  show(300,"Qf4");
+  show(390,"",{d7:"q"});
+  show(468,"",{b5:".",c6:"N",d7:"q"});
+  show(81,"Qd7",{b5:".",c6:"N"});
+  show(153,"Nd6",{c6:"N"});
+  show(78);
+  show(310,"Rxd6");
+  verify();
+});
+
+test("A new queen move when two replies arrive together can resemble a correction eight plies back",()=>{
+  const {show,verify}=game("4r1k1/5nb1/p2p2p1/1p1P3p/1Pp1P1bP/2P1Q1N1/P1B3P1/6K1 w - - 0 41");
+  for(const m of ["Qd2","Rf8","Ne2","Ne5","Nd4","Kh7"])show(310,m);
+  show(110,"",{d1:"B"});
+  show(165,"Bd1",{h6:"b"});
+  show(55,"Bh6",{e1:"Q"});
+  show(110,"Qe1");
+  show(220,"Nd3");
+  show(260,"Qg3");
+  verify();
+});
+
+test("A rook captured after stopping short of a frozen square can still be recaptured",()=>{
+  const {show,verify}=game("r5k1/1Rp3pp/p1b2pn1/b7/2P5/3rN1B1/P4PPP/R5K1 w - - 2 27");
+  show(350,"",{b7:".",b4:"R"});
+  show(196,"Rb3",{b4:"R"});
+  show(276,"",{b3:".",b4:"R"});
+  show(78,"",{b3:".",b4:"R",d3:".",c3:"r"});
+  show(44,"",{b3:".",d3:".",c3:"r"});
+  show(21,"Rxb3");
+  show(299,"",{b3:"."});
+  show(46,"axb3");
+  verify();
+});
+
+test("A second knight's move can finish while the first knight's starting square is frozen",()=>{
+  const {show,verify}=game("rn1q1rk1/pp2ppbp/2pp1np1/5b2/3P4/1P3NP1/PBP1PPBP/RN1Q1RK1 w - - 2 8");
+  show(484,"Nbd2",{b1:"N"});
+  show(344,"Na6",{b1:"N"});
+  show(128,"",{f3:".",b1:"N"});
+  show(24,"Nh4",{b1:"N"});
+  show(10);
+  show(243,"Bd7");
+  verify();
+});
+
+test("A late e3 pawn can disprove a knight capture on e4 during another lift",()=>{
+  const {show,verify}=game("2r2rk1/pb1nq1pp/1ppbpn2/3p1p2/2PP4/1P1N2P1/PB1NPPBP/2RQ1RK1 w - - 6 13");
+  show(325,"e3",{e3:"."});
+  show(212,"Ne4",{e3:"."});
+  show(264,"",{e3:".",d2:"."});
+  show(59,"",{d2:"."});
+  show(13,"Nf3");
+  verify();
+});
+
+test("A knight can drag straight through the next turn after a hidden pawn exchange",()=>{
+  const {show,verify}=game("2r1k2r/1b2ppb1/p2p1np1/1p2P2p/2qN1P1P/P1N1B3/1PPQ2P1/1K1RR3 b k - 0 17");
+  show(318,"dxe5",{d6:"p"});
+  show(106,"fxe5",{f4:"P"});
+  show(106);
+  show(212,"",{d6:"P",e5:"."});
+  show(106,"",{d6:"P"});
+  show(106);
+  show(318,"",{e4:"n",f5:"n"});
+  show(106,"Ne4");
+  show(106,"Nxe4",{d3:"N"});
+  show(106);
+  show(318,"",{c6:"b",d5:"b",e4:"b"});
+  show(106,"Bxe4");
+  verify();
+});
+
+test("A slow capture after a brief pawn crossing need not settle a missed double push",()=>{
+  const {show}=game("2rq2k1/1b1nrp1p/p1n1p1p1/1p1pP3/3P4/PP4NP/3Q1PPN/1R2RBK1 b - - 3 29");
+  show(323,"",{f7:".",f6:"p"});
+  show(304,"f5",{f5:"."});
+  const v=show(459,"exf6");
+  assert.deepEqual(v.lines.map(l=>l.plies[0]!.step.san),["f6","f5"]);
+  assert.equal(v.confirmed,0);
+});
+
+test("A queen arriving late after a rook has crossed cannot be confirmed captured",()=>{
+  const {show,verify}=game("r1b2rk1/pp2bppp/2n1p3/q1p5/5B2/1PP2NP1/P3PPBP/R2Q1RK1 w - - 3 11");
+  show(296,"Qc2",{c2:"."});
+  show(193,"Bd7",{c2:"."});
+  show(320,"",{c2:".",f1:".",e1:"R"});
+  show(38,"Rfd1",{c2:"."});
+  show(71);
+  verify();
+});
+
+test("The overshoot tag remains present through a rook capture, then clears before the recapture",()=>{
+  const {show,verify}=game("r3k3/1p1q1pb1/p3p1p1/3rP3/4QB2/8/PPR2P1P/5RK1 b q - 3 23");
+  show(272,"",{a8:".",b8:"r"});
+  show(44,"Rc8");
+  show(44,"",{c8:".",d8:"r"});
+  show(44,"",{d8:"r"});
+  show(125,"",{c8:".",d8:"r"});
+  for(const sq of ["c3","c4","c5","c6","c7"]){
+    show(41,"",{c2:".",[sq]:"R",c8:".",d8:"r"});
+  }
+  show(41,"Rxc8+",{d8:"r"});
+  const lift=show(193);
+  assert.deepEqual(lift.possibleEnd[0]?.plies.map(p=>p.step.san),["Rc8","Rxc8+"]);
+  show(251,"",{c8:"."});
+  show(59,"Qxc8");
+  verify();
+});

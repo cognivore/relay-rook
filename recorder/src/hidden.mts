@@ -28,7 +28,8 @@ export function pastVictim(pos:Position,frame:Placement,previous:Placement,solve
   if(changed.length!==2)return;
   const from=changed.find(i=>frame[i]==="."&&side(pos.board[i]!)===pos.turn);
   const to=changed.find(i=>pos.board[i]===".");
-  if(from===undefined||to===undefined||previous[from]!=="."||frame[to]!==pos.board[from]||
+  if(from===undefined||to===undefined||frame[to]!==pos.board[from]||
+    previous[from]!=="."&&(previous[to]!==frame[to]||previous[from]!==pos.board[from])||
     !"rbq".includes(frame[to]!.toLowerCase()))return;
   const dx=to%8-from%8,dy=(to>>3)-(from>>3);
   if(dx&&dy&&Math.abs(dx)!==Math.abs(dy))return;

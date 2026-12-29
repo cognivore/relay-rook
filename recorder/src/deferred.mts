@@ -3,7 +3,7 @@ import {sameRay} from "./drag.mts";
 import type {Engine,Route} from "./search.mts";
 import type {View} from "./recorder.mts";
 
-export type RouteMatch=Readonly<{prior:View;from:number;routes:readonly Route[];follow?:boolean}>;
+export type RouteMatch=Readonly<{prior:View;from:number;routes:readonly Route[];follow?:boolean;lifted?:boolean}>;
 
 function moved(m:Step,points:readonly View[]){
   return points.some(v=>v.board![m.from]==="."&&v.board![m.to]===m.after.board[m.to]);
@@ -21,11 +21,11 @@ function recaptured(first:Step,via:number,frame:Placement,points:readonly View[]
     // lands there. An ordinary reply followed by a lift of the
     // slider does not prove that it was captured on the overshoot.
     const prior=points.at(-1)!;
-    if(prior.stage==="ready"&&prior.lines.some(l=>{
+    const lifted=prior.stage==="ready"&&prior.lines.some(l=>{
       const last=l.plies.at(-1)?.step,stop=l.plies.at(-2)?.step;
       return stop?.from===first.from&&stop.to===via&&last?.from===reply.from&&last.to===reply.to&&!last.capture;
-    }))return;
-    return Object.freeze([first,reply]);
+    });
+    return Object.freeze({route:Object.freeze([first,reply]),lifted});
   }
 }
 
@@ -159,7 +159,7 @@ export function deferred(history:readonly View[],frame:Placement,at:number,solve
       for(const from of differences(p,frame).filter(n=>p[n]===old[k]&&frame[n]===".")){
         for(const step of solver.moves(pos,from)){
           const exchange=recaptured(step,k,frame,history.slice(i+1),solver);
-          if(exchange)return Object.freeze({prior,from:prior.common,routes:Object.freeze([exchange])});
+          if(exchange)return Object.freeze({prior,from:prior.common,routes:Object.freeze([exchange.route]),lifted:exchange.lifted});
         }
       }
     }else if(ply&&prior.common>protectedCount&&side(frame[k]!)===ply.step.before.turn&&

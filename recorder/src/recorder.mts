@@ -147,7 +147,8 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     // The first observed landing after a gap can be an adjacent square
     // reached by the same piece. Let the regular correction logic watch
     // for a repair before promoting live moves. A heartbeat is not play.
-    let safe=contested(shadows,next.lines[0]!.plies,next.at);
+    let safe=Math.min(contested(shadows,next.lines[0]!.plies,next.at),
+      Math.max(protectedCount,sensors.unsettled(next.lines[0]!.plies,next.at)));
     if(recovery)safe=Math.min(safe,commonPrefix([next.lines[0]!,...recovery.lines]));
     if(landing){
       const moves=next.lines[0]!;
@@ -325,16 +326,22 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         // double push. Duplicates must not restart the vacancy clock.
         const vanished=prior&&previous&&changedAt>=prior.at&&changedAt-prior.at<at-changedAt&&
           previous[prior.step.to]==="."&&differences(prior.step.after.board,previous).length===1;
-        if(prior&&(prior.at===priorAt||vanished)&&prior.origin!=="corrected"&&
-            l.plies.length>Math.max(protectedCount,state.confirmed)&&at-prior.at<750&&
-            take.capture&&take.to===prior.step.to&&Math.abs(prior.step.to-prior.step.from)===8&&
-            homePawn(prior.step.before.board,prior.step.from)){
+        if(prior&&l.plies.length>protectedCount&&take.capture&&take.to===prior.step.to&&
+            Math.abs(prior.step.to-prior.step.from)===8&&homePawn(prior.step.before.board,prior.step.from)){
+          // Seeing the long landing before both sensors clear is stronger
+          // evidence for en passant. A real short move plus a nudge still fits.
+          const beyond=2*prior.step.to-prior.step.from;
+          const crossed=prior.step.before.board[beyond]==="."&&
+            evidence.some(b=>b[beyond]===prior.step.after.board[prior.step.to]);
+          const brief=(prior.at===priorAt&&at-prior.at<750||vanished&&changedAt-prior.at<750)&&prior.origin!=="corrected"&&
+            l.plies.length>state.confirmed;
           const push=solver.moves(prior.step.before,prior.step.from).find(doubleAdvance);
           const ep=push&&solver.direct(push.after,frame).find(m=>m.uci===take.uci);
-          if(push&&ep){
+          if((crossed||brief)&&push&&ep){
             if(limits.branches<2)return hold("limit","A pawn capture and en passant both fit. Keep the earlier score.");
             const revised=extend(line(l.plies.slice(0,-1),l.penalty),[push],prior.at,"corrected");
-            return seen(frozen([next[0]!,extend(revised,[ep],at,"seen")]),at,"corrected");
+            const enPassant=extend(revised,[ep],at,"seen");
+            return seen(frozen(crossed?[enPassant,next[0]!]:[next[0]!,enPassant]),at,"corrected");
           }
         }
       }
@@ -491,6 +498,14 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         return take.capture&&previous[take.to]==="."&&active.some(a=>a.plies.at(-1)?.step.from===take.from);
       }))return seen(corrected,at,"corrected");
       const extra=differences(shared,frame);
+      // A knight can register both its corner and its destination
+      // before its starting square clears during the exchange.
+      const a=extra[0]!,b=extra[1]!;
+      const knight=extra.length===2&&shared[a]==="."&&shared[b]==="."&&frame[a]===frame[b]&&
+        frame[a]!.toLowerCase()==="n"&&Math.max(Math.abs(a%8-b%8),Math.abs((a>>3)-(b>>3)))===1&&
+        state.possibleEnd.some(l=>end(l).turn===side(frame[a]!));
+      if(knight||trail(shared,frame,extra))
+        return hold("moving","Multiple sensors report the same piece after a possible exchange.");
       // The capturing piece may pass its destination and come back before
       // the next capture starts. Keep the existing line through both slides.
       if(state.possibleEnd.some(l=>{
@@ -857,13 +872,14 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       // clears its origin. Only join the two moves if we actually saw the
       // captured attacker there and both captures reach this exact board.
       if(delta.length===3&&limits.plies>=2&&delta.some(i=>frame[i]!=="."&&anchor.board[i]!=="."
-          &&side(frame[i]!)===side(anchor.board[i]!)&&evidence.some(b=>side(b[i]!)===anchor.turn))){
+          &&side(frame[i]!)===side(anchor.board[i]!)&&evidence.some(b=>b[i]==="."||side(b[i]!)===anchor.turn))){
         const pairs=inferred(active,frame,at);
         if(!pairs)return hold("limit","Too many ways to reconstruct a delayed capture. Keep the original readings.");
         if(pairs.some(l=>{
           const first=l.plies.at(-2)!.step,reply=l.plies.at(-1)!.step;
           return first.capture&&reply.capture&&first.to===reply.to&&previous[reply.from]!=="."
-            &&evidence.some(b=>b[first.to]===first.after.board[first.to]);
+            &&evidence.some(b=>b[first.to]===first.after.board[first.to]||
+              b[first.to]==="."&&b[first.from]==="."&&b[reply.from]===anchor.board[reply.from]);
         }))return seen(pairs,at,"gap");
       }
       return hold("disturbed","Waiting for the landing while a piece is still displaced.");
@@ -1065,7 +1081,14 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
             const watched=landing&&fix.index>=landing.prefix.plies.length&&fix.index<landing.through;
             if(!reconnecting&&!watched&&fix.index<state.confirmed&&fix.extra.length===2&&
               !fix.extra[0]!.capture&&fix.extra[1]!.capture&&fix.extra[0]!.to===fix.extra[1]!.to)continue;
-            if(found.length&&(fix.distance>1||!watched&&(fix.index!==l.plies.length-1||
+            const old=l.plies[fix.index]!.step,newSquare=fix.after[0]!.to;
+            const delayed=found.length&&fix.extra.length===1&&found.every(q=>{
+              const move=q.plies.at(-1)!.step,reply=q.plies.at(-2)!.step;
+              return move.from===old.to&&move.to===newSquare&&reply.uci===fix.extra[0]!.uci&&
+                evidence.some(b=>b[old.to]==="."&&b[newSquare]===move.after.board[newSquare]&&
+                  reply.changed.every(k=>b[k]===reply.before.board[k]));
+            });
+            if(found.length&&(fix.distance>1||!watched&&!delayed&&(fix.index!==l.plies.length-1||
               !["seen","corrected","gap"].includes(l.plies.at(-1)!.origin))||fix.extra.length!==1))continue;
             if(fix.extra.length>shortest)continue;
             if(fix.extra.length<shortest){revisions.length=0;shortest=fix.extra.length}
@@ -1090,6 +1113,42 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
             // Keep the literal continuation first when it needs fewer changes
             // to previous reports. Both histories remain open to later replies.
             return seen([...found,...revisions].sort((a,b)=>a.penalty-b.penalty),at,"corrected");
+          }
+          // A piece can move again as soon as the other player's
+          // landing clears. Retain that ordinary continuation beside
+          // a correction which would change its original arrival.
+          if(!reconnecting&&shortest>0&&shortest<limits.plies&&active.length===1){
+            const forward:Line[]=[],crossing:Line[]=[];
+            for(const r of revisions){
+              const index=r.plies.findIndex((p,i)=>p.step.uci!==best.plies[i]?.step.uci);
+              const old=best.plies[index]?.step;
+              if(!old||!previous||previous[old.to]!==old.after.board[old.to]&&previous[old.to]!==".")continue;
+              const moves:Step[]=[];
+              let position=anchor;
+              for(const p of r.plies.slice(-shortest)){
+                if(--remaining<0)return hold("limit","The intervening replies exceed the search budget. Keep the original reports.");
+                const m=solver.moves(position,p.step.from).find(m=>m.uci===p.step.uci);
+                if(!m)break;
+                position=m.after;moves.push(m);
+              }
+              if(moves.length!==shortest)continue;
+              const last=solver.direct(position,frame).find(m=>m.from===old.to);
+              if(!last){
+                if(passing(position,frame,solver,previous).some(m=>m.from===old.to))
+                  crossing.push(extend(best,moves,at,"overlap"));
+                continue;
+              }
+              const candidate=extend(best,[...moves,last],at,"gap");
+              if(forward.some(l=>commonPrefix([l,candidate])===candidate.plies.length))continue;
+              if(revisions.length+forward.length>=limits.branches)return hold("limit","Too many replies fit the correction. Keep the original reports.");
+              forward.push(candidate);
+            }
+            if(!forward.length&&crossing.length&&sameBoard(crossing)&&crossing.length+revisions.length<=limits.branches){
+              const v=visible(crossing,"overlap");
+              if(v.stage==="limit")return v;
+              return set({possibleEnd:frozen(revisions)},false);
+            }
+            if(forward.length)return seen([...forward,...revisions],at,"corrected");
           }
           const updated=seen(revisions,at,"corrected");
           if(updated.stage==="limit")return updated;
@@ -1415,6 +1474,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       return invalid("Use a monotonic session clock between 0 and 86,400,000 ms. The previous score is unchanged.");
     const previous=state.board,priorAt=state.at,changed=frame!==previous;
     sensors.observe(previous,frame,at);
+    sensors.watch(state.lines[0]!.plies,previous,frame,at);
     if(changed){
       // A board sending regular heartbeats can sample a crossing twice.
       // Decide from the stream before arrival, not the duplicate itself.
@@ -1677,6 +1737,10 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         }))return result;
         const prefix=line(prior.lines[0]!.plies.slice(0,from),prior.lines[0]!.penalty);
         const options=routes.map(route=>extend(prefix,route,at,"gap"));
+        if(crossed.lifted&&state.stage==="moving"&&!state.possibleEnd.length){
+          return ok(set({possibleEnd:frozen(options),uncertainFrom:Math.min(from,state.uncertainFrom??Infinity),
+            note:"The reported lift could also be an exchange. Waiting for the next landing."}));
+        }
         const fresh=options.filter(a=>!state.lines.some(b=>commonPrefix([a,b])===a.plies.length&&a.plies.length===b.plies.length));
         // The piece may really have moved again after a reply. An
         // observed first stop and a fresh lift support that turn order.
@@ -1736,6 +1800,12 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       return result;
     }
     if(invisibleReturn(alternate,guess.anchor.common))return result;
+    // A later lift and a frozen crossing can produce the same moving
+    // position. Replay both until the next actual landing distinguishes them.
+    if(crossing&&before.stage==="ready"&&state.stage==="moving"&&solver.partial(current(state),frame).length){
+      delayed=guess;
+      return result;
+    }
     if(guess.taken&&(!crossing||crossing.before.board[crossing.to]!==guess.taken)&&alternate.lines.some(l=>!l.plies.slice(Math.max(0,guess.anchor.common-1))
       .some(({step:m})=>m.capture&&m.before.board[m.to]===guess.taken)))return result;
     const other=alternate.lines;
@@ -1745,11 +1815,11 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     if(state.stage==="moving"&&alternate.stage==="ready"&&
       state.lines.length===1&&alternate.lines.length===1&&
       other[0]!.plies.length>=state.lines[0]!.plies.length&&
-      (guess.taken||other[0]!.plies.at(-1)?.step.capture)&&
+      (guess.taken||resumed!==guess&&other[0]!.plies.at(-1)?.step.capture)&&
       (solver.partial(current(state),frame).length||crossingCapture(current(state),frame,solver))){
       return result;
     }
-    if(resumed===guess&&state.stage==="ready"&&other[0]!.plies.length>state.lines[0]!.plies.length)return result;
+    if(resumed===guess&&state.stage==="ready"&&other[0]!.plies.length>=state.lines[0]!.plies.length)return result;
     if(crossing&&state.stage==="ready"&&state.lines.some(l=>l.plies.length<=other[0]!.plies.length+1))return result;
     const fresh=other.filter(a=>!state.lines.some(b=>a.plies.length===b.plies.length&&commonPrefix([a,b])===a.plies.length));
     if(!fresh.length)return result;
