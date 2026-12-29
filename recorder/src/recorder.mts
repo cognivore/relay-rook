@@ -663,8 +663,22 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     // where the king really landed and can resolve an earlier exchange.
     const kingCleared=previous!==null&&["K","k"].some(k=>previous.indexOf(k)!==previous.lastIndexOf(k)&&
       frame.includes(k)&&frame.indexOf(k)===frame.lastIndexOf(k));
-    if(previous&&state.stage==="disturbed"&&!kingCleared&&differences(previous,frame).every(i=>frame[i]==="."))
+    if(previous&&state.stage==="disturbed"&&!kingCleared&&differences(previous,frame).every(i=>frame[i]===".")){
+      // The recapturing piece can register at its destination before it
+      // clears its origin. Only join the two moves if we actually saw the
+      // captured attacker there and both captures reach this exact board.
+      if(delta.length===3&&limits.plies>=2&&delta.some(i=>frame[i]!=="."&&anchor.board[i]!=="."
+          &&side(frame[i]!)===side(anchor.board[i]!)&&evidence.some(b=>side(b[i]!)===anchor.turn))){
+        const pairs=inferred(active,frame,at);
+        if(!pairs)return hold("limit","Too many ways to reconstruct a delayed capture. Keep the original readings.");
+        if(pairs.some(l=>{
+          const first=l.plies.at(-2)!.step,reply=l.plies.at(-1)!.step;
+          return first.capture&&reply.capture&&first.to===reply.to&&previous[reply.from]!=="."
+            &&evidence.some(b=>b[first.to]===first.after.board[first.to]);
+        }))return seen(pairs,at,"gap");
+      }
       return hold("disturbed","Waiting for the landing while a piece is still displaced.");
+    }
     // The first packet after a break can also complete a move already in
     // flight. Let the gap search keep that landing alongside delayed tags.
     if(!reconnecting&&!homeRestored&&lostMaterial(frame,anchor.board))

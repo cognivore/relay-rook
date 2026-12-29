@@ -178,3 +178,17 @@ test("GM3 sweeps retain competing orders, castle through a reply lift and recove
     assert.equal(take(replay(take(parseTrace(game.trace)))).pgn(),game.confirmedPgn);
   }
 });
+
+test("A recapture registers before its origin clears and a queen is already sliding",()=>{
+  const {read,g,score,verify}=trial("r3kn2/2pq3r/p2p1Bp1/1p1Pn2p/7P/P2B4/1PP1Q1P1/1K3R1R w q - 1 26");
+  read("",{e5:"."});
+  read("",{e5:"B"});
+  read("",{e5:".",f6:"."});
+  read("Bxe5",{e5:"p"});
+  const settled=read("dxe5");
+  assert.equal(settled.stage,"ready");
+  assert.equal(settled.confirmed,0);
+  assert.deepEqual(score("live"),g.history());
+  read("",{e2:".",e3:"Q",e4:"Q",e5:"."});
+  read("Qxe5+");read("Qe7");verify();
+});
