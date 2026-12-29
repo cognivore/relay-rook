@@ -1,8 +1,11 @@
 import {cells,differences,side,squares,type Placement,type Position,type Step} from "./board.mts";
 import {centre} from "./result.mts";
 import {crossingCapture,sameRay} from "./drag.mts";
+import {deferred,duplicateTurn,withReply,type RouteMatch} from "./deferred.mts";
 import type {Engine,Route} from "./search.mts";
 import type {View} from "./recorder.mts";
+
+const adjacent=(i:number,j:number)=>Math.max(Math.abs(i%8-j%8),Math.abs((i>>3)-(j>>3)))===1;
 
 // A speculative correction can invent an exchange on every square
 // traversed by a slider. Keep observing until the reply lands.
@@ -93,7 +96,7 @@ export function recapture(m:Step,frame:Placement,previous:Placement,seen:readonl
   if(origins.length!==1)return;
   const choices:Route[]=[];
   for(const attack of solver.moves(m.before,m.from)){
-    if(!attack.capture||frame[attack.to]===previous[attack.to]||side(frame[attack.to]!)!==m.after.turn)continue;
+    if(!attack.capture||changed.length!==2&&frame[attack.to]===previous[attack.to]||side(frame[attack.to]!)!==m.after.turn)continue;
     const x=attack.to%8-m.from%8,y=(attack.to>>3)-(m.from>>3);
     if(dx*y!==dy*x||dx*x+dy*y<=dx*dx+dy*dy)continue;
     for(const answer of solver.moves(attack.after,origins[0]!)){
@@ -128,35 +131,45 @@ export function hidden(history:readonly View[],frame:Placement,at:number,solver:
     (last[n]!==frame[k]||frame[n]!==".")))return;
   for(let i=history.length-2;i>=0;i--){
     const prior=history[i]!,next=history[i+1]!,p=prior.board,b=next.board;
-    if(!p||!b||at-next.at>1000)return;
+    if(!p||!b||at-next.at>1200)return;
     if(prior.stage!=="ready"||prior.lines.length!==1||prior.common<=protectedCount||prior.pendingCastle||prior.reviewFrom!==null)continue;
     const source=prior.lines[0]!,ply=source.plies.at(-1)!,m=ply.step;
-    if(m.capture||m.after.board!==p||side(frame[k]!)!==m.after.turn||!"rbq".includes(p[m.to]!.toLowerCase()))continue;
+    if(m.capture||m.after.board!==p||side(frame[k]!)!==m.after.turn||!"rbqp".includes(p[m.to]!.toLowerCase()))continue;
     const delta=differences(p,b);
     if(delta.length!==1)continue;
     const j=delta[0]!,lost=j===m.to&&b[j]===".";
     const via=updates.find(n=>n!==k);
+    const duplicate=history.slice(0,i).some(v=>v.board![k]===p[m.to]&&v.board![m.to]===p[m.to]);
+    // Either slider can overshoot by one cell. Require the motion
+    // across the target, followed by a witnessed return along the ray.
+    const inbound=via!==undefined&&adjacent(via,k)&&
+      (j===via&&history.slice(i+1).some(v=>v.board![k]===frame[k])||
+       j!==via&&Math.abs(k-m.from)<Math.abs(m.to-m.from)&&adjacent(j,k));
+    if(p[m.to]!.toLowerCase()==="p"&&!inbound)continue;
     if(via!==undefined){
-      if(!lost||p[via]!=="."&&via!==j)continue;
+      if(!lost||p[via]!=="."&&via!==j&&!duplicate)continue;
       // A moving reply may cross the same ray. Only treat an empty
       // target as hidden when the first piece crossed it unseen.
       if(p[k]==="."&&(Math.abs(k-m.from)>=Math.abs(m.to-m.from)||
-        history.slice(0,i).some(v=>v.common===prior.common&&v.board![k]===p[m.to])))continue;
+        history.slice(0,i).some(v=>v.common===prior.common&&v.board![k]===p[m.to]))&&
+        !duplicate&&!inbound)continue;
     }
     if(!lost&&(m.to!==k||p[j]!=="."||b[j]!==p[k]||p[k]!==last[k]))continue;
-    if(lost&&history.slice(i+1).some(v=>p[k]==="."&&v.board![j]!=="."||v.board![k]!==p[k]&&v.board![k]!=="."||
-      differences(p,v.board!).some(n=>v.board![n]===p[m.to])))continue;
+    if(lost&&history.slice(i+1).some(v=>{
+      const raw=v.board!;
+      if(p[k]==="."&&!duplicate&&raw[j]!=="."&&(!inbound||raw[j]!==frame[k]))return true;
+      if(raw[k]!==p[k]&&raw[k]!=="."&&(!inbound||raw[k]!==frame[k]))return true;
+      return differences(p,raw).some(n=>raw[n]===p[m.to])&&pastVictim(m.before,raw,b,solver)?.to!==k;
+    }))continue;
     for(const alt of solver.moves(m.before,m.from)){
       if(alt.to===m.to||(lost?alt.to!==k:alt.capture||frame[alt.to]!==p[k]))continue;
       if(!sameRay(m,alt.to))continue;
       const reply=solver.direct(alt.after,frame).find(r=>r.to===k&&r.capture===lost)??
         (alt.capture&&p[k]===last[k]?solver.overlap(alt.after,frame).find(r=>r.to===k&&r.capture):undefined);
-      if(reply)return Object.freeze({source,alt,reply});
+      if(reply&&(!inbound||sameRay(reply,via)))return Object.freeze({source,alt,reply,inbound});
     }
   }
 }
-
-type RouteMatch=Readonly<{prior:View;from:number;routes:readonly Route[]}>;
 
 // The victim continued to register through a lift, a one-square
 // overshoot and the return. Wait for that specific square to change.
@@ -170,6 +183,7 @@ function settledCapture(history:readonly View[],frame:Placement,at:number,k:numb
     const take=pastVictim(pos,over.board,lift.board,solver);
     if(!take||take.to!==k||history.slice(i+1).some(v=>v.board![k]!==prior.board![k]))continue;
     const routes:Route[]=[];
+    if(frame[k]===take.after.board[k])routes.push(...withReply(take,frame,history.slice(i+3),solver));
     for(const reply of solver.direct(take.after,frame)){
       if(reply.capture&&reply.to===k)routes.push(Object.freeze([take,reply]));
     }
@@ -190,9 +204,52 @@ export function transit(history:readonly View[],frame:Placement,at:number,solver
   const last=history.at(-1)?.board;
   if(!last)return;
   const updates=differences(last,frame);
-  if(updates.length!==1)return;
-  const k=updates[0]!,tag=frame[k]!;
+  const k=updates.length===1?updates[0]:updates.length===2?updates.find(n=>frame[n]!=="."):undefined;
+  if(k===undefined)return;
+  const tag=frame[k]!;
+  const late=deferred(history,frame,at,solver,protectedCount,k);
+  if(late)return late;
+  if("rbq".includes(tag.toLowerCase()))for(let i=history.length-3;i>=0;i--){
+    const prior=history[i]!,next=history[i+1]!,p=prior.board,b=next.board;
+    if(!p||!b||at-next.at>1000)break;
+    if(prior.stage!=="ready"||prior.lines.length!==1||prior.reviewFrom!==null)continue;
+    const pos=prior.lines[0]!.plies.at(-1)?.step.after??prior.start;
+    const delta=differences(p,b);
+    if(delta.length!==1||side(tag)===pos.turn||p[k]!==last[k])continue;
+    const j=delta[0]!;
+    if(b[j]!=="."||side(p[j]!)!==pos.turn||!"rbqp".includes(p[j]!.toLowerCase())||
+      history.slice(i+1).some(v=>v.board![k]!==last[k]))continue;
+    const first=solver.moves(pos,j).find(m=>m.to===k&&!m.promotion);
+    const take=first&&solver.direct(first.after,frame).find(m=>m.to===k&&m.capture);
+    const previous=prior.lines[0]!.plies.at(-1)?.step;
+    if(previous&&take&&previous.to===take.from&&sameRay(previous,j)&&sameRay(previous,k))continue;
+    if(history.slice(i+1).some(v=>v.stage==="ready"&&v.lines.some(l=>{
+      const m=l.plies[prior.common];
+      return m?.origin==="seen"||m?.origin==="corrected";
+    })))continue;
+    if(first&&take&&history.slice(i+1).some(v=>differences(p,v.board!).some(n=>v.board![n]===tag&&sameRay(take,n))))
+      return Object.freeze({prior,from:prior.common,routes:Object.freeze([Object.freeze([first,take])]),follow:true});
+  }
+  if(updates.length===2){
+    for(let i=history.length-3;i>=0;i--){
+      const prior=history[i]!,next=history[i+1]!,p=prior.board,b=next.board;
+      if(!p||!b||at-next.at>1200)break;
+      if(prior.stage!=="ready"||prior.lines.length!==1||prior.reviewFrom!==null)continue;
+      const pos=prior.lines[0]!.plies.at(-1)?.step.after??prior.start;
+      const delta=differences(p,b);
+      if(delta.length!==2||!delta.includes(k)||side(p[k]!)===side(tag)||p[k]==="."||b[k]!==".")continue;
+      const via=delta.find(j=>j!==k)!;
+      if(b[via]!==p[k]||!history.slice(i+2).some(v=>v.board![k]===p[k]&&v.board![via]===p[k]))continue;
+      const direct=solver.direct(pos,frame).find(m=>m.to===k&&m.capture&&sameRay(m,via));
+      if(direct)return Object.freeze({prior,from:prior.common,routes:Object.freeze([Object.freeze([direct])])});
+    }
+    return;
+  }
   const end=history.at(-1)!;
+  if(last[k]!.toLowerCase()==="k"||end.stage==="disturbed"){
+    const duplicate=duplicateTurn(history,frame,at,k,solver);
+    if(duplicate)return duplicate;
+  }
   if(tag==="."&&end.lines.length===1&&end.common>=protectedCount+2&&end.stage==="disturbed"){
     const [first,reply]=end.lines[0]!.plies.slice(-2);
     if(first&&reply&&first.origin==="gap"&&reply.origin==="gap"&&first.at===reply.at&&at-reply.at<500&&
@@ -202,13 +259,26 @@ export function transit(history:readonly View[],frame:Placement,at:number,solver
       for(const take of solver.moves(first.step.before,first.step.from)){
         if(!take.capture||frame[take.to]!==last[k]||!sameRay(reply.step,take.to))continue;
         const recapture=solver.direct(take.after,frame).find(r=>r.capture&&r.to===take.to&&r.from===reply.step.from&&
-          Math.max(Math.abs(r.to%8-k%8),Math.abs((r.to>>3)-(k>>3)))===1);
+          adjacent(r.to,k));
         if(recapture)routes.push(Object.freeze([take,recapture]));
       }
       if(routes.length)return Object.freeze({prior:end,from:end.common-2,routes:Object.freeze(routes)});
     }
   }
   if(last[k]!=="."){
+    if(tag==="."&&"rbq".includes(last[k]!.toLowerCase())){
+      for(let i=history.length-4;i>=0;i--){
+        const prior=history[i]!,lift=history[i+1]!,over=history[i+2]!;
+        if(at-lift.at>1000)break;
+        if(prior.stage!=="ready"||prior.lines.length!==1||prior.reviewFrom!==null||!prior.board||
+          !lift.board||!over.board||prior.board[k]==="."||lift.board[k]!=="."||differences(prior.board,lift.board).length!==1)continue;
+        const pos=prior.lines[0]!.plies.at(-1)?.step.after??prior.start;
+        const take=crossingCapture(pos,over.board,solver);
+        if(!take||take.to!==k||take.after.board[k]!==last[k])continue;
+        const routes=withReply(take,frame,history.slice(i+2),solver);
+        if(routes.length)return Object.freeze({prior,from:prior.common,routes:Object.freeze(routes)});
+      }
+    }
     const settled=settledCapture(history,frame,at,k,solver);
     if(settled)return settled;
     // A late victim release distinguishes two reconstructed routes to
@@ -226,6 +296,55 @@ export function transit(history:readonly View[],frame:Placement,at:number,solver
     }
   }
   if(tag===".")return;
+  for(let i=history.length-3;i>=0;i--){
+    const prior=history[i]!,next=history[i+1]!,p=prior.board,b=next.board;
+    if(!p||!b||at-next.at>1000)break;
+    if(prior.stage!=="ready"||prior.lines.length!==1||prior.reviewFrom!==null)continue;
+    const pos=prior.lines[0]!.plies.at(-1)?.step.after??prior.start;
+    const delta=differences(p,b);
+    const over=history[i+2]!.board!;
+    if(delta.length===1&&delta[0]===k&&b[k]==="."&&side(tag)===pos.turn){
+      const take=crossingCapture(pos,over,solver);
+      if(take&&take.to===k&&history.slice(i+1).every(v=>v.board![k]===".")){
+        const routes=withReply(take,frame,history.slice(i+2),solver);
+        if(routes.length)return Object.freeze({prior,from:prior.common,routes:Object.freeze(routes)});
+      }
+    }
+    if(delta.length===1&&b[delta[0]!]==="."&&over[k]===tag&&i+3<history.length&&history[i+3]!.board![k]==="."){
+      const take=crossingCapture(pos,over,solver);
+      if(take&&delta[0]===take.to&&history.slice(i+1).every(v=>v.board![take.to]===".")){
+        const routes:Route[]=[];
+        const origins=differences(take.after.board,frame).filter(n=>side(take.after.board[n]!)===take.after.turn&&frame[n]===".");
+        if(origins.length===1)for(const reply of solver.moves(take.after,origins[0]!)){
+          if(!history.slice(i+3).some(v=>v.board![reply.to]===reply.after.board[reply.to]&&v.board![reply.from]==="."))continue;
+          for(const final of solver.direct(reply.after,frame)){
+            if(final.from===take.to&&final.to===k)routes.push(Object.freeze([take,reply,final]));
+          }
+        }
+        if(routes.length)return Object.freeze({prior,from:prior.common,routes:Object.freeze(routes)});
+      }
+    }
+    if(p[k]===tag&&delta.length===2&&delta.includes(k)&&b[k]==="."){
+      const via=delta.find(j=>j!==k)!;
+      if(b[via]===tag&&history[i+2]!.board![via]==="."&&history.slice(i+1).every(v=>v.board![k]===".")&&
+         history.slice(i+2).every(v=>differences(p,v.board!).every(n=>v.board![n]!==tag))){
+        const direct=solver.direct(pos,frame);
+        if(direct.length===1&&history.slice(i+2).some(v=>v.board![direct[0]!.to]===frame[direct[0]!.to]))
+          return Object.freeze({prior,from:prior.common,routes:Object.freeze([Object.freeze([direct[0]!])])});
+        const responses:Route[]=[];
+        for(const origin of differences(p,frame).filter(n=>frame[n]==="."&&side(p[n]!)===pos.turn)){
+          for(const reply of solver.moves(pos,origin)){
+            if(!history.slice(i+2).some(v=>v.board![reply.to]===reply.after.board[reply.to]&&v.board![origin]==="."))continue;
+            for(const final of solver.direct(reply.after,frame)){
+              if(history.slice(i+2).some(v=>v.board![final.to]===frame[final.to]&&v.board![final.from]==="."))
+                responses.push(Object.freeze([reply,final]));
+            }
+          }
+        }
+        if(responses.length)return Object.freeze({prior,from:prior.common,routes:Object.freeze(responses)});
+      }
+    }
+  }
   for(let i=history.length-2;i>=0;i--){
     const prior=history[i]!,next=history[i+1]!,p=prior.board,b=next.board;
     if(!p||!b||at-next.at>1000)return;
@@ -234,11 +353,21 @@ export function transit(history:readonly View[],frame:Placement,at:number,solver
     if(delta.length!==1)continue;
     const j=delta[0]!;
     if(b[j]!=="."||p[j]!==tag)continue;
+    if(end.stage==="ready"&&end.lines.some(l=>{
+      const last=l.plies.at(-1)?.step;
+      if(last?.to!==j)return false;
+      if(last.after.board[j]===tag)return true;
+      // The second rook can be on its way to recapture while
+      // both its origin and the next sensor still report it.
+      if(last.capture)for(let from=last.after.board.indexOf(tag);from>=0;from=last.after.board.indexOf(tag,from+1))
+        if(solver.moves(last.after,from).some(m=>m.to===k))return true;
+      return false;
+    }))return;
     const victim=p[k]!=="."&&side(p[k]!)!==side(tag);
-    if(history.slice(i+1).some(v=>v.board![j]!=="."||v.board![k]!==last[k]&&(!victim||v.board![k]!==p[k])))return;
-    if(victim&&history.slice(i+1).some(v=>differences(p,v.board!).some(n=>v.board![n]===tag)))return;
+    if(history.slice(i+1).some(v=>side(v.board![j]!)===side(tag)||k!==j&&v.board![k]!==last[k]&&(!victim||v.board![k]!==p[k])))return;
     const ply=prior.lines[0]!.plies.at(-1),m=ply?.step;
     const slide=ply&&m&&m.to===j&&!m.capture&&"rbqp".includes(tag.toLowerCase())&&next.at-ply.at<500&&prior.common>protectedCount?m:null;
+    if(victim&&!slide&&history.slice(i+1).some(v=>differences(p,v.board!).some(n=>v.board![n]===tag)))return;
     const start=slide?.before??m?.after??prior.start;
     if(start.turn!==side(tag))return;
     const from=slide?.from??j;
@@ -254,6 +383,7 @@ export function transit(history:readonly View[],frame:Placement,at:number,solver
       if(alt.capture&&alt.to!==k||alt.castle||alt.promotion||alt.to===j||alt.to!==k&&frame[alt.to]!==".")continue;
       if(slide&&!sameRay(slide,alt.to))continue;
       if(history.slice(i+1).some(v=>v.board![alt.to]!==start.board[alt.to]))continue;
+      if(slide&&alt.to===k)routes.push(...withReply(alt,frame,history.slice(i+1),solver));
       if(enemy===undefined){
         if(alt.capture&&alt.after.board===frame)routes.push(Object.freeze([alt]));
         continue;
@@ -261,7 +391,11 @@ export function transit(history:readonly View[],frame:Placement,at:number,solver
       for(const reply of solver.moves(alt.after,enemy)){
         if(reply.after.board[reply.to]!==frame[reply.to]||reply.castle||reply.promotion)continue;
         if(alt.to===k){
-          if(reply.after.board===frame)routes.push(Object.freeze([alt,reply]));
+          if(reply.after.board===frame&&!routes.some(r=>r[0]===alt&&r[1]===reply))routes.push(Object.freeze([alt,reply]));
+          else if(slide&&reply.to===j)for(const following of solver.direct(reply.after,frame)){
+            if(following.from!==k&&history.slice(i+1).some(v=>v.board![following.to]===frame[following.to]&&v.board![following.from]==="."))
+              routes.push(Object.freeze([alt,reply,following]));
+          }
         }else for(const final of solver.direct(reply.after,frame)){
           if(final.from===alt.to&&final.to===k&&(!final.capture||victim))routes.push(Object.freeze([alt,reply,final]));
         }

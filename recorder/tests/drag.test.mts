@@ -457,3 +457,147 @@ test("A queen crossing b6 and c7 to take a rook on d8 doesn't buy a turn on d6",
   show(390,"Kg7");
   verify();
 });
+
+test("A rook rising through f2, f3 and f5 towards a lifted victim cannot give Black extra moves",()=>{
+  const {show,verify}=game("4r1k1/pp2p1b1/2pp1r1p/8/8/2PNP2P/PP4P1/3R1RK1 b - - 1 23");
+  show(100,"",{f8:"r"});
+  show(15,"Ref8");
+  show(183,"",{f6:"."});
+  show(27,"",{f6:".",f2:"R"});
+  const slide={f6:".",f1:"."};
+  show(15,"",{...slide,f2:"R"});
+  show(30,"",{...slide,f2:"R",f3:"R"});
+  show(15,"",{...slide,f3:"R"});
+  show(46,"",slide);
+  assert.deepEqual(moves(show(24,"",{...slide,f5:"R"})),["Ref8"]);
+  show(47,"Rxf6",{f5:"R"});
+  show(15);
+  show(250,"Rxf6");
+  verify();
+});
+
+test("A queen overran e2 and came back. Lifting it after Rf2 does not prove an earlier capture",()=>{
+  const {show,verify}=game("4rbk1/5p2/2QP2p1/ppB1Pp1p/2p2P2/6PP/1q6/5R1K b - - 2 31");
+  show(200,"Qe2");
+  show(28,"",{f2:"q"});
+  show(54);
+  show(389,"",{f1:"."});
+  show(10,"",{f1:".",f3:"R"});
+  show(43,"Rf2",{f3:"R"});
+  show(17);
+  assert.deepEqual(moves(show(243,"",{e2:"."})),["Qe2","Rf2"]);
+  show(6,"Qe4+");
+  show(136,"",{e4:"."});
+  show(90);
+  verify();
+});
+
+test("Successive rook slides down a file, along a rank and up a file survive a rolling scan",()=>{
+  const {show}=game("8/8/6k1/1R3p2/5P2/5K2/8/2r5 b - - 1 57");
+  show(208,"",{c1:"."});
+  show(104,"",{c1:".",c2:"r"});
+  show(104,"",{c1:".",c2:"r",c3:"r"});
+  show(104,"Rc3+",{f3:"."});
+  show(104,"Kf2",{c3:".",b3:"r"});
+  show(208,"Ra3");
+  show(104);
+  show(104,"Kg2",{a3:"."});
+  show(104,"",{a3:".",a5:"r"});
+  const v=show(104,"Ra6");
+  assert.deepEqual(moves(v),["Rc3+","Kf2","Ra3","Kg2","Ra6"]);
+});
+
+test("A capture followed by a recapture can leave the original sensor on until both moves finish",()=>{
+  const {show,verify}=game("3r1r2/pp5k/3bP2p/5p1q/4pB2/2P1Q1P1/PP5P/R4R1K b - - 0 28");
+  show(38,"",{f4:"."});
+  show(43,"",{f4:".",f1:".",f2:"R"});
+  show(17,"Bxf4",{d6:"b",f4:".",f1:".",f3:"R"});
+  show(27,"Rxf4",{d6:"b"});
+  show(137);
+  verify();
+});
+
+test("A stalled black pawn does not give the queen a round trip through a recapture on e4",()=>{
+  const {show,verify}=game("4r1k1/4qppp/1n6/3p4/1pbPP3/6P1/1Q1N1PBP/R5K1 b - - 0 24");
+  show(10,"",{e4:"."});
+  show(43,"dxe4",{d5:"p",e4:".",g2:".",f3:"B"});
+  show(41,"Bxe4",{d5:"p"});
+  show(93);
+  verify();
+});
+
+test("A sliding queen can be halfway to an already lifted victim without taking anything else",()=>{
+  const {show,verify}=game("5rk1/pp4pp/q1p5/3n2B1/7P/1Q3N1R/Pb2rPP1/1R4K1 b - - 5 23");
+  show(20,"",{a6:"."});
+  show(30,"Qb6");
+  show(190,"",{b6:"."});
+  const lifted={b6:".",b3:"."};
+  show(58,"",lifted);
+  show(30,"",{...lifted,b4:"Q"});
+  show(43,"",lifted);
+  show(30,"",{...lifted,b5:"Q"});
+  show(32,"",lifted);
+  show(30,"Qxb6");
+  show(200,"axb6");
+  verify();
+});
+
+test("Later rook and bishop moves revisiting earlier crossings cannot erase two witnessed replies",()=>{
+  const {show,verify}=game("b1r3k1/2B2pp1/3P1b1p/1p3q2/8/1B4RP/5PP1/3Q2K1 b - - 0 32");
+  show(93,"",{f5:".",e6:"q"});
+  show(32,"",{f5:"."});
+  show(13,"Qd7");
+  show(277,"Rd3");
+  show(202,"",{a8:".",d5:"b"});
+  show(42,"",{a8:"."});
+  show(13,"Be4");
+  show(352,"",{d3:"."});
+  show(13,"Re3");
+  show(172,"",{e4:"."});
+  show(13,"",{e4:".",d5:"b"});
+  show(63,"",{e4:"."});
+  show(13,"Bc6");
+  show(49,"",{c6:"."});
+  show(13,"",{c6:".",b7:"b"});
+  show(49,"",{c6:"."});
+  show(13);
+  show(140,"",{d1:"."});
+  show(64,"Qe2");
+  verify();
+});
+
+test("A second rook starts its recapture before its origin clears",()=>{
+  const {show,verify}=game("2r1r3/1p1b1kpp/1p3n2/3p4/3N4/P2B1P1P/1P3KP1/1R3R2 w - - 3 24");
+  show(62,"Rfe1");
+  show(98,"",{e1:"."});
+  show(45,"",{e1:".",e8:".",e6:"r"});
+  show(190,"Rxe1");
+  const crossing=show(415,"",{c1:"R"});
+  assert.deepEqual(moves(crossing),["Rfe1","Rxe1"]);
+  show(9,"",{e1:".",c1:"R"});
+  show(40,"",{e1:".",b1:".",c1:"R",d1:"R"});
+  show(87,"Rxe1");
+  show(120,"g6");
+  verify();
+});
+
+test("A knight lifted before a break can be taken after a missed reply while a different piece is straightened",()=>{
+  const {g,s,read,score}=trial();
+  read("",{h1:"."});
+  read("Nh3",{h1:"."});
+  read("b6",{h1:"."});
+  read("",{h1:".",h3:"."});
+  s.interrupt();
+  read("Ng5",{},true);
+  read("e6",{},true);
+  const restart=read("f3",{g5:"."});
+  take(s.resolve(restart.version,{action:"bridge"}));
+  read("",{g5:".",d8:"."});
+  read("Qxg5");
+  read("g3");
+  read("Qxd2+");
+  const v=read("Kxd2");
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  assert.equal(v.common,2);
+  assert.deepEqual(score(),g.history().slice(0,v.confirmed));
+});

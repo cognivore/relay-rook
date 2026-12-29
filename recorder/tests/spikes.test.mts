@@ -350,3 +350,140 @@ test("A duplicate stale crossing can be the actual square of a later return",()=
   assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
   if(v.lines.length>1)assert.equal(v.confirmed,0);
 });
+
+test("A bishop can capture and come back through the same crossing while the target still reports empty",()=>{
+  const {read,verify}=settledTrial("rn1q1rk1/pbp1ppbp/1p4p1/3P4/3P4/5NP1/PP2PPBP/R1BQR1K1 b - - 0 11");
+  read("",{d5:"."});
+  read("",{d5:".",b7:".",c6:"b"});
+  read("Bxd5",{d5:"."});
+  for(const via of ["e3","e4","e5"])read("",{d5:".",e2:".",[via]:"P"});
+  read("e4",{d5:"."});
+  read("",{d5:".",c6:"b"});
+  read("Bb7");
+  read("Bf4");
+  verify();
+});
+
+test("A rook exchange can stay invisible until the third rook arrives",()=>{
+  const {read,verify}=settledTrial("7r/1b2k1p1/p1p1p2p/1pP1p3/3q4/1B1r4/PP2QPPP/R3R1K1 w - - 0 27");
+  for(const via of ["b1","c1"])read("",{a1:".",[via]:"R"});
+  read("Rad1",{d1:"."});
+  read("",{d1:".",d3:".",d2:"r"});
+  read("Rxd1",{d1:"."});
+  read("Rxd1");
+  read("Qxc5");
+  verify();
+});
+
+test("Three visible rook captures must not shift to an intermediate square on the same file",()=>{
+  const {read,verify}=settledTrial("rr6/2p1k3/2b2pp1/2P1p2p/4P2P/2P2P2/R5B1/R1K5 w - - 2 29");
+  for(const via of ["a3","a4","a5","a6"])read("",{a2:".",[via]:"R"});
+  read("Ra7");
+  read("",{a7:"."});
+  read("Rxa7");
+  read("",{a7:".",a6:"r"});
+  read();
+  read("",{a7:"."});
+  for(const via of ["a2","a3","a4","a5","a6"])read("",{a1:".",a7:".",[via]:"R"});
+  read("Rxa7");
+  verify();
+});
+
+test("The crossing still shows the queen when its real destination is being cleared for a capture",()=>{
+  const {read,verify}=settledTrial("3r2k1/5pp1/4p1p1/q7/P7/7P/1Q4P1/R6K w - - 1 44");
+  for(const via of ["b3","b4"])read("",{b2:".",[via]:"Q"});
+  read("Qb5",{b4:"Q"});
+  read("",{b4:"Q",b5:"."});
+  read("",{b5:"."});
+  read("Qxb5");
+  read("",{b5:".",c5:"q"});
+  read();
+  read("",{b5:"."});
+  read("axb5");
+  verify();
+});
+
+test("Two pawn pushes and the lift of a knight finish before the first pawn registers",()=>{
+  const {read,g,score}=trial("rnbqk2r/ppp1ppbp/5np1/3p4/3P1B2/2N1P3/PPP2PPP/R2QKBNR w KQkq - 5 7");
+  read("",{h2:".",h3:"P"});
+  read("h4",{h4:"."});
+  read("",{h4:".",h7:".",h6:"p"});
+  read("h5",{h4:"."});
+  read("",{h4:".",g1:"."});
+  read("",{g1:"."});
+  const v=read("Nf3");
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  assert.deepEqual(score(),g.history().slice(0,v.confirmed));
+});
+
+test("A knight can leave and move again before its source registers empty",()=>{
+  const {read,verify}=settledTrial("6k1/R5p1/p4p2/1b2p2p/1P2N3/r3P2P/5PPK/8 w - - 0 31");
+  read("Nd6",{e4:"N"});
+  for(const via of ["b3","c3"])read("",{e4:"N",a3:".",[via]:"r"});
+  read("Rb3",{e4:"N"});
+  read("",{e4:"N",d6:"."});
+  read("Nf5",{e4:"N"});
+  read("",{e4:"N",b4:"."});
+  read("Rxb4",{e4:"N"});
+  read();
+  read("Nxg7");
+  verify();
+});
+
+test("An unseen queen capture can register while the reply is already giving check",()=>{
+  const {read,verify}=settledTrial("5rk1/p5b1/3p3p/3P2p1/2p5/P3Q1P1/2q2PPK/2N4R b - - 3 32");
+  read("",{f2:"."});
+  for(const via of ["d2","e2"])read("",{c2:".",f2:".",[via]:"q"});
+  read("Qxf2",{f2:"."});
+  for(const via of ["e4","e5","e6","e7"])read("",{e3:".",f2:".",[via]:"Q"});
+  read("Qe6+",{f2:"."});
+  read();
+  read("Kh7");
+  verify();
+});
+
+test("An opening queen returns to the square still showing its stale crossing",()=>{
+  const {read,verify}=settledTrial(initial);
+  for(const move of ["e4","d5","exd5"])read(move);
+  read("",{d5:"."});
+  for(const via of ["d7","d6"])read("",{d8:".",d5:".",[via]:"q"});
+  read("Qxd5",{d6:"q"});
+  read("Nc3",{d6:"q"});
+  read("",{d5:".",d6:"q"});
+  read("",{d5:".",d6:"q",d7:"q"});
+  read("Qd6");
+  read("d4");
+  verify();
+});
+
+test("A repeated report during the lift cannot turn en passant into a certain ordinary capture",()=>{
+  const {s,g,read,score}=trial("r3k2r/1p2ppb1/1p4pn/2ppP3/4nPP1/2P1BN2/PP2N2P/R5RK b q - 0 21");
+  read("",{f7:".",f6:"p"});
+  read("f5",{f5:"."});
+  const board=s.view().board;
+  assert.ok(board);
+  take(s.observe(board,410));
+  const v=read("exf6");
+  assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  assert.deepEqual(score(),[]);
+});
+
+test("A checking queen or knight can repeat the position after a late landing looks like a takeback",()=>{
+  for(const [fen,check,escape,repeat,back,target,king] of [
+    ["8/5pk1/3Q2pp/4P3/5P2/6P1/6KP/2q5 b - - 4 40","Qc2+","Kg1","Qc1+","Kg2","c1","g1"],
+    ["6k1/8/1pQ5/1P2p3/2q1P1N1/6PP/5P1K/4n3 b - - 8 54","Nf3+","Kg2","Ne1+","Kh2","e1","g2"]
+  ] as const){
+    const {read,g,score}=trial(fen);
+    read(check);
+    read(escape);
+    read(repeat,{[target]:"."});
+    read("",{[target]:".",[king]:"."});
+    read(back,{[target]:"."});
+    read();
+    read(check);
+    const v=read(escape);
+    assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+    assert.ok(v.lines.length>1);
+    assert.deepEqual(score(),g.history().slice(0,2));
+  }
+});

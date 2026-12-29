@@ -7,7 +7,7 @@ import {continuationsAfterBreak,hiddenTurns} from "./recovery.mts";
 import {reconcile} from "./reconcile.mts";
 import {registration} from "./registration.mts";
 import {landed,localNoise,masks,passing} from "./disturbance.mts";
-import {answeredSlide,crossing,crossingCapture,handover,lateLanding,missedTarget,resumeSlide,sweptCapture,trail} from "./drag.mts";
+import {answeredSlide,crossing,crossingCapture,handover,lateLanding,missedTarget,resumeSlide,sweptCapture,sameRay,trail} from "./drag.mts";
 import {engine,score,standard,type Route,type SearchLimits} from "./search.mts";
 
 export type Origin="seen"|"gap"|"disturbed"|"overlap"|"corrected"|"selected"|"restored";
@@ -70,7 +70,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
   type Rewind=Readonly<{sources:readonly Line[];common:number;removed:number}>;
   let shadows:readonly Alternatives[]=frozen([]),returnTo:Rewind|null=null;
   let beforeLanding:Placement|null=null;
-  let lastRepeat=-Infinity,sampling=false;
+  let lastRepeat=-Infinity,sampling=false,changedAt=-Infinity;
   let state=restore?.view??startView(start),evidence:readonly Placement[]=frozen([]),protectedCount=restore?.protectedCount??0;
   let beforeSignal:Readonly<{view:View;rewind:Rewind|null}>|null=null;
   const sensors=registration(solver);
@@ -321,8 +321,12 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       // unseen double push can produce exactly the same report.
       if(!returnTo&&!reconnecting&&active.length===1&&next.length===1){
         const l=active[0]!,prior=l.plies.at(-1),take=next[0]!.plies.at(-1)!.step;
-        if(prior&&prior.at===priorAt&&prior.origin!=="corrected"&&
-            l.plies.length>Math.max(protectedCount,state.confirmed)&&at-prior.at<500&&
+        // A short crossing followed by a longer absence can mean a
+        // double push. Duplicates must not restart the vacancy clock.
+        const vanished=prior&&previous&&changedAt>=prior.at&&changedAt-prior.at<at-changedAt&&
+          previous[prior.step.to]==="."&&differences(prior.step.after.board,previous).length===1;
+        if(prior&&(prior.at===priorAt||vanished)&&prior.origin!=="corrected"&&
+            l.plies.length>Math.max(protectedCount,state.confirmed)&&at-prior.at<750&&
             take.capture&&take.to===prior.step.to&&Math.abs(prior.step.to-prior.step.from)===8&&
             homePawn(prior.step.before.board,prior.step.from)){
           const push=solver.moves(prior.step.before,prior.step.from).find(doubleAdvance);
@@ -345,7 +349,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         active.some(other=>{
           const prev=other.plies.at(-1)?.step;
           return other.plies.length+2===l.plies.length&&prev?.to===m.from&&
-            prev.from===2*m.from-m.to&&!homePawn(prev.before.board,prev.from);
+            (prev.from===2*m.from-m.to&&!homePawn(prev.before.board,prev.from)||doubleAdvance(prev));
         });
     })){
       // If a reply lands before the tag returns, the pawn may really
@@ -628,6 +632,16 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           if(revised.length){
             if(revised.length+corrected.length>limits.branches)return hold("limit","Too many different turn counts fit. Keep the original reports.");
             if(corrected.length)return seen([...corrected,...revised],at,"corrected");
+            // An apparent capture followed by an immediate return
+            // can be one stalled sensor throughout a recapture. The
+            // board has not yet shown the returning piece leave home.
+            if(!pair&&held&&revised.every(l=>{
+              const [out,via,back,last]=l.plies.slice(-4).map(p=>p.step);
+              return out&&via&&back&&last&&out.capture&&out.from===back.to&&out.to===back.from&&
+                last.from===via.to&&sameRay(via,out.to)&&sameRay(via,last.to);
+            })){
+              return hold("moving","A capture and a delayed piece can look like a return trip. Waiting for the landing.");
+            }
             const fixed=seen(revised,at,"corrected");
             if(fixed.stage==="limit")return fixed;
             return set({gaps:fixed.gaps+Number(!pair),note:revised.length===1?
@@ -662,6 +676,14 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     const vacant=delta;
     if(!reconnecting&&!returnTo&&active.length===1&&previous&&vacant.length===2){
       const prior=best.plies.at(-1)?.step;
+      if(prior&&best.plies.length>protectedCount&&limits.plies>=2&&vacant.every(n=>frame[n]===".")&&previous[prior.to]==="."){
+        const routes=recapture(prior,frame,previous,evidence,solver);
+        if(routes&&routes.length<=limits.branches){
+          const prefix=line(best.plies.slice(0,-1),best.penalty);
+          set({possibleEnd:frozen(routes.map(r=>extend(prefix,r,at,"gap"))),uncertainFrom:Math.min(state.uncertainFrom??Infinity,prefix.plies.length)},false);
+          return hold("moving","An exchange and two lifted pieces look alike. Waiting for the next landing.");
+        }
+      }
       if(pastVictim(anchor,frame,previous,solver)||prior&&best.plies.length>protectedCount&&pastVictim(prior.before,frame,previous,solver))
         return hold("moving","The slider crossed a possible capture square. Waiting for the landing.");
     }
@@ -1041,6 +1063,8 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
             // A revised landing from the outage can still explain an
             // apparent extra turn when that same piece finally settles.
             const watched=landing&&fix.index>=landing.prefix.plies.length&&fix.index<landing.through;
+            if(!reconnecting&&!watched&&fix.index<state.confirmed&&fix.extra.length===2&&
+              !fix.extra[0]!.capture&&fix.extra[1]!.capture&&fix.extra[0]!.to===fix.extra[1]!.to)continue;
             if(found.length&&(fix.distance>1||!watched&&(fix.index!==l.plies.length-1||
               !["seen","corrected","gap"].includes(l.plies.at(-1)!.origin))||fix.extra.length!==1))continue;
             if(fix.extra.length>shortest)continue;
@@ -1091,6 +1115,10 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           return evidence.some(f=>first.changed.every(k=>f[k]===first.before.board[k])&&p.step.changed.every(k=>f[k]===p.step.after.board[k]));
         }));
         if(conflicted){
+          if(!reconnecting&&found.every(path=>path.plies.slice(-depth).some(({step:m},i,route)=>{
+            const earlier=route[i-2]?.step;
+            return earlier&&earlier.from===m.to&&earlier.to===m.from;
+          })))return hold("moving","The inferred order needs a return trip between conflicting readings. Waiting for the next landing.");
           const safe=Math.max(protectedCount,state.common-1);
           set({reviewFrom:Math.min(safe,state.reviewFrom??Infinity)},false);
           const result=seen(found,at,"gap");
@@ -1294,7 +1322,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       if(!next){
         next=continuationsAfterBreak(p,frame,previous,solver,
           {...limits,branches:recoveryBranches,nodes:limits.nodes-visits},Object.freeze({
-            beforeBreak:anchor.stage==="moving"?anchor.board:null,
+            beforeBreak:anchor.stage==="moving"||anchor.stage==="disturbed"?anchor.board:null,
             openingLift:changes===1&&absent!==null&&p.board===current(anchor).board,
             checkReturn:outageDepth>=5&&normal?.stage==="ready"&&normal.lines.some(l=>
               l.plies.length===source.plies.length+4&&l.plies.at(-4)?.at===at)
@@ -1552,6 +1580,9 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           }
         }
         const changedHistory=state.lines.length!==1||state.lines[0]!.plies.some((p,i)=>p.step.uci!==resolved.plies[i]?.step.uci);
+        if(!resolved.complete&&changedHistory&&state.lines.length===1&&
+          commonPrefix([state.lines[0]!,line(resolved.plies)])<state.confirmed)
+          return ok(attempt(frame,at,previous,priorAt));
         const settled=seen(resume.map(s=>line(s.plies)),at,changedHistory?"corrected":"seen");
         if(settled.stage==="limit")return ok(settled);
         if(!resolved.complete){
@@ -1598,13 +1629,15 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
   function observed(frame:Placement,at:number):Parsed<View>{
     const before=state;
     const result=observe(frame,at);
+    if(before.board!==frame&&result.kind==="ok")changedAt=at;
     // Scratch replays cannot start another replay. Explicit search limits
     // do not grant an extra budget for retrospective reconstruction.
     if(restore||policy||result.kind!=="ok"||before.board===frame)return result;
     const priorGuess=delayed;
     delayed=undefined;
     if(!before.board||before.stage==="waiting"||before.stage==="reconnect"||before.stage==="signal"||
-       before.stage==="takeback"||before.reviewFrom!==null||unresolved||recovery||landing){
+       before.stage==="takeback"&&!recent.some(v=>v.board&&["K","k"].some(tag=>v.board!.indexOf(tag)!==v.board!.lastIndexOf(tag)))||
+       before.reviewFrom!==null||unresolved||recovery||landing){
       recent=frozen([]);
       return result;
     }
@@ -1613,10 +1646,17 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     if(before.stage==="ready"&&state.stage==="ready"&&state.lines.length===1)return result;
     if(state.stage==="takeback"&&returnTo&&state.possibleEnd.length===0){
       const crossed=transit(recent,frame,at,solver,protectedCount);
-      if(crossed&&crossed.routes.length<=limits.branches&&crossed.routes.every(r=>r.length===3&&r[0]!.from===r[2]!.to)){
+      // A late tag can reveal a legal reversal by both players. Other
+      // routes may invent an extra stop for the same sliding piece.
+      const returns=crossed?.routes.filter(route=>route.length===2&&crossed.from>=2&&route.every((m,i)=>{
+          const previous=crossed.prior.lines[0]!.plies[crossed.from-2+i]!.step;
+          return previous.from===m.to&&previous.to===m.from;
+      }));
+      const replay=returns?.length?returns:crossed?.routes.every(r=>r.length===3&&r[0]!.from===r[2]!.to)?crossed.routes:undefined;
+      if(crossed&&replay&&replay.length<=limits.branches){
         const origin=crossed.prior.lines[0]!;
         const prefix=line(origin.plies.slice(0,crossed.from),origin.penalty);
-        const options=crossed.routes.map(route=>extend(prefix,route,at,"gap"));
+        const options=replay.map(route=>extend(prefix,route,at,"gap"));
         return ok(set({possibleEnd:frozen(options),note:"The earlier position may also be a repetition. Waiting for the next move."}));
       }
     }
@@ -1624,6 +1664,17 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       const crossed=transit(recent,frame,at,solver,protectedCount);
       if(crossed){
         const {prior,from,routes}=crossed;
+        // A slide can bend around a corner over several turns. Keep
+        // both witnessed stops when a shorter route requires a
+        // completely unseen turn on a different file or diagonal.
+        if(state.stage==="ready"&&state.lines.some(l=>{
+          const [a,,b,reply,last]=l.plies.slice(from);
+          return a&&b&&reply&&last?.origin==="seen"&&a.step.to===b.step.from&&b.step.to===last.step.from&&
+            a.at<b.at&&b.at<reply.at&&reply.at<last.at&&"rbq".includes(a.step.before.board[a.step.from]!.toLowerCase())&&
+            routes.every(r=>r.length===3&&r[0]!.from===a.step.from&&!sameRay(r[0]!,a.step.to)&&r[2]!.to===last.step.to)&&
+            [a,b].every(p=>recent.some(v=>v.at>=p.at&&v.at<reply.at&&v.board?.[p.step.from]==="."&&
+              v.board[p.step.to]===p.step.after.board[p.step.to]));
+        }))return result;
         const prefix=line(prior.lines[0]!.plies.slice(0,from),prior.lines[0]!.penalty);
         const options=routes.map(route=>extend(prefix,route,at,"gap"));
         const fresh=options.filter(a=>!state.lines.some(b=>commonPrefix([a,b])===a.plies.length&&a.plies.length===b.plies.length));
@@ -1638,7 +1689,8 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
             routes.some(r=>r.length===2&&r[0]!.from===stop.step.from&&r[0]!.to===last.step.to&&r[1]!.uci===reply.step.uci);
         }):[];
         if(fresh.length&&fresh.length+exact.length<=limits.branches){
-          recent=frozen([]);shadows=frozen([]);beforeSignal=null;
+          if(!crossed.follow)recent=frozen([]);
+          shadows=frozen([]);beforeSignal=null;
           return ok(seen([...exact,...fresh],at,"corrected"));
         }
       }
@@ -1646,17 +1698,19 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       if(pair&&!(state.stage==="moving"&&crossingCapture(current(state),frame,solver))&&
         state.lines.every(l=>l.plies.length>pair.source.plies.length+1||end(l).board!==frame)){
         const prefix=line(pair.source.plies.slice(0,-1),pair.source.penalty);
-        recent=frozen([]);shadows=frozen([]);beforeSignal=null;
+        if(!pair.inbound)recent=frozen([]);
+        shadows=frozen([]);beforeSignal=null;
         const matched=seen([extend(prefix,[pair.alt,pair.reply],at,"gap")],at,"corrected");
         return ok(pair.reply.after.board===frame||matched.stage==="limit"?matched:set({
           stage:"moving",note:"A reply landed during a delayed exchange. Waiting for the next landing."}));
       }
     }
-    const resumed=priorGuess&&recent.includes(priorGuess.anchor)&&at-priorGuess.anchor.at<1600&&
+    const resumed=priorGuess&&(before.stage!=="ready"||state.stage==="takeback")&&recent.includes(priorGuess.anchor)&&at-priorGuess.anchor.at<1600&&
       priorGuess.snapshots.length<16?Object.freeze({...priorGuess,snapshots:frozen([...priorGuess.snapshots,Object.freeze({board:frame,at})])}):undefined;
     const guess=staleSource(recent,frame,at,solver,protectedCount)??lagged(recent,frame,at,solver)??resumed;
     if(!guess||state.stage==="takeback"&&guess!==resumed||state.stage==="signal"||state.pendingCastle)return result;
-    const trial=assemble(start,policy,{view:guess.anchor,protectedCount});
+    const trial=assemble(start,policy,{view:guess.anchor,protectedCount:Math.max(protectedCount,
+      Math.min(guess.anchor.confirmed,guess.anchor.common-1))});
     for(const scan of guess.snapshots){
       const x=trial.observe(scan.board,scan.at);
       if(x.kind==="invalid")return result;
@@ -1685,6 +1739,16 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     if(guess.taken&&(!crossing||crossing.before.board[crossing.to]!==guess.taken)&&alternate.lines.some(l=>!l.plies.slice(Math.max(0,guess.anchor.common-1))
       .some(({step:m})=>m.capture&&m.before.board[m.to]===guess.taken)))return result;
     const other=alternate.lines;
+    // A complete delayed reconstruction can still compete with a
+    // deliberate lift or slide in the latest position. Wait for the
+    // landing before replacing the observed moves with a capture.
+    if(state.stage==="moving"&&alternate.stage==="ready"&&
+      state.lines.length===1&&alternate.lines.length===1&&
+      other[0]!.plies.length>=state.lines[0]!.plies.length&&
+      (guess.taken||other[0]!.plies.at(-1)?.step.capture)&&
+      (solver.partial(current(state),frame).length||crossingCapture(current(state),frame,solver))){
+      return result;
+    }
     if(resumed===guess&&state.stage==="ready"&&other[0]!.plies.length>state.lines[0]!.plies.length)return result;
     if(crossing&&state.stage==="ready"&&state.lines.some(l=>l.plies.length<=other[0]!.plies.length+1))return result;
     const fresh=other.filter(a=>!state.lines.some(b=>a.plies.length===b.plies.length&&commonPrefix([a,b])===a.plies.length));
@@ -1702,7 +1766,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       stage:alternate.stage,candidates:alternate.candidates,confirmed:Math.min(revised.confirmed,alternate.confirmed)}));
   }
   function interrupt(){
-    lastRepeat=-Infinity;sampling=false;
+    lastRepeat=-Infinity;sampling=false;changedAt=-Infinity;
     delayed=undefined;
     recent=frozen([]);
     if(state.stage!=="reconnect"&&state.stage!=="waiting"&&(!returnTo||state.possibleEnd.length||shadows.length)){
@@ -1775,7 +1839,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
   }
   return Object.freeze({view:()=>state,observe:observed,interrupt,resolve:(version:number,cmd:Command)=>{
     const chosen=resolve(version,cmd);
-    if(chosen.kind==="ok"){beforeSignal=null;recent=frozen([]);delayed=undefined}
+    if(chosen.kind==="ok"){beforeSignal=null;recent=frozen([]);delayed=undefined;changedAt=-Infinity}
     return chosen;
   }});
 }
