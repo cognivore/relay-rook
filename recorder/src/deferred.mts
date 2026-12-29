@@ -221,7 +221,7 @@ function missedLanding(prior:View,frame:Placement,solver:Engine,protectedCount:n
 // A, B, A back, B back and a takeback leave the same pieces on
 // the board. Require both B away before A returns and B still away
 // afterwards. The two reports need not be free of duplicate tags.
-function reversals(first:Step,points:readonly View[],solver:Engine,previous?:Step):readonly Route[]{
+function reversals(first:Step,points:readonly View[],solver:Engine,previous?:Step,finish?:Placement):readonly Route[]{
   const result:Route[]=[];
   const at=first.after;
   if(first.capture||first.castle||first.promotion||points.length<2)return Object.freeze(result);
@@ -233,19 +233,20 @@ function reversals(first:Step,points:readonly View[],solver:Engine,previous?:Ste
     // A stuck source still permits a return to the preceding square.
     const frozen=previous&&board[previous.to]===at.board[previous.to]&&
       board[previous.from]===at.board[previous.to]&&at.board[previous.from]===".";
-    for(const from of frozen?[...origins,previous.to]:origins){
+    for(const from of finish&&previous?[previous.to]:frozen?[...origins,previous.to]:origins){
       const tag=at.board[from]!;
       if(side(tag)!==at.turn)continue;
       const lifted=board[from]===".";
       const checked=lifted&&first.san.endsWith("+")&&tag.toLowerCase()==="k"&&!board.includes(tag);
       for(const second of solver.moves(at,from)){
         if(second.capture||second.castle||second.promotion||tried.has(second.uci)||
-          !lifted&&previous?.from!==second.to||!checked&&board[second.to]!==tag)continue;
+          !lifted&&!finish&&previous?.from!==second.to||!checked&&board[second.to]!==tag)continue;
         tried.add(second.uci);
         const third=solver.moves(second.after,first.to).find(m=>m.to===first.from);
-        if(!third||!points.slice(i+1).some(p=>moved(third,[p])&&
+        if(!third||!points.slice(i+1).some(p=>
+          (finish?p.board![third.to]===third.after.board[third.to]&&p.board![from]===".":moved(third,[p]))&&
           (checked?!p.board!.includes(tag):p.board![second.to]===tag)))continue;
-        const last=solver.direct(third.after,first.before.board).find(m=>m.from===second.to&&m.to===from);
+        const last=solver.direct(third.after,finish??first.before.board).find(m=>m.from===second.to&&(finish||m.to===from));
         if(last)result.push(Object.freeze([second,third,last]));
       }
     }
@@ -262,6 +263,35 @@ export function returned(history:readonly View[],frame:Placement,solver:Engine,p
   if(!first||first.before.board!==frame||first.after.board!==prior.board)return;
   const routes=reversals(first,history.slice(i+1),solver,prior.lines[0]!.plies.at(-2)?.step);
   if(routes.length)return Object.freeze({prior,from:prior.common,routes});
+}
+
+// A reply can go out and back while its opponent moves twice.
+// If the second landing looks like a revision of the old move,
+// replay both halves of the reply from their witnessed squares.
+export function excursion(history:readonly View[],revised:Step,at:number,solver:Engine,locked:number):RouteMatch|undefined{
+  let i=history.length-1;
+  while(i>=0&&history[i]!.stage==="moving")i--;
+  const prior=history[i];
+  if(!prior?.board||prior.lines.length!==1||prior.common<=locked||prior.pendingCastle||
+     at-prior.at>2000||history.length-i<3)return;
+  const old=prior.lines[0]!.plies.at(-1)?.step;
+  if(!old||old.before.fen!==revised.before.fen||old.from!==revised.from||old.to===revised.to||
+    old.after.board!==prior.board||old.capture||revised.capture)return;
+  const points=history.slice(i+1),routes:Route[]=[];
+  const tried=new Set<string>();
+  for(const [n,v] of points.entries()){
+    if(!v.board)continue;
+    for(const from of differences(prior.board,v.board)){
+      if(side(prior.board[from]!)!==old.after.turn||v.board[from]!==".")continue;
+      for(const out of solver.moves(old.after,from)){
+        if(out.capture||tried.has(out.uci)||v.board[out.to]!==prior.board[from])continue;
+        tried.add(out.uci);
+        for(const tail of reversals(out,points.slice(n),solver,old,revised.after.board))
+          routes.push(Object.freeze([out,...tail]));
+      }
+    }
+  }
+  if(routes.length)return Object.freeze({prior,from:prior.common,routes:Object.freeze(routes)});
 }
 
 // A frozen capture square can hide the arrival of both pieces.

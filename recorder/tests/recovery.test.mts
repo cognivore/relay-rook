@@ -4,6 +4,7 @@ import {Chess} from "chess.js";
 import {initial,position,type Placement} from "../src/board.mts";
 import {session,replay} from "../src/session.mts";
 import {settings} from "../src/trace.mts";
+import {warning} from "../src/warning.mts";
 import {take,shift} from "./trial.mts";
 
 function interrupted(fen=initial){
@@ -748,4 +749,204 @@ test("The lifted king may have escaped a second check during a long gap",()=>{
   play("Raa1");
   read();
   sign();
+});
+
+// Compare every live confirmation and the final signed export
+// to an independent chess.js game. Only the sensors see the faults.
+function moving(fen:string){
+  const {s,g,play,read,sign}=interrupted(fen);
+  const alert=warning();
+  function show(move="",patch:Readonly<Record<string,string>>={}){
+    const view=move?play(move,patch):read(patch);
+    const at=s.view().at;
+    alert.sample(s.view(),at,at);
+    assert.equal(alert.tick(at,at),"quiet");
+    assert.deepEqual(view.lines[0]!.plies.slice(0,view.confirmed).map(p=>p.step.san),g.history().slice(0,view.confirmed));
+    return view;
+  }
+  function finish(shared?:number){
+    const v=show(),at=s.view().at;
+    assert.equal(alert.tick(at+2100,at+2100),"quiet");
+    const actual=g.history().join(" ");
+    assert.ok(v.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===actual));
+    if(shared!==undefined)assert.equal(v.common,shared);
+    sign(shared===undefined?"complete":"partial");
+  }
+  return Object.freeze({g,show,finish});
+}
+
+test("A frozen knight hides a capture while the attacking queen returns through d3",()=>{
+  const {g,show,finish}=moving("1r3rk1/1p3ppb/pqn1p2p/2RpP3/1P1P4/P3nN2/3QBPPP/2R3K1 w - - 0 21");
+  show("",{d2:"."});
+  show("",{d2:".",c6:"."});
+  g.move("Qxe3");
+  show("Ne7",{e3:"n"});
+  show("",{e3:"n",d3:"Q"});
+  show("",{e3:".",d3:"Q"});
+  show("Qc3");
+  show("",{h7:".",g6:"b"});
+  show("",{h7:".",f5:"b"});
+  show("Be4");
+  show("Ne1");
+  finish();
+});
+
+test("A knight passing over b4 cannot rewrite Nc4 as Nd5",()=>{
+  const {show,finish}=moving("3rkr2/1p1bb2R/pN6/2p2p2/5Pn1/BP1nP3/P2PB3/R4K2 b - - 2 26");
+  show("",{e6:"b"});
+  show("Be6",{b5:"N",c4:"N"});
+  show("Nc4",{b5:"N"});
+  show();
+  show("",{b6:"p"});
+  show("",{b6:"p",b5:"p"});
+  show("b5",{b6:"p"});
+  show("",{b4:"N"});
+  show("",{c4:".",b4:"N"});
+  show("Na5",{b4:"N"});
+  show();
+  show("b4");
+  show("Nc6");
+  finish();
+});
+
+test("A short pawn advance seen during both rook landings allows two pawn turns",()=>{
+  const {g,show,finish}=moving("3r3k/p3rpp1/1p5p/1Np1P3/2P2P2/6P1/P5P1/1R5K b - - 0 38");
+  show("",{d8:".",d2:"r",d1:"r"});
+  show("Rd2");
+  show("",{a3:"P"});
+  show("a3",{d3:"r"});
+  g.move("Rd3");
+  show("a4");
+  show("",{e3:"r",f3:"r",g3:"r"});
+  show("Rxg3");
+  show("Nd6");
+  finish(0);
+});
+
+test("A repaired triple handover preserves two earlier bishop histories",()=>{
+  const {show,finish}=moving("8/bp3r2/6k1/3N3p/6p1/8/R4PK1/8 b - - 3 45");
+  show("",{b6:"b"});
+  show("",{b6:"b",a7:"."});
+  show("",{b6:"b",a7:".",c5:"b"});
+  show("",{a7:".",c5:"b"});
+  show("Bd4",{c5:"b"});
+  show();
+  show("",{b2:"R",c2:"R"});
+  show("Rd2",{e2:"R"});
+  show("",{c5:"b"});
+  show("Bc5");
+  show("Re2");
+  show("Kf5");
+  show("Kg3");
+  show("Bd6+",{e7:"b"});
+  show();
+  show("Kh4");
+  show("b5",{b6:"p"});
+  show();
+  show("",{d2:"R"});
+  show("Rd2",{c2:"R"});
+  show("",{e5:"b"});
+  show("Be5",{e4:"N"});
+  show("Ne3+");
+  show("Ke4");
+  show("Kxh5");
+  show("g3");
+  show("",{g3:"P"});
+  show("fxg3");
+  show("Kxe3");
+  finish(0);
+});
+
+test("A rook can overshoot its victim while a knight is landing",()=>{
+  const {show,finish}=moving("2r3k1/R5p1/7p/3N1p2/2pn4/7P/1r3PPK/2R5 b - - 19 37");
+  show("",{d4:"."});
+  show("Nc6",{c4:".",c2:"R"});
+  show("",{c4:".",c5:"R",c1:"."});
+  show("Rxc4");
+  show("Nxa7");
+  show("Ne7+");
+  finish();
+});
+
+test("Returning through a check does not prove where the bishop first stopped",()=>{
+  const {show,finish}=moving("r2qkbnr/pp1n1pp1/2p1p2p/7P/3P4/3Q1NN1/PPP2PP1/R1B1K2R w KQkq - 0 11");
+  show("",{c1:".",d2:"B"});
+  show("",{c1:".",e3:"B"});
+  show("Bf4");
+  show("",{f4:".",g5:"B"});
+  show("",{f4:"."});
+  show("",{f4:".",d8:".",c7:"q"});
+  show("",{f4:".",d8:".",b6:"q"});
+  show("Qa5+",{f4:"."});
+  show("",{f4:".",e3:"B"});
+  show("Bd2");
+  show("",{d2:".",c1:"B"});
+  show();
+  show("Bb4");
+  finish(0);
+});
+
+test("The overshoot of a captured bishop cannot extend the incoming queen slide",()=>{
+  const {show,finish}=moving("r1bq1rk1/pp2ppbp/6p1/1N1n4/2Bp1B2/8/PPP2PPP/R2QR1K1 w - - 0 14");
+  show("Bxd5");
+  show("",{d5:".",e6:"B"});
+  show("",{e6:"B"});
+  show("",{d5:".",e6:"B"});
+  show("",{d8:".",d5:".",d7:"q",e6:"B"});
+  show("",{d8:".",d5:".",d6:"q",e6:"B"});
+  show("",{d8:".",d5:".",d6:"q"});
+  show("Qxd5");
+  show("Nc7");
+  finish();
+});
+
+test("A queen overshooting a pawn still on the board need not change an earlier move",()=>{
+  const {show,finish}=moving("3rr1k1/2nq1p1p/ppn1P1pB/2pp1P2/6Q1/2P1N3/PP4PP/3R1RK1 b - - 0 23");
+  show("Qe7");
+  show("fxg6");
+  show("fxg6");
+  show("Rf7");
+  show("",{e7:".",e5:"q"});
+  show("",{e6:".",e7:"."});
+  show("Qxe6");
+  show("Rxc7");
+  finish();
+});
+
+test("A queen changes direction while the other player moves the king out and back",()=>{
+  const {show,finish}=moving("5n1Q/1p3k1p/p1p2p2/2P4p/1P1q3N/5PP1/6K1/8 b - - 0 42");
+  show("",{d4:"."});
+  show("Qb2+",{h3:"K"});
+  show("Kh3");
+  show("Qb1");
+  show("",{h3:"."});
+  show("Kg2",{d3:"q"});
+  show("Qd3",{h3:"K",c2:"q"});
+  show("",{h3:"K"});
+  show("Kh3",{d3:"."});
+  show("Qc2");
+  show("Ng2");
+  show("Qf5+");
+  finish(2);
+});
+
+test("A late removal can still resolve a capture after two bishop overshoots",()=>{
+  const {show,finish}=moving("r2br1k1/1b1p1ppp/p1q5/1p1NP3/5B2/6Q1/PPP2PPP/3R1RK1 w - - 10 20");
+  show("Bg5");
+  show("",{g5:".",h6:"B"});
+  show("",{h6:"B"});
+  show("",{h6:"B",g5:"."});
+  show("",{g5:".",h6:"B",d8:".",e7:"b"});
+  show("",{g5:".",h6:"B",d8:".",f6:"b"});
+  show("",{g5:".",d8:".",f6:"b"});
+  show("Bxg5");
+  show("",{g5:".",h4:"b"});
+  show();
+  show("",{g5:"."});
+  show("",{g5:".",g3:".",g4:"Q"});
+  show("Qxg5");
+  show("",{g5:".",g6:"Q"});
+  show();
+  show("Kh8");
+  finish();
 });

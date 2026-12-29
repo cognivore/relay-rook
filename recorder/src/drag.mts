@@ -1,4 +1,4 @@
-import {differences,side,type Placement,type Position,type Step} from "./board.mts";
+import {cells,differences,side,type Placement,type Position,type Step} from "./board.mts";
 import {besideRay} from "./disturbance.mts";
 import type {Ply} from "./recorder.mts";
 import type {Engine} from "./search.mts";
@@ -128,15 +128,62 @@ export function crossingCapture(p:Position,frame:Placement,solver:Engine,origin?
   return solver.moves(p,from).find(m=>m.to===target&&m.capture);
 }
 
+// A captured slider may light an extra square as it returns from
+// overshooting. Ignore only the duplicate witnessed on the capture
+// ray, and only while the opponent is approaching the same square.
+export function frozenOvershoot(move:Step,frame:Placement,evidence:readonly Placement[],solver:Engine){
+  if(!move.capture||!"rbq".includes(move.after.board[move.to]!.toLowerCase())||frame[move.to]!==".")return false;
+  const x=move.to%8+Math.sign(move.to%8-move.from%8),y=(move.to>>3)+Math.sign((move.to>>3)-(move.from>>3));
+  if(x<0||x>7||y<0||y>7)return false;
+  const beyond=y*8+x,tag=move.after.board[move.to]!;
+  if(frame[beyond]!==tag||move.after.board[beyond]!=="."||
+    !evidence.some(p=>p[beyond]===tag&&p[move.to]===tag))return false;
+  const without=cells(frame.slice(0,beyond)+"."+frame.slice(beyond+1));
+  return without.kind==="ok"&&crossingCapture(move.after,without.value,solver)?.to===move.to;
+}
+
+// The captured piece can still register as the captor returns
+// through a different square. Check the exact capture, intervening
+// reply and return before treating the vacancy as a fresh lift.
+export function delayedCapture(plies:readonly Ply[],frame:Placement,solver:Engine):readonly Step[]|undefined{
+  const [a,b,c]=plies.slice(-3);
+  if(!a||!b||!c||a.origin!=="gap"||a.at!==b.at||!slider(a.step)||a.step.to!==c.step.from)return;
+  const missing=differences(c.step.after.board,frame);
+  const target=missing[0];
+  if(missing.length!==1||target===undefined||frame[target]!==".")return;
+  const take=solver.moves(a.step.before,a.step.from).find(m=>m.to===target&&m.capture);
+  const reply=take&&solver.moves(take.after,b.step.from).find(m=>m.uci===b.step.uci);
+  const next=reply&&solver.direct(reply.after,frame).find(m=>m.from===target&&m.to===c.step.to);
+  if(take&&reply&&next&&sameRay(next,c.step.from)&&Math.abs(next.to-target)>Math.abs(c.step.from-target))
+    return Object.freeze([take,reply,next]);
+}
+
 // A slow scan may miss the landing of the piece now being captured.
 // Reopen one observed lift, and only while its opponent is on the way
 // to a legal capture. The complete two-ply board takes priority.
 export function missedTarget(p:Position,frame:Placement,previous:Placement,solver:Engine){
   const diff=differences(p.board,frame);
-  if(diff.length!==3)return false;
-  const from=diff.find(i=>side(p.board[i]!)===p.turn&&previous[i]==="."&&frame[i]===".");
-  if(from===undefined||!diff.some(i=>side(frame[i]!)!==p.turn&&"rbq".includes(frame[i]!.toLowerCase())))return false;
-  return solver.moves(p,from).some(m=>!m.capture&&crossingCapture(m.after,frame,solver));
+  if(diff.length!==3&&diff.length!==5)return false;
+  if(!diff.some(i=>side(frame[i]!)!==p.turn&&"rbq".includes(frame[i]!.toLowerCase())))return false;
+  return diff.some(from=>side(p.board[from]!)===p.turn&&previous[from]==="."&&frame[from]==="."&&
+    solver.moves(p,from).some(m=>!m.capture&&crossingCapture(m.after,frame,solver)));
+}
+
+// If a new contact only makes sense by changing an earlier move,
+// first check the original piece for a corner on a knight path or
+// one square of overshoot beyond a legal capture.
+export function passingStop(pos:Position,from:number,via:number,frame:Placement,solver:Engine){
+  const tag=pos.board[from]!;
+  if(side(tag)!==pos.turn||frame[from]!=="."||frame[via]!==tag||
+    pos.board[via]!=="."||differences(pos.board,frame).length!==2)return false;
+  const x=via%8-from%8,y=(via>>3)-(from>>3);
+  if(tag.toLowerCase()==="n"){
+    if(x*y!==0||Math.abs(x+y)>2)return false;
+    return solver.moves(pos,from).some(m=>m.to%8===via%8&&y===0||(m.to>>3)===(via>>3)&&x===0);
+  }
+  if(!"rbq".includes(tag.toLowerCase()))return false;
+  const target=via-Math.sign(x)-8*Math.sign(y);
+  return solver.moves(pos,from).some(m=>m.capture&&m.to===target&&sameRay(m,via));
 }
 
 // Re-evaluate the same piece from its original square. A staggered scan

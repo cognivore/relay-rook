@@ -5,10 +5,10 @@ import {invisibleReturn,lagged} from "./retiming.mts";
 import {followsCrossing,hidden,pastVictim,recapture,staleSource,transit,unseenTarget} from "./hidden.mts";
 import {continuationsAfterBreak,hiddenTurns} from "./recovery.mts";
 import {reconcile} from "./reconcile.mts";
-import {joined,returned} from "./deferred.mts";
+import {excursion,joined,returned} from "./deferred.mts";
 import {registration,twoSlides} from "./registration.mts";
 import {landed,localNoise,masks,passing} from "./disturbance.mts";
-import {answeredSlide,crossing,crossingCapture,handover,lateLanding,missedTarget,resumeSlide,sweptCapture,sameRay,trail} from "./drag.mts";
+import {answeredSlide,crossing,crossingCapture,delayedCapture,frozenOvershoot,handover,lateLanding,missedTarget,passingStop,resumeSlide,sweptCapture,sameRay,trail} from "./drag.mts";
 import {engine,score,standard,type Route,type SearchLimits} from "./search.mts";
 
 export type Origin="seen"|"gap"|"disturbed"|"overlap"|"corrected"|"selected"|"restored";
@@ -978,7 +978,38 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         const m=l.plies.at(-1)!.step;
         return previous[m.to]!==frame[m.to]&&differences(m.after.board,frame).every(k=>previous[k]===frame[k]);
       });
-      if(sameBoard(fresh))return visible(fresh,"disturbed");
+      if(sameBoard(fresh)){
+        // Two earlier landings can both look like bumps when the
+        // third piece starts moving. Check their order before erasing
+        // the pair, even if the opening already has several histories.
+        if(changes.length===6&&arrivals.length===3&&limits.plies>=3&&
+          arrivals.some(n=>side(frame[n]!)!==anchor.turn&&previous[n]===frame[n])){
+          const triples=inferred(active,frame,at,3);
+          if(!triples)return hold("limit","Too many orders fit the three arrivals. Keep the trace for review.");
+          const ordered=triples.filter(l=>{
+            const [a,b,c]=l.plies.slice(-3).map(p=>p.step);
+            return a&&b&&c&&fresh.some(v=>v.plies.at(-1)!.step.uci===c.uci)&&
+              [a,b].every(m=>m.changed.every(n=>previous[n]===m.after.board[n]))&&
+              evidence.some(f=>f[a.to]===a.after.board[a.to]&&f[b.to]!==b.after.board[b.to]);
+          });
+          if(ordered.length)return seen(ordered,at,"gap");
+        }
+        if(limits.plies>=3&&fresh.length<=limits.branches){
+          const captures:Line[]=[];
+          for(const l of fresh){
+            if(l.plies.length<protectedCount+3)continue;
+            const delayed=delayedCapture(l.plies,frame,solver);
+            if(delayed)captures.push(extend(line(l.plies.slice(0,-3),l.penalty),delayed,at,"gap"));
+          }
+          if(captures.length){
+            const partial=visible(fresh,"disturbed");
+            if(partial.stage==="limit")return partial;
+            return set({possibleEnd:frozen(captures),uncertainFrom:Math.min(partial.confirmed,commonPrefix([...fresh,...captures])),
+              note:"The empty square could indicate a late capture or a new lift. Waiting for the reply."});
+          }
+        }
+        return visible(fresh,"disturbed");
+      }
     }
     const overlapping=active.flatMap(l=>solver.overlap(end(l),frame).map(s=>extend(l,[s],at,"overlap")));
     if(overlapping.length&&overlapping.every(l=>end(l).board===end(overlapping[0]!).board)&&overlapping.length<=limits.branches){
@@ -1075,6 +1106,26 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         if(trial.limited||found.length+trial.routes.length>limits.branches)
           return hold("limit","The gap needs more search than this live budget permits. Preserve the trace. Restore a known board or review the missing moves.");
         for(const route of trial.routes)found.push(extend(l,route,at,"gap",score(route,evidence)));
+      }
+      // When the previous slider returns during a double push, the
+      // pawn may have advanced one square on either side of that turn.
+      // Require the short advance beside both endpoints of the slider.
+      if(last&&depth===2&&limits.plies>=3&&!reconnecting&&answered&&found.length&&evidence.length){
+        const extra:Line[]=[];
+        for(const l of found){
+          const pawn=l.plies.at(-2)!.step,reply=l.plies.at(-1)!.step;
+          if(!doubleAdvance(pawn)||reply.from!==last.step.to)continue;
+          const mid=(pawn.from+pawn.to)/2,tag=pawn.before.board[pawn.from]!;
+          if(!evidence.some(f=>f[mid]===tag&&f[reply.from]===reply.before.board[reply.from])||
+             !evidence.some(f=>f[mid]===tag&&f[reply.to]===reply.after.board[reply.to]))continue;
+          if((remaining-=3)<0)return hold("limit","Checking the short pawn advance needs more search. Keep the reports.");
+          const first=solver.moves(anchor,pawn.from).find(m=>m.to===mid);
+          const transfer=first&&solver.moves(first.after,reply.from).find(m=>m.uci===reply.uci);
+          const finish=transfer&&solver.direct(transfer.after,frame).find(m=>m.from===mid&&m.to===pawn.to);
+          if(first&&transfer&&finish)extra.push(extend(best,[first,transfer,finish],at,"gap"));
+        }
+        if(extra.length+found.length>limits.branches)return hold("limit","Too many pawn advances fit this slide. Keep the reports.");
+        found.push(...extra);
       }
       // A gap on either side of an outage can conceal an extra pawn
       // turn. The two histories have opposite turns on the same board.
@@ -1173,7 +1224,13 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
               for(const p of r.plies.slice(-shortest)){
                 if(--remaining<0)return hold("limit","The intervening replies exceed the search budget. Keep the original reports.");
                 const m=solver.moves(position,p.step.from).find(m=>m.uci===p.step.uci);
-                if(!m)break;
+                if(!m){
+                  if(p===r.plies.at(-1)&&!p.step.capture&&passingStop(position,old.to,p.step.to,frame,solver)){
+                    set({possibleEnd:frozen(revisions),uncertainFrom:Math.min(index,state.uncertainFrom??Infinity)},false);
+                    return hold("moving","A piece may still be passing through. Waiting for its landing before revising the score.");
+                  }
+                  break;
+                }
                 position=m.after;moves.push(m);
               }
               if(moves.length!==shortest)continue;
@@ -1231,7 +1288,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         }
         return seen(found,at,"gap");
       }
-      if(depth===2&&previous&&!reconnecting&&changes.length===3&&active.some(l=>missedTarget(end(l),frame,previous,solver)))
+      if(depth===2&&previous&&!reconnecting&&(changes.length===3||changes.length===5)&&active.some(l=>missedTarget(end(l),frame,previous,solver)))
         return hold("moving","A piece may have been removed again before its landing was recorded. Waiting for the capture.");
       if(depth===2&&evidence.length&&active.length===1&&!returnTo&&!reconnecting&&last){
         const reply=last.origin==="disturbed"?last:undefined;
@@ -1619,6 +1676,11 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     }
     if(recovery&&changed&&!centre(frame))return ok(track(recovery,frame,at,previous));
     const optional=state.possibleEnd;
+    const latest=state.lines[0]!.plies.at(-1);
+    if(changed&&previous&&!returnTo&&!optional.length&&state.lines.length===1&&latest?.step.capture&&
+       at-latest.at<=1500&&differences(latest.step.after.board,frame).length===4&&
+       frozenOvershoot(latest.step,frame,recent.filter(v=>v.at>=latest.at).map(v=>v.board!),solver))
+      return ok(set({stage:"moving",note:"The capturing piece may still be sliding past a duplicate sensor. Waiting for the landing."}));
     // A surplus tag can be an old square that has yet to clear. It
     // cannot by itself establish the return of a displaced piece.
     const restoredLift=shadows.some(group=>group.some(s=>s.to===null&&frame[s.from]===s.tag));
@@ -1815,6 +1877,13 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           stage:"moving",note:"A reply landed during a delayed exchange. Waiting for the next landing."}));
       }
     }
+    // A possible capture can still be resolved by a late victim
+    // removal. Only defer quiet revisions during a crossing.
+    const disputed=state.uncertainFrom;
+    if(state.stage==="moving"&&disputed!==null&&state.possibleEnd.some(l=>{
+      const tail=l.plies.at(-1);
+      return tail?.at===at&&!tail.step.capture&&tail.step.after.board===frame&&l.plies[disputed]?.origin==="corrected";
+    }))return result;
     const resumed=priorGuess&&(before.stage!=="ready"||state.stage==="takeback")&&recent.includes(priorGuess.anchor)&&at-priorGuess.anchor.at<1600&&
       priorGuess.snapshots.length<16?Object.freeze({...priorGuess,snapshots:frozen([...priorGuess.snapshots,Object.freeze({board:frame,at})])}):undefined;
     const guess=staleSource(recent,frame,at,solver,protectedCount)??lagged(recent,frame,at,solver)??resumed;
@@ -1915,6 +1984,14 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         Object.freeze({...pawn,step:short}),Object.freeze({...reply,step:take}),...match.plies.slice(i+2)],match.penalty);
       return ok(seen(frozen([match,variant]),at,"corrected"));
     }
+    const last=match.plies.at(-1);
+    if(last?.origin==="corrected"&&last.at===at&&previous.stage==="moving"){
+      const back=excursion(recent,last.step,at,solver,protectedCount);
+      if(back&&back.routes.length<limits.branches){
+        const start=back.prior.lines[0]!;
+        return ok(seen(frozen([...back.routes.map(r=>extend(start,r,at,"gap")),match]),at,"corrected"));
+      }
+    }
     const swap=sensors.knights(match.plies,at,protectedCount);
     if(swap){
       const start=line(match.plies.slice(0,-3),match.penalty);
@@ -1922,8 +1999,8 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     }
     const turn=sensors.secondTurn(match.plies,at,protectedCount);
     if(turn){
-      const start=line(match.plies.slice(0,turn.from),match.penalty);
-      return ok(seen(frozen([extend(start,turn.steps,at,"gap"),match]),at,"corrected"));
+      const extra=turn.map(t=>extend(line(match.plies.slice(0,t.from),match.penalty),t.steps,at,"gap"));
+      return ok(seen(frozen([...extra,match]),at,"corrected"));
     }
     const shorter=twoSlides(match.plies,at,protectedCount,solver);
     if(!shorter)return result;

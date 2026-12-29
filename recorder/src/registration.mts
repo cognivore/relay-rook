@@ -82,6 +82,8 @@ export function registration(solver:Engine){
         points.some(({board,at:t})=>t<a.at&&t>=a.at-1000&&board[a.step.from]==="."&&
           board[a.step.to]!==a.step.after.board[a.step.to]&&board[b.step.to]===b.step.after.board[b.step.to]))
         safe=Math.min(safe,i);
+      if(a.origin==="gap"&&b.at===a.at&&b.step.san.endsWith("+")&&
+         "rbq".includes(a.step.after.board[a.step.to]!.toLowerCase()))safe=Math.min(safe,i);
       // A slider reappearing on a crossing can be on its next
       // turn. Do not confirm an apparent repair during that lift.
       if(a.origin==="seen"&&b.origin==="disturbed"&&"rbq".includes(a.step.before.board[a.step.from]!.toLowerCase())&&
@@ -115,7 +117,7 @@ export function registration(solver:Engine){
   // The intervening move can arrive late. If a different landing of
   // the first slider was still visible during that handover, reconstruct
   // the reply and a fresh move by the slider from the earlier square.
-  function secondTurn(plies:readonly Ply[],at:number,locked:number):Alternative|undefined{
+  function secondTurn(plies:readonly Ply[],at:number,locked:number):readonly Alternative[]|undefined{
     for(let i=Math.max(locked,plies.length-4);i+1<plies.length;i++){
       const first=plies[i]!,second=plies[i+1]!,a=first.step,b=second.step,c=plies[i+2]?.step;
       if(at-first.at>2000||a.capture||a.castle||!"rbq".includes(a.after.board[a.to]!.toLowerCase())||
@@ -134,9 +136,21 @@ export function registration(solver:Engine){
       if(handover<0)continue;
       const during=reports[handover]!;
       if(during[end]===tag)continue;
-      for(const via of differences(base,during)){
-        if(via===a.to||during[via]!==tag||
-          !reports.slice(0,handover).some(p=>p[via]===tag&&p[b.from]===base[b.from]))continue;
+      const earlier=reports.slice(0,handover);
+      const stops=differences(base,during).filter(n=>during[n]===tag);
+      // A checking reply can keep the return trip in progress
+      // until the block. If the first piece passed the crossing
+      // before check, test its witnessed stops beyond that square.
+      if(c&&first.origin==="gap"&&first.at===second.at&&b.san.endsWith("+")&&
+         sameRay(a,c.to)&&Math.abs(c.to-a.from)<Math.abs(a.to-a.from)){
+        const passed=earlier.findIndex(p=>p[a.to]===tag);
+        if(passed>=0)for(const p of earlier.slice(passed+1))for(const n of differences(base,p)){
+          if(p[n]===tag&&sameRay(a,n)&&Math.abs(n-a.from)>Math.abs(a.to-a.from)&&!stops.includes(n))stops.push(n);
+        }
+      }
+      const found:Alternative[]=[];
+      for(const via of stops){
+        if(via===a.to||!earlier.some(p=>p[via]===tag&&p[b.from]===base[b.from]))continue;
         const alt=solver.moves(a.before,a.from).find(m=>m.to===via&&!m.capture);
         if(!alt||(via%8-a.from%8)*((a.to>>3)-(a.from>>3))!==
           (a.to%8-a.from%8)*((via>>3)-(a.from>>3)))continue;
@@ -150,8 +164,9 @@ export function registration(solver:Engine){
           if(!finish)continue;
           steps.push(finish);
         }
-        return Object.freeze({from:i,steps:Object.freeze(steps)});
+        found.push(Object.freeze({from:i,steps:Object.freeze(steps)}));
       }
+      if(found.length)return Object.freeze(found);
     }
   }
   function observe(previous:Placement|null,frame:Placement,at:number){
