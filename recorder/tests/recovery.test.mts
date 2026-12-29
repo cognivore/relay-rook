@@ -368,6 +368,49 @@ test("A bishop check and retreat survive a pawn sliding home during castling",()
   }
 });
 
+test("A pawn that briefly returns home across a cut need not erase two witnessed moves",()=>{
+  const {s,g,play,read,sign}=interrupted();
+  play("d4");play("b6",{h2:"."});play("h3",{f7:"."});play("f6");
+  read({h3:"."});take(s.interrupt());
+  const bump={f6:".",f7:"p"};
+  const resumed=play("h4",bump);
+  assert.ok(resumed.confirmed<=2);
+  play("d6",bump);
+  read({...bump,e2:"."});read({e2:"."});
+  play("e4");play("Bg4");read();
+  assert.ok(s.view().game.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("prefix");
+});
+
+test("A delayed pawn landing can change check during a bishop's return and the rook's reply",()=>{
+  const {s,g,play,read,sign}=interrupted("4kb2/4pp1r/Q1n3p1/8/8/6B1/R1P3P1/1n2K1N1 w - - 0 22");
+  play("Bf2");
+  const held={f8:"."};
+  read(held);play("g5",held);play("Qf1",held);play("e6",held);
+  read({...held,c2:"."});take(s.interrupt());
+  const short={c3:"P",c4:"."};
+  play("c4",short);play("Bb4+",short);play("Kd1",short);play("f6",short);play("Ra4",short);
+  const repaired=play("Re7");
+  assert.ok(repaired.confirmed<=4);
+  assert.ok(repaired.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  play("Kc1");play("Bd6");play("Rb4");read();
+  sign("prefix");
+});
+
+test("A later pawn still gets to move twice while an unrelated landing is being watched",()=>{
+  const {s,g,play,read,sign}=interrupted("r1bqkb1r/ppp1pppp/2n4n/3N4/8/7N/PPPPPPPP/R1BQKB1R w KQkq - 1 4");
+  const held={h2:"."};
+  read(held);play("Nxc7+",held);take(s.interrupt());
+  g.move("Qxc7");g.move("Rg1");play("a6",held);
+  read({...held,f2:"."});read({f2:"."});
+  play("f3");read({h3:"."});read({h3:".",c8:"."});play("Bxh3");
+  const queen={c7:"."};
+  read(queen);play("f4",queen);play("O-O-O",queen);play("a3",queen);
+  read({...queen,h3:"."});read({h3:"."});play("Be6");read();
+  assert.deepEqual(s.view().game.lines[0]!.plies.map(p=>p.step.san),g.history());
+  sign("prefix");
+});
+
 test("The lifted bishop can be recapturing on a square that used to hold its own pawn",()=>{
   const {s,read,play,g,sign}=interrupted("1n2k1nr/r4Npp/2pp4/2b1pK1b/N1P1P3/P7/7P/3R1B1R w k - 7 25");
   read({f7:"."});take(s.interrupt());

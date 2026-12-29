@@ -343,3 +343,21 @@ test("Two consecutive sweeps can miss the nearer square before a pawn comes back
   // Only the pawn on g3 can make the next capture.
   show(180,"gxh4");verify();
 });
+
+
+test("A rook stops one square short while the apparent victim lifts to reply",()=>{
+  for(const nextLift of [true,false]){
+    const {show,verify}=game("2k5/8/8/q7/8/R1P5/1P1P4/4K3 w - - 0 12");
+    assert.equal(show(430,"Ra4",{a5:"."}).confirmed,0);
+    const reply=show(735,"Qxc3",nextLift?{b2:"."}:{});
+    assert.deepEqual(moves(reply),["Ra4","Qxc3"]);
+    show(730,"b4");
+    verify();
+  }
+});
+
+test("The same missing queen can still be the target of a sliding capture",()=>{
+  const {show,verify}=game("2k5/8/8/q7/8/R1P5/1P1P4/4K3 w - - 0 12");
+  assert.equal(show(430,"",{a3:".",a4:"R",a5:"."}).confirmed,0);
+  show(500,"Rxa5");verify();
+});

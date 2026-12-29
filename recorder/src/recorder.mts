@@ -632,6 +632,26 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       }
     }
     if(corrected.length)return seen(corrected,at,"corrected");
+    // A missing target beside a slider can be the opponent lifting for
+    // the reply. If that very piece lands elsewhere (possibly with the
+    // next player already moving), replay both turns before gap search.
+    if(state.stage==="moving"&&previous&&previous!==frame&&!returnTo&&!state.possibleEnd.length&&limits.plies>=2){
+      const handoffs:Line[]=[];
+      for(const l of active){
+        const p=end(l),capture=crossingCapture(p,previous,solver);
+        if(!capture)continue;
+        for(const m of solver.overlap(p,previous)){
+          if(m.from!==capture.from)continue;
+          const first=extend(l,[m],priorAt,"overlap");
+          for(const reply of [...solver.direct(m.after,frame),...solver.overlap(m.after,frame)]){
+            if(reply.from!==capture.to)continue;
+            handoffs.push(extend(first,[reply],at,reply.after.board===frame?"seen":"overlap"));
+            if(handoffs.length>limits.branches)return hold("limit","Too many replies fit the crossing. Keep the original reports.");
+          }
+        }
+      }
+      if(sameBoard(handoffs))return end(handoffs[0]!).board===frame?seen(handoffs,at,"seen"):visible(handoffs,"overlap");
+    }
     const best=active[0]!;
     const vacant=delta;
     if(!reconnecting&&!returnTo&&active.length===1&&previous&&vacant.length===2){
@@ -812,7 +832,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     // while another piece is lifted. Give the next landing a chance to
     // prove the original double advance before recording a second turn.
     const watch=landing?.prefix.plies.length;
-    const adjusting=watch!==undefined&&active.some(l=>l.plies.slice(watch).some(({step:m})=>
+    const adjusting=watch!==undefined&&active.some(l=>l.plies.slice(watch,landing?.through).some(({step:m})=>
       m.before.board[m.from]?.toLowerCase()==="p"&&end(l).board[m.to]===m.before.board[m.from]&&frame[m.to]==="."&&
       solver.moves(m.before,m.from).some(alt=>doubleAdvance(alt)&&end(l).board[alt.to]==="."&&frame[alt.to]===m.before.board[m.from])));
     if(adjusting&&previous&&state.stage==="moving"&&likely.length){
@@ -949,7 +969,11 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           remaining-=repair.visited;
           if(repair.limited)return hold("limit","Could not check every repair in time. Continue recording and review the gap.");
           for(const fix of repair.alternatives){
-            if(found.length&&(fix.distance>1||fix.index!==l.plies.length-1||!["seen","corrected","gap"].includes(l.plies.at(-1)!.origin)||fix.extra.length!==1))continue;
+            // A revised landing from the outage can still explain an
+            // apparent extra turn when that same piece finally settles.
+            const watched=landing&&fix.index>=landing.prefix.plies.length&&fix.index<landing.through;
+            if(found.length&&(fix.distance>1||!watched&&(fix.index!==l.plies.length-1||
+              !["seen","corrected","gap"].includes(l.plies.at(-1)!.origin))||fix.extra.length!==1))continue;
             if(fix.extra.length>shortest)continue;
             if(fix.extra.length<shortest){revisions.length=0;shortest=fix.extra.length}
             const changed=fix.after.map((step,j)=>{
@@ -1108,7 +1132,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
   type Window=Readonly<{anchor:View;lines:readonly Line[];changes:number;absent:number|null}>;
   let recovery:Window|null=null;
   let exchange:View|null=null;
-  let landing:Readonly<{prefix:Line;until:number}>|null=null;
+  let landing:Readonly<{prefix:Line;through:number;until:number}>|null=null;
   function watchLanding(anchor:View,path:Line,at:number){
     const index=path.plies.findIndex(({step,at:landed})=>{
       if(landed!==at||step.castle||step.promotion||step.before.board[step.to]!==".")return false;
@@ -1118,7 +1142,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     });
     if(index<0||index<anchor.confirmed)return;
     const n=Math.min(index,anchor.common,landing?commonPrefix([landing.prefix,path]):Infinity);
-    landing=Object.freeze({prefix:line(path.plies.slice(0,n)),until:path.plies.length+6});
+    landing=Object.freeze({prefix:line(path.plies.slice(0,n)),through:path.plies.length,until:path.plies.length+6});
   }
   function bridge(frame:Placement,at:number){
     const pending=recovery;
@@ -1138,7 +1162,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     if(normal.pendingCastle&&normal.revisions===pending.anchor.revisions)return normal;
     // Complete castling and explicit physical takebacks have their own
     // checks. A lawful return to an earlier position can also be a repeat.
-    if(normal.revisions>pending.anchor.revisions&&normal.lines[0]!.plies.at(-1)?.origin==="restored")return normal;
+    if(normal.revisions>pending.anchor.revisions&&normal.lines[0]!.plies.at(-1)?.origin==="restored"&&pending.anchor.stage!=="moving")return normal;
     return track(pending,frame,at,null,normal);
   }
   function track(pending:Window,frame:Placement,at:number,previous:Placement|null,normal?:View):View{
