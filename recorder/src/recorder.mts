@@ -315,6 +315,23 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     // Do not wait for a duplicate packet. A subsequent position can still correct the last move.
     const next=active.flatMap(l=>solver.direct(end(l),frame).map(s=>extend(l,[s],at,"seen")));
     if(next.length){
+      // An ordinary capture on a crossing square and en passant after an
+      // unseen double push can produce exactly the same report.
+      if(!returnTo&&!reconnecting&&active.length===1&&next.length===1){
+        const l=active[0]!,prior=l.plies.at(-1),take=next[0]!.plies.at(-1)!.step;
+        if(prior&&prior.at===priorAt&&prior.origin!=="corrected"&&
+            l.plies.length>Math.max(protectedCount,state.confirmed)&&at-prior.at<500&&
+            take.capture&&take.to===prior.step.to&&Math.abs(prior.step.to-prior.step.from)===8&&
+            homePawn(prior.step.before.board,prior.step.from)){
+          const push=solver.moves(prior.step.before,prior.step.from).find(doubleAdvance);
+          const ep=push&&solver.direct(push.after,frame).find(m=>m.uci===take.uci);
+          if(push&&ep){
+            if(limits.branches<2)return hold("limit","A pawn capture and en passant both fit. Keep the earlier score.");
+            const revised=extend(line(l.plies.slice(0,-1),l.penalty),[push],prior.at,"corrected");
+            return seen(frozen([next[0]!,extend(revised,[ep],at,"seen")]),at,"corrected");
+          }
+        }
+      }
       const alternatives=lateAlternatives(next);
       if(alternatives.length+next.length>limits.branches)return hold("limit","Too many possible landings during the reply. Keep the original readings.");
       if(alternatives.length)return seen(frozen([...alternatives,...next]),at,"corrected");
@@ -456,6 +473,13 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         return hold("limit","Too many possible exchanges and landings. Keep the original readings.");
       if(continuations.length||landedLift.length)return seen([...landedLift,...continuations],at,"gap");
       const extra=differences(shared,frame);
+      // The capturing piece may pass its destination and come back before
+      // the next capture starts. Keep the existing line through both slides.
+      if(state.possibleEnd.some(l=>{
+        const take=l.plies.at(-1)?.step;
+        return crossingCapture(end(l),frame,solver)||take?.capture&&
+          crossingCapture(take.before,frame,solver,take.from)?.to===take.to;
+      }))return hold("moving","A capture is still crossing the board. Waiting for the final square.");
       if(extra.length<=2&&extra.every(i=>frame[i]===".")||state.possibleEnd.some(l=>solver.partial(end(l),frame).length))
         return hold("moving","A piece is lifted after a possible recapture. Waiting for the landing.");
       if(extra.some(i=>frame[i]!==".")){
@@ -781,6 +805,17 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           // apparently captured piece has had a chance to land elsewhere.
           set({possibleEnd:exact},false);
           return hold("moving","An exchange and a lift both fit. Waiting for the next landing.");
+        }
+        // One line may need a fresh move while another only needs the
+        // previous slide to finish. The reply's lift fits either order.
+        for(const l of active){
+          const prior=l.plies.at(-1)?.step;
+          if(!prior||l.plies.length<=protectedCount)continue;
+          const revised=handover(prior,frame,solver);
+          if(!revised||revised.after.board!==end(overlapping[0]!).board)continue;
+          if(overlapping.length>=limits.branches)
+            return hold("limit","Several slides fit the lift. Keep the original reports.");
+          overlapping.push(extend(line(l.plies.slice(0,-1),l.penalty),[revised],at,"corrected"));
         }
       }
       return visible(overlapping,"overlap");
@@ -1356,8 +1391,10 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           return changed?.origin==="corrected"&&changed.step.to===resolved.to&&
             resolved.plies[resolved.baseline-1]?.step.to===resolved.from;
         });
+        const lifted=shifted&&resolved.landed&&previous&&solver.partial(moving,previous)
+          .some(m=>m.uci===resolved.plies.at(-1)!.step.uci);
         if(resolved.complete&&(!shifted&&previous===moving.board&&state.stage==="ready"||
-            shifted&&resolved.landed&&(resolved.plies.length===resolved.baseline+1||duplicate))){
+            shifted&&resolved.landed&&(resolved.plies.length===resolved.baseline+1||duplicate||lifted))){
           const exact=inferred(state.lines,frame,at);
           if(!exact||exact.length+resume.length>limits.branches)
             return ok(set({stage:"limit",note:"Too many ways to distinguish a repeated move from a correction. Keep the original readings."}));

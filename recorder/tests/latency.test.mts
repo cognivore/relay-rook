@@ -165,6 +165,70 @@ test("An overshoot through the only pawn block cannot rewrite a checking queen m
   assert.deepEqual(score("live"),["Qa5+","c3","Kh7"]);
 });
 
+test("A pawn crosses e3 and e5 in one sweep while its reply arrives",()=>{
+  const {read,score}=trial();
+  read("d4");read("d6");
+  read("",{e2:".",e3:"P"});read("",{e2:".",e4:"P",e5:"P"});
+  read("e4",{},true);
+  const handover=read("Nf6");
+  assert.ok(handover.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")==="d4 d6 e4 Nf6"));
+  assert.deepEqual(score(),["d4","d6"]);
+  read("Nc3");assert.deepEqual(score("live"),["d4","d6","e4","Nf6","Nc3"]);
+});
+
+test("An ordinary pawn capture can also be en passant after an unseen double advance",()=>{
+  for(const [fen,push,reply,other] of [
+    ["4k3/8/8/8/3p4/8/4P3/4K3 w - - 0 1","e3","dxe3","e4"],
+    ["4k3/4p3/8/3P4/8/8/8/4K3 b - - 0 1","e6","dxe6","e5"]
+  ] as const){
+    const {read,score}=trial(fen);
+    read(push);
+    const capture=read(reply);
+    assert.deepEqual(capture.lines.map(l=>l.plies.map(p=>p.step.san)),[[push,reply],[other,reply]]);
+    assert.deepEqual(score(),[]);
+    const stable=trial(fen);
+    stable.read(push);stable.read();
+    assert.equal(stable.read(reply).lines.length,1);
+  }
+});
+
+test("A delayed release alone can finish a witnessed double capture",()=>{
+  const {read,g,score}=trial("8/8/2N5/1Pk1n3/8/8/6K1/8 w - - 0 1");
+  read("",{g2:"."});read("Kg3",{c6:"."});
+  read("",{c6:"n"});read("",{e5:".",c6:"."});
+  read("Nxc6",{},true);read("",{c6:"P"});read("bxc6");
+  assert.deepEqual(score("live"),g.history());
+});
+
+test("A hidden rook capture stays possible through two successive overshoots",()=>{
+  const {read,score,g}=trial("4rk2/8/8/8/8/8/r2R4/3R2K1 b - - 0 1");
+  read("",{e8:".",e6:"r"});read("",{e8:".",e3:"r"});read("",{e8:"."});
+  read("Re2",{},true);read("Rxe2");
+  read("",{e2:".",f2:"R"});read();read("",{e2:"."});
+  read("",{e2:".",a2:".",d2:"r"});read("",{e2:".",a2:".",f2:"r"});
+  read("Rxe2",{d1:".",d2:"R"});read("Rd8+");
+  assert.deepEqual(score("live"),g.history());
+});
+
+test("A late bishop return and the reply lift can fit two different histories",()=>{
+  const {read,score,g}=trial("4b1k1/R7/8/8/8/8/8/6K1 b - - 0 1");
+  read("",{e8:".",d7:"b"});read("",{e8:".",c6:"b",b5:"b"});read("Bb5");
+  read("",{a7:".",a6:"R",a5:"R"});read("Ra5",{b5:"."});
+  read("",{b5:".",c6:"b"});read("Bd7",{a5:"."});
+  const final=read("Ra1");
+  assert.ok(final.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  assert.deepEqual(score(),[]);
+});
+
+test("A new lift before a rook returns can corroborate the original landing",()=>{
+  const {read,g,score}=trial("8/5r2/8/R7/6k1/8/6K1/8 b - - 0 1");
+  read("",{f7:".",d7:"r"});read("",{f7:".",c7:"r"});read("Rb7");
+  read("Ra4+");read("",{g4:"."});read("Kg5");
+  read("",{g2:"."});read("Kg3",{b7:".",c7:"r"});
+  read("Rc7");read("Ra5+");
+  assert.deepEqual(score("live"),g.history());
+});
+
 test("GM3 sweeps retain competing orders, castle through a reply lift and recover a takeback",()=>{
   const turn=simulate("turn",160,50,100,3000,"sweep",1);
   assert.ok(turn.fits);assert.equal(turn.records.at(-1)!.confirmed,0);

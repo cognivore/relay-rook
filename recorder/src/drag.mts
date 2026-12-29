@@ -47,7 +47,8 @@ export function resumeSlide(m:Step,frame:Placement,solver:Engine){
 // After a freeze or a break an adjusted landing and reply can be the first
 // complete position. Retain the literal turn count alongside the correction.
 export function answeredSlide(m:Step,frame:Placement,solver:Engine):readonly [Step,Step]|undefined{
-  if(!slider(m)||frame[m.to]===m.after.board[m.to])return;
+  const pawn=m.before.board[m.from]!.toLowerCase()==="p"&&!m.capture&&!m.promotion&&Math.abs(m.to-m.from)===8;
+  if((!slider(m)&&!pawn)||frame[m.to]===m.after.board[m.to])return;
   for(const alt of solver.moves(m.before,m.from)){
     if(alt.to===m.to||!sameRay(m,alt.to)||frame[alt.to]===".")continue;
     const reply=solver.direct(alt.after,frame)[0];
