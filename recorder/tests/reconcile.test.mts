@@ -313,3 +313,16 @@ test("The exchange and both opening orders survive a bystander being nudged",()=
   assert.ok(final.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
   assert.deepEqual(score(),[]);
 });
+
+test("A slide and a reply between scans can be a repetition or a physical takeback",()=>{
+  const {read,g,score}=trial("3r4/3k1p2/4p3/pp1nP1Q1/6P1/8/5PKP/2RBq3 w - - 0 41");
+  read("Qg7");read("Ke7");
+  read("",{g7:".",g6:"Q"});
+  read("Qg5+",{},true);
+  assert.equal(read("Kd7").stage,"takeback");
+  read("",{g5:".",g7:"Q",g8:"Q"});
+  read("Qg7");
+  const reply=read("Re8");
+  assert.deepEqual(reply.lines.map(l=>l.plies.map(p=>p.step.san)),[g.history(),["Qg7","Re8"]]);
+  assert.deepEqual(score(),["Qg7"]);
+});

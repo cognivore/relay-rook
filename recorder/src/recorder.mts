@@ -647,13 +647,29 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       const last=l.plies.at(-1)?.step;
       return last&&solver.partial(last.before,frame).some(m=>m.castle);
     }))return hold("moving","The king and rook are moving. Waiting for the final squares.");
+    function slideWithReply(source:Line){
+      const tail=source.plies.at(-1);
+      if(!tail||source.plies.length<=protectedCount||limits.plies<2||
+          !(tail.origin==="seen"||tail.origin==="corrected"||tail.origin==="gap"))return;
+      const steps=answeredSlide(tail.step,frame,solver);
+      if(!steps)return;
+      const corrected=extend(line(source.plies.slice(0,-1),source.penalty),[steps[0]],tail.at,"corrected");
+      return Object.freeze({steps,answer:extend(corrected,[steps[1]],at,"seen")});
+    }
     // Never erase a move because of an old or out-of-order report.
     const earlier=previousPosition(frame,active);
     if(earlier){
       returnTo=earlier;
       const pairs=inferred(active,frame,at);
-      if(!pairs)return hold("limit","Too many ways to reach a previous position. Keep the original readings.");
-      set({possibleEnd:pairs},false);
+      // A piece crossing a square, finishing its slide, then receiving a
+      // reply can repeat a position without either player taking back.
+      const repeats=active.flatMap(l=>{
+        const slide=slideWithReply(l);
+        return slide?[slide.answer]:[];
+      });
+      if(!pairs||pairs.length+repeats.length>limits.branches)
+        return hold("limit","Too many ways to reach a previous position. Keep the original readings.");
+      set({possibleEnd:frozen([...repeats,...pairs])},false);
       return hold("takeback","An earlier position is back. Continue from here or restore the latest position.",[],Math.max(0,state.common-earlier.common));
     }
     // A lift can coexist with several earlier histories. In each one an
@@ -740,11 +756,8 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     }
     // A single scan can contain a long slide and the entire reply. Replay
     // both legally before treating their arrivals as displaced pieces.
-    const adjusted=active.length===1&&last&&plies.length>protectedCount&&limits.plies>=2&&
-      (last.origin==="seen"||last.origin==="corrected"||last.origin==="gap")?
-      answeredSlide(last.step,frame,solver):undefined;
-    const answered=last&&adjusted?extend(
-      extend(line(plies.slice(0,-1),best.penalty),[adjusted[0]],last.at,"corrected"),[adjusted[1]],at,"seen"):null;
+    const slide=active.length===1?slideWithReply(best):undefined;
+    const adjusted=slide?.steps,answered=slide?.answer;
     if(!answered&&!adjusting&&previous&&previous!==anchor.board&&likely.length){
       const fresh=likely.filter(l=>{
         const m=l.plies.at(-1)!.step;
