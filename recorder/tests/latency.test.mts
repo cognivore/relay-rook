@@ -1,0 +1,125 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {Chess} from "chess.js";
+import {initial,position,type Placement} from "../src/board.mts";
+import {transmit,type Injection} from "../src/faults.mts";
+import {laboratory} from "../src/lab.mts";
+import {sweep} from "../src/latency.mts";
+import {replay} from "../src/session.mts";
+import {parseTrace,settings,type Sample} from "../src/trace.mts";
+import {simulate} from "../web/simulator.mts";
+import {take,shift,trial} from "./trial.mts";
+
+const config=settings(take(position(initial)));
+const start=config.start.board;
+const sample=(at:number,board:Placement):Sample=>Object.freeze({kind:"sample",format:"simulation",at,board});
+const e4=shift(start,{e2:".",e4:"P"});
+
+test("A move within one sweep can appear on neither sensor or both, then settle",()=>{
+  const frames=Object.freeze([sample(0,start),sample(45,e4)]);
+  // Starting at rank eight, rank four is sampled at 40 ms and rank two
+  // at 60 ms. Starting at rank three, those samples are 70 and 10 ms.
+  const early=sweep(frames,80,0,0,0),late=sweep(frames,80,0,0,5);
+  assert.equal(early[1]!.board,shift(start,{e2:"."}));
+  assert.equal(late[1]!.board,shift(start,{e4:"P"}));
+  assert.equal(early[1]!.at,80);
+  assert.equal(early.at(-1)!.board,e4);
+  assert.equal(late.at(-1)!.board,e4);
+  assert.deepEqual(sweep(frames,0,0,0,5),late);
+  assert.ok(Object.isFrozen(late)&&late.every(Object.isFrozen));
+  assert.equal(Reflect.set(late[1]!,"at",0),false);
+  assert.equal(sweep([sample(0,start),sample(40,e4)],80,0,0,0)[1]!.board,e4);
+  assert.throws(()=>sweep([],80,0,0,0),/initial position/);
+  assert.throws(()=>sweep(frames,-5,0,0,0),/advance/);
+  assert.throws(()=>sweep([sample(0,start),sample(86400000,e4)],1,0,0,0),/recording limit/);
+});
+
+test("Independent delays apply to every change and a superseded landing stays cancelled",()=>{
+  const e3=shift(start,{e2:".",e3:"P"});
+  const frames=Object.freeze([sample(0,start),sample(10,e3),sample(30,e4)]);
+  const slowLanding=sweep(frames,8,60,0,0);
+  assert.ok(slowLanding.every(f=>f.board!==e3));
+  assert.equal(slowLanding.find(f=>f.board===shift(start,{e2:"."}))?.at,16);
+  assert.equal(slowLanding.find(f=>f.board===e4)?.at,96);
+  const slowLift=sweep([sample(0,start),sample(10,e4)],8,0,60,0);
+  assert.equal(slowLift.find(f=>f.board===shift(start,{e4:"P"}))?.at,16);
+  assert.equal(slowLift.find(f=>f.board===e4)?.at,72);
+});
+
+// Start the next lift 8 ms before the preceding landing. Remove a victim
+// after its own landing, even during the immediate recapture on d4.
+function handoffs(){
+  const game=new Chess(),frames:Sample[]=[sample(0,start)];
+  let at=0,board=start;
+  function show(t:number,patch:Readonly<Record<string,string>>){
+    board=shift(board,patch);frames.push(sample(t,board));
+  }
+  let arrival:Readonly<Record<string,string>>|undefined;
+  for(const san of "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6".split(" ")){
+    const m=game.move(san);
+    at+=80;
+    show(at,{[m.from]:"."});
+    if(arrival)show(at+8,arrival);
+    if(m.captured)show(at+60,{[m.to]:"."});
+    arrival=Object.freeze({[m.to]:m.color==="w"?m.piece.toUpperCase():m.piece});
+  }
+  assert.ok(arrival);
+  show(at+88,arrival);
+  assert.equal(board,take(position(game.fen())).board);
+  show(at+650,{});
+  show(at+1200,{e1:".",e8:".",d5:"K",e5:"k"});
+  return Object.freeze({frames:Object.freeze(frames),truth:Object.freeze(game.history())});
+}
+
+test("A 500 ms pipeline delay preserves rapid captures and starts the hold on receipt",()=>{
+  const {frames,truth}=handoffs();
+  for(const seed of [0,3,8,15])for(const delay of [0,500]){
+    const source=sweep(frames,25,10,50,seed),lab=laboratory(config);
+    const last=source.at(-1)!;
+    function send(e:Injection){
+      const {status,outcome}=lab.inject(Object.freeze({...e,at:e.at+delay}));
+      assert.equal(outcome,"accepted");
+      const {confirmed,lines}=status.game;
+      assert.deepEqual(lines[0]!.plies.slice(0,confirmed).map(p=>p.step.san),truth.slice(0,confirmed));
+      return status;
+    }
+    transmit(source,seed<8?"clean":"relay",seed,3000,Object.freeze({send}));
+    const signal=lab.session().view().signal;
+    assert.ok(signal?.due);
+    assert.ok(signal.since>=frames.at(-1)!.at+delay);
+    const tick=(time:number)=>send(Object.freeze({...last,at:time-delay,action:"tick",why:""}));
+    assert.equal(tick(signal.due-1).signature,null);
+    const signed=tick(signal.due);
+    assert.equal(signed.decision?.result,"1/2-1/2");
+    assert.equal(signed.decision?.through,truth.length);
+    assert.equal(signed.signature?.heldMs,3000);
+    assert.equal(signed.signature?.incomplete,false);
+    const saved=take(parseTrace(lab.trace()));
+    assert.deepEqual(saved.events.filter(e=>e.kind==="sample").map(e=>e.at),source.map(f=>f.at+delay));
+    const game=new Chess();game.loadPgn(take(replay(saved)).pgn());
+    assert.deepEqual(game.history(),truth);
+  }
+});
+
+test("A pawn overshoot cannot rewrite an earlier single push into a double push",()=>{
+  const {read,verify,score}=trial();
+  read("Nf3");read("h6");read("Nc3");read("Nf6");read("d4");
+  read("",{h5:"p"});
+  read("",{h6:".",h4:"p"});
+  assert.equal(score("live")[1],"h6");
+  read("h5");read("e4");verify();
+});
+
+test("GM3 sweeps retain competing orders, castle through a reply lift and recover a takeback",()=>{
+  const turn=simulate("turn",160,50,100,3000,"sweep",1);
+  assert.ok(turn.fits);assert.equal(turn.records.at(-1)!.confirmed,0);
+  const disputed=simulate("unknown",50,75,0,3000,"sweep",4);
+  assert.ok(disputed.fits);assert.equal(disputed.records.at(-1)!.confirmed,0);
+  const castle=simulate("castle",40,160,15,3000,"sweep",0);
+  assert.equal(castle.records.at(-1)!.moves,"1. O-O Kd7");
+  for(const [period,place,clear,seed] of [[50,75,0,1],[100,0,75,18]] as const){
+    const game=simulate("undo",period,place,clear,3000,"sweep",seed);
+    assert.equal(game.records.at(-1)!.moves,"1. e4 c5 2. Nc3");
+    assert.equal(take(replay(take(parseTrace(game.trace)))).pgn(),game.confirmedPgn);
+  }
+});

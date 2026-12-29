@@ -27,5 +27,7 @@ export function warning(){
     announced=true;
     return "warn";
   }
-  return Object.freeze({sample,tick,interrupt,reset});
+  // A replay may schedule an idle tick on its virtual clock.
+  const due=()=>pending&&!announced?pending.at+settleMs:null;
+  return Object.freeze({sample,tick,interrupt,reset,due});
 }

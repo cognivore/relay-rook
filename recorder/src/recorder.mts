@@ -1,6 +1,7 @@
 import {cells,differences,invalid,ok,side,type Parsed,type Placement,type Position,type Step} from "./board.mts";
 import {contested,displacement,follow,type Shadow,type Alternatives} from "./shadow.mts";
 import {central,centre} from "./result.mts";
+import {invisibleReturn,lagged} from "./retiming.mts";
 import {continuationsAfterBreak,hiddenTurns} from "./recovery.mts";
 import {reconcile} from "./reconcile.mts";
 import {registration} from "./registration.mts";
@@ -50,6 +51,9 @@ function splitAdvance(route:Route){
 }
 const maximumPlies=1024;
 export function recorder(start:Position,policy?:SearchLimits){
+  return assemble(start,policy);
+}
+function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:View;protectedCount:number}>){
   const limits=Object.freeze({...policy??standard});
   // Reserve a fifth ply for a split pawn advance or a witnessed lift and return.
   // An explicit caller budget also caps this alternative.
@@ -65,7 +69,7 @@ export function recorder(start:Position,policy?:SearchLimits){
   type Rewind=Readonly<{sources:readonly Line[];common:number;removed:number}>;
   let shadows:readonly Alternatives[]=frozen([]),returnTo:Rewind|null=null;
   let beforeLanding:Placement|null=null;
-  let state=startView(start),evidence:readonly Placement[]=frozen([]),protectedCount=0;
+  let state=restore?.view??startView(start),evidence:readonly Placement[]=frozen([]),protectedCount=restore?.protectedCount??0;
   let beforeSignal:Readonly<{view:View;rewind:Rewind|null}>|null=null;
   const sensors=registration(solver);
   const end=(x:Line)=>x.plies.at(-1)?.step.after??start;
@@ -878,6 +882,16 @@ export function recorder(start:Position,policy?:SearchLimits){
           for(const route of trial.routes)repaired.push(extend(l,route,at,"gap",score(route,evidence)));
         }
       }
+      // Two same-colour landings can precede the other player's delayed
+      // destination. Restoring that origin would manufacture a round trip.
+      // A fresh landing must be able to recover either order of the pair.
+      if(depth===4&&changes.length===5&&arrivals.length===2&&
+        arrivals.every(i=>anchor.board[i]==="."&&side(frame[i]!)===anchor.turn)&&
+        changes.filter(i=>side(anchor.board[i]!)===anchor.turn).length===2&&
+        repaired.length&&repaired.every(l=>{
+          const out=l.plies.at(-3)!,back=l.plies.at(-1)!;
+          return out.step.from===back.step.to&&out.step.to===back.step.from;
+        }))return hold("moving","Two landings appeared before the reply. Waiting for its destination.");
       if(sameBoard(repaired))return visible(repaired.sort((a,b)=>a.penalty-b.penalty),"gap");
       if(repaired.length)return hold("disturbed","Several board repairs would work. Check the displaced pieces.");
       if(depth===tryExactThrough&&localNoise(anchor.board,frame))
@@ -1278,7 +1292,51 @@ export function recorder(start:Position,policy?:SearchLimits){
     }
     return ok(attempt(frame,at,previous,priorAt));
   }
+  let recent:readonly View[]=frozen([]);
+  function observed(frame:Placement,at:number):Parsed<View>{
+    const before=state;
+    const result=observe(frame,at);
+    // Scratch replays cannot start another replay. Explicit search limits
+    // do not grant an extra budget for retrospective reconstruction.
+    if(restore||policy||result.kind!=="ok"||before.board===frame)return result;
+    if(!before.board||before.stage==="waiting"||before.stage==="reconnect"||before.stage==="signal"||
+       before.stage==="takeback"||before.reviewFrom!==null||unresolved||recovery||landing){
+      recent=frozen([]);
+      return result;
+    }
+    // The trace stays unmodified. Keep at most 16 distinct observed boards.
+    recent=frozen([...recent.slice(-15),before]);
+    if(before.stage==="ready"&&state.stage==="ready")return result;
+    const guess=lagged(recent,frame,at);
+    if(!guess||state.stage==="takeback"||state.stage==="signal"||state.pendingCastle)return result;
+    const trial=assemble(start,policy,{view:guess.anchor,protectedCount});
+    for(const scan of guess.snapshots){
+      const x=trial.observe(scan.board,scan.at);
+      if(x.kind==="invalid")return result;
+    }
+    const alternate=trial.view();
+    if(alternate.stage==="unmatched"&&state.stage==="ready"&&invisibleReturn(state,guess.anchor.common)){
+      preserveGap(guess.anchor,guess.anchor.common);
+      return ok(set({note:"The delayed reading conflicts with the inferred return of a piece. Kept the earlier score for review."}));
+    }
+    const lift=alternate.stage==="moving"&&state.stage!=="ready"&&solver.partial(current(alternate),frame).length>0;
+    if((alternate.stage!=="ready"&&!lift)||alternate.board!==frame||alternate.pendingCastle||alternate.uncertainFrom!==null)return result;
+    const other=alternate.lines;
+    const fresh=other.filter(a=>!state.lines.some(b=>a.plies.length===b.plies.length&&commonPrefix([a,b])===a.plies.length));
+    if(!fresh.length)return result;
+    // Prefer a witnessed transfer to adding turns just to accommodate a
+    // stale square. Retain competing lines of equal length for later play.
+    const shorter=state.lines.every(l=>l.plies.length>other[0]!.plies.length);
+    const all=state.stage==="ready"&&!shorter?[...fresh,...state.lines]:[...other];
+    if(all.length>limits.branches)return result;
+    recent=frozen([]);shadows=frozen([]);beforeSignal=null;
+    if(alternate.reviewFrom!==null)preserveGap(alternate,alternate.reviewFrom);
+    const revised=seen(all,at,"corrected");
+    return ok(set({note:"A delayed reading on "+guess.name+" can explain the earlier movement. Checked the intervening reports.",
+      stage:alternate.stage,confirmed:Math.min(revised.confirmed,alternate.confirmed)}));
+  }
   function interrupt(){
+    recent=frozen([]);
     if(state.stage!=="reconnect"&&state.stage!=="waiting"&&(!returnTo||state.possibleEnd.length||shadows.length)){
       const lines=recovery?.lines??frozen([...state.lines,...state.possibleEnd,...shadows.flatMap(group=>group.map(s=>line(s.plies)))]);
       recovery=Object.freeze({anchor:recovery?.anchor??state,lines,changes:0,absent:null});
@@ -1347,9 +1405,9 @@ export function recorder(start:Position,policy?:SearchLimits){
     }
     return invalid("That decision is unavailable for the current position. Keep the score and review the visible choices.");
   }
-  return Object.freeze({view:()=>state,observe,interrupt,resolve:(version:number,cmd:Command)=>{
+  return Object.freeze({view:()=>state,observe:observed,interrupt,resolve:(version:number,cmd:Command)=>{
     const chosen=resolve(version,cmd);
-    if(chosen.kind==="ok")beforeSignal=null;
+    if(chosen.kind==="ok"){beforeSignal=null;recent=frozen([])}
     return chosen;
   }});
 }

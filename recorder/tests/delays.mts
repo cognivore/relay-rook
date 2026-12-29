@@ -10,7 +10,7 @@ import {take} from "./trial.mts";
 
 // Expected gesture after the full three-second hold, independent of move recovery.
 const results:Readonly<Record<Example,Result|null>>=Object.freeze({
-  bishop:null,repair:null,loss:null,undo:null,turn:null,rights:null,castle:null,
+  bishop:null,drag:null,repair:null,loss:null,undo:null,turn:null,rights:null,castle:null,
   gesture:"1/2-1/2",ruling:"0-1",pawn:"1-0",unknown:"1/2-1/2",
 });
 const timing=[[0,0,0],[25,10,50],[50,75,0],[100,0,75],[160,50,100],[250,150,100]] as const;

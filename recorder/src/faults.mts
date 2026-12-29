@@ -1,9 +1,13 @@
 import {cells,type Placement} from "./board.mts";
 import type {Sample} from "./trace.mts";
 import {centre} from "./result.mts";
+import {transmitSpike} from "./spikes.mts";
 
 export const profiles=Object.freeze([
   {id:"clean",title:"Pro · 36 bytes",hint:"The board reports normally. Vary the sampling interval and sensor delays separately."},
+  {id:"burst",title:"Lag spike · queued reports",hint:"The link stays open while reports queue for 200–700 ms. The app receives them in order in one burst. The hold starts when the kings reach the app."},
+  {id:"freeze",title:"Lag spike · frozen square",hint:"One square keeps its old reading for 200–700 ms while the others update. Watch the missing or duplicated piece clear on the next refresh."},
+  {id:"sweep",title:"Staggered sensors",hint:"The board reads one rank at a time. A full scan takes the selected report interval, or 80 ms with On each change."},
   {id:"relay",title:"Relay · 38 bytes",hint:"The same positions arrive in the longer Relay Rook packet layout."},
   {id:"blackout",title:"Drop the link",hint:"Players carry on through a radio outage. A previous connection sends a stale callback after reconnect."},
   {id:"echo",title:"Duplicate and late",hint:"A previous position arrives late on the current connection, followed by repeated fresh values."},
@@ -61,7 +65,8 @@ export function scans(frames:readonly Sample[],period:number,place:number,clear:
 }
 
 type Action="data"|"relay"|"short"|"unknown"|"wrong-layout"|"lost"|"restart"|"stale"|"tick"|"drop"|"regress";
-export type Injection=Readonly<{at:number;index:number;board:Placement;visible:boolean;action:Action;why:string}>;
+export type Injection=Readonly<{at:number;index:number;board:Placement;visible:boolean;action:Action;why:string;
+  physical?:Placement;sampledAt?:number}>;
 export type VirtualBoard=Readonly<{send:(event:Injection)=>void}>;
 
 // The virtual radio knows only the physical schedule. No chess moves, expected
@@ -72,6 +77,10 @@ export function transmit(source:Scans,profile:Profile,seed:number,hold:number|nu
   if(!final)throw new Error("A simulated connection needs its initial board report. The sensor schedule was empty.");
   const changes=source.filter((frame,i)=>i===0||frame.board!==source[i-1]?.board);
   const roll=(Math.imul(seed,1664525)+1013904223)>>>0;
+  if((profile==="burst"||profile==="freeze")&&changes.length>1){
+    const i=1+roll%(changes.length-1);
+    return transmitSpike(source,changes[i-1]!.board,changes[i]!,profile,roll,radio);
+  }
   // Split at an actual change to give each outage its own fresh report.
   // The existing single-outage profiles retain their seed schedules.
   const split=profile==="twice"&&changes.length>=5?Math.floor((changes.length-1)/2):null;

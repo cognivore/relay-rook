@@ -5,6 +5,7 @@ import {settings,type Event,type Trace} from "./trace.mts";
 
 export const examples=Object.freeze([
   {id:"bishop",title:"The bishop that stopped short",hint:"The board reports Bd3. Bxf7+ later forces Bc4, even with Black’s reply already in the record."},
+  {id:"drag",title:"Overshoot and slide back",hint:"White slides a rook past a5, then pulls it back as Black lifts a pawn. The capture crosses six more sensors in 150 ms."},
   {id:"repair",title:"Three hands on the board",hint:"A rook disappears, a second piece slips sideways and the knight is already airborne as the rook comes back."},
   {id:"loss",title:"Two turns in one report",hint:"No stable position survives between the moves in each pair. Watch both moves appear at once."},
   {id:"undo",title:"Play on after a takeback",hint:"The players rewind three half-moves and play the Sicilian. Both lines survive in the trace."},
@@ -36,6 +37,7 @@ export function synthetic(board:Placement,relay=false){
 }
 export function lesson(id:Example):Lesson{
   const fen=id==="rights"?"4k3/8/8/8/3p4/8/4P3/4K1N1 w - - 0 1":
+    id==="drag"?"7k/7p/8/8/8/8/8/R5K1 w - - 0 1":
     id==="pawn"?"rnbqk1nr/p1pp1ppp/1p2p3/8/1bPP4/2N5/PP2PPPP/R1BQKBNR w KQkq - 2 4":
     id==="castle"?"4k3/4p3/8/8/8/8/8/R3K2R w KQ - 0 1":initial;
   const config=settings(known(position(fen)));
@@ -67,6 +69,19 @@ export function lesson(id:Example):Lesson{
       play("Nc6","The knight lands. The bishop still reads d3.",wrong);
       play("Bxf7+","A bishop on d3 could never reach f7. The earlier landing is revised to c4.");
       play("Kxf7","Replay the reply on the corrected board.");break;
+    }
+    case "drag":{
+      for(const square of ["a2","a3","a4","a5","a6"]){
+        const patch={a1:".",[square]:"R"};
+        show(square==="a6"?"The rook overshoots a5 by one square.":"The rook slides across "+square+".",patch,120);
+        if(square==="a2")show("A second reading catches the rook on a2.",patch,20);
+      }
+      play("Ra5","White slides back to a5 as Black lifts the h-pawn.",{h7:"."});
+      play("h5","The pawn lands on h5.");
+      show("White removes the pawn before moving the rook.",{h5:"."});
+      for(const square of ["b5","c5","d5","e5","f5","g5"])
+        show("The rook passes "+square+" on its way to h5.",{a5:".",h5:".",[square]:"R"},25);
+      play("Rxh5+","White completes the capture with check.");break;
     }
     case "repair":{
       show("The rook drops off a1.",{a1:"."});
@@ -111,7 +126,7 @@ export function lesson(id:Example):Lesson{
       const odd={a2:".",a5:"P"};
       show("The position suggests a three-square pawn move. Play is never stopped by the recorder.",odd);
       const signal={...odd,e1:".",e8:".",d4:"K",e5:"k"};
-      show("Both kings are on dark centre squares. The players signal a Black win.",signal);
+      show("Both kings are on dark centre squares. The players signal a Black win.",signal,2400);
       show("Three seconds have elapsed. The last supported move is Nc6. The cause stays open.",signal,3000);
       return Object.freeze({trace:Object.freeze({config,events:Object.freeze(events)}),notes:Object.freeze(notes),truth:Object.freeze(g.history())});
     }

@@ -265,3 +265,44 @@ test("A second missed pair does not decide whether the opening pawn used one tur
   assert.equal(echo.fits,true);
   assert.doesNotMatch(echo.confirmedPgn,/1\. a4/);
 });
+
+test("A firmware pipeline delays arrivals without deleting crossings or starting a hold early",()=>{
+  for(const id of ["drag","gesture","ruling"] as const){
+    for(const profile of ["clean","burst","sweep","freeze"] as const){
+      const baseline=simulate(id,0,0,0,3000,profile,18);
+      const slow=simulate(id,0,0,0,3000,profile,18,500);
+      assert.equal(slow.latency,500);
+      assert.deepEqual(slow.records.map(r=>[r.at-500,r.reported,r.moves,r.result,r.warn]),
+        baseline.records.map(r=>[r.at,r.reported,r.moves,r.result,r.warn]));
+      assert.ok(slow.records.filter(r=>r.action==="data").every(r=>r.at-r.sampledAt>=500));
+      const replayed=take(replay(take(parseTrace(slow.trace))));
+      assert.equal(replayed.pgn(),slow.confirmedPgn);
+    }
+  }
+  for(const n of [Infinity,0.1,-1,2001])assert.throws(()=>simulate("drag",0,0,0,3000,"clean",1,n),/delivery delay/);
+});
+
+test("Simulation marks when the live recorder would warn and keeps the slip independent",()=>{
+  const dispute=simulate("ruling");
+  const unreconciled=dispute.records.find(x=>x.stage==="unmatched")!;
+  assert.deepEqual(dispute.records.filter(x=>x.warn).map(x=>x.at),[unreconciled.at+2000]);
+  assert.equal(dispute.records.at(-1)?.result,"0-1");
+  for(const id of ["gesture","unknown","drag","repair"] as const)
+    assert.ok(simulate(id).records.every(x=>!x.warn));
+  const drag=simulate("drag");
+  assert.equal(drag.trueLine,"Ra5 h5 Rxh5+");
+  assert.equal(drag.records.at(-1)!.confirmed,3);
+  assert.ok(drag.records.filter(x=>x.event<7).every(x=>x.confirmed===0));
+});
+
+test("A delayed black pawn cannot decide which of two White landings came first",()=>{
+  for(let seed=0;seed<16;seed++){
+    const run=simulate("unknown",50,75,0,3000,"sweep",seed);
+    assert.ok(run.fits,"Missing the played order for sweep "+seed);
+    const last=run.records.at(-1)!;
+    assert.equal(last.confirmed,0,"Premature move order for sweep "+seed);
+    assert.equal(last.result,"1/2-1/2");
+    assert.equal(last.partial,true);
+    assert.ok(run.records.every(frame=>!frame.options.some(s=>/Nc6|Na6|Nh6|Nf6/.test(s))),"No unseen knight trip");
+  }
+});
