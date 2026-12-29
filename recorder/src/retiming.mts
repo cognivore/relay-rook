@@ -15,6 +15,13 @@ export function lagged(history:readonly View[],frame:Placement,at:number){
   if(unpaired.length!==1)return;
   const k=unpaired[0]!,from=old[k]!,to=frame[k]!,landing=to!==".";
   const tag=landing?to:from;
+  // A lift and landing on consecutive reports already have a partner.
+  // Reusing a much older lift can resurrect a captured piece of this kind.
+  const prior=history.at(-2)!;
+  if(landing&&changed.length===1&&end.stage==="moving"&&prior.stage==="ready"&&prior.board){
+    const lifted=differences(prior.board,old);
+    if(lifted.length===1&&prior.board[lifted[0]!]===tag&&old[lifted[0]!]===".")return;
+  }
   for(let i=history.length-1;i>0;i--){
     const step=history[i]!,previous=history[i-1]!.board,board=step.board;
     if(!previous||!board||previous[k]!==from||at-step.at>1000)return;

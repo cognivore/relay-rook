@@ -194,3 +194,21 @@ test("The pawn can be lifted for capture before the overshooting rook reappears"
     show(20,"",{a5:".",h5:".",[sq]:"R"});
   show(25,"Rxh5+");verify();
 });
+
+test("A bishop picked up and placed again cannot reuse the other bishop's capture",()=>{
+  const {read,g,score}=trial("6k1/p7/1q1n4/8/5B2/8/P7/4KB2 w - - 0 1");
+  read("Be2");
+  read("Kh8");
+  read("",{d6:"."});
+  read("",{d6:".",f4:"."});
+  read("Bxd6");
+  read("",{d6:"."});
+  read("",{d6:".",b6:"."});
+  read("Qxd6");
+  read("a3");
+  read("a6");
+  read("",{e2:"."});
+  const v=read("Bd3");
+  assert.equal(v.stage,"ready");
+  assert.deepEqual(score("live"),g.history());
+});
