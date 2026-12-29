@@ -1,12 +1,14 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {Chess} from "chess.js";
-import {initial,placement,position} from "../src/board.mts";
+import {index,initial,placement,position} from "../src/board.mts";
 import {recorder,type View} from "../src/recorder.mts";
 import {pgn} from "../src/score.mts";
 import {shift,take,trial} from "./trial.mts";
 import {detour} from "./off-axis.mts";
 import {turn} from "./broadcast.mts";
+import {handover} from "../src/drag.mts";
+import {engine} from "../src/search.mts";
 
 const rook="7k/7p/8/8/8/8/8/R5K1 w - - 0 1";
 const moves=(v:View)=>v.lines[0]!.plies.map(p=>p.step.san);
@@ -30,6 +32,43 @@ function game(fen=initial){
   show(0);
   return {show,verify};
 }
+
+test("Two lifts only support a pawn return when the other side can legally castle",()=>{
+  const solver=engine();
+  for(const [rank,rights,legal] of [["4k3","Q",true],["4k3","-",false],["2r1k3","Q",false]] as const){
+    const p=take(position(rank+"/3p4/8/8/8/8/8/R3K3 b "+rights+" - 0 1"));
+    const far=solver.moves(p,index("d7")).find(s=>s.uci==="d7d5");
+    assert.ok(far);
+    const frame=shift(p.board,{d7:".",d6:"p",a1:".",e1:"."});
+    assert.equal(handover(far,frame,solver)?.uci,legal?"d7d6":undefined);
+  }
+});
+
+test("An overshoot returns while both castling pieces are in hand",()=>{
+  const {show,verify}=game("r2qk2r/pp1n1ppp/2pbpn2/3p4/2P3b1/1P2PN2/PB1PBPPP/RN1Q1RK1 w kq - 4 8");
+  show(90,"",{d2:"."});
+  show(65,"d3");
+  show(260,"",{d3:"."});
+  show(65,"",{d3:".",d4:"P"});
+  show(195,"",{d3:"."});
+  const lifted=show(65,"",{e8:".",h8:"."});
+  assert.deepEqual(moves(lifted),["d3"]);
+  assert.equal(lifted.stage,"moving");
+  show(65,"O-O");
+  show(130,"",{b1:"."});
+  show(130,"Nbd2");
+  show(260,"Re8");
+  show(260,"h3");
+  show(260,"Bh5");
+  show(260,"",{d3:"."});
+  show(130,"d4");
+  show(65,"",{a8:"."});
+  show(65,"",{a8:".",b8:"r"});
+  show(195,"",{a8:"."});
+  show(65,"Rc8");
+  show(260,"Rc1");
+  verify();
+});
 
 test("An overshooting rook comes back as Black lifts a pawn. The sliding capture has no extra king moves",()=>{
   for(const pace of [5,38,120,300]){

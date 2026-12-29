@@ -7,6 +7,24 @@ function histories(v:View){
   return v.lines.map(l=>l.plies.map(p=>p.step.san).join(" "));
 }
 
+test("A fresh king lift must not erase the two escapes that fit a frozen square",()=>{
+  const {read,g,score}=trial("8/7P/8/5Q1K/8/k7/7q/8 w - - 3 85");
+  read("Kg5",{g5:"."});
+  read("Qg3+",{g5:"."});
+  read("Kf6");
+  const queen=read("Qh4");
+  const alternatives=histories(queen);
+  assert.equal(alternatives.length,2);
+  assert.ok(alternatives.includes(g.history().join(" ")));
+  read("",{f6:"."});
+  const continued=histories(read("Kf7"));
+  for(const earlier of alternatives)assert.ok(continued.includes(earlier+" Kf7"),"Missing "+earlier+" Kf7 in "+continued.join(" or "));
+  read("Ka2");
+  const ending=read("Qe6+");
+  assert.ok(histories(ending).includes(g.history().join(" ")));
+  assert.deepEqual(score(),[]);
+});
+
 test("Two sliding pieces can meet on a single unreported square",()=>{
   const {read,score}=trial("1Q6/2B3pk/5p1p/8/4bP1P/6P1/1R5K/3q4 w - - 1 50");
   read("",{b2:".",d2:"R"});

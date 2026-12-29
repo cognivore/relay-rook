@@ -1929,6 +1929,13 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         const exact=state.stage==="ready"?state.lines.filter(l=>{
           if(commonPrefix([l,prior.lines[0]!])<Math.min(prior.confirmed,from))return false;
           if(l.plies.length<=options[0]!.plies.length)return true;
+          // An isolated lift and landing can extend multiple histories
+          // through a gap. Keep those witnessed continuations alongside
+          // a shorter reconstruction of the same position.
+          const landed=l.plies.at(-1);
+          if(before.stage==="moving"&&before.lines.length>1&&landed?.origin==="seen"&&landed.at===at&&
+            before.board?.[landed.step.from]==="."&&differences(landed.step.before.board,before.board).length===1&&
+            before.lines.some(b=>b.plies.length+1===l.plies.length&&commonPrefix([b,l])===b.plies.length))return true;
           const stop=l.plies[from],reply=l.plies[from+1],last=l.plies[from+2];
           return l.plies.length===from+3&&stop&&reply&&last&&last.origin==="seen"&&
             stop.step.to===last.step.from&&stop.at<reply.at&&reply.at<last.at&&

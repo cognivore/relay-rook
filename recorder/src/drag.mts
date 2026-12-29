@@ -217,8 +217,11 @@ export function handover(m:Step,frame:Placement,solver:Engine):Step|undefined{
       const moves=solver.moves(alt.after,from);
       return extra.every(i=>i===from||moves.some(next=>next.to===i&&next.after.board[i]===frame[i]));
     }
+    // Two empty squares can be the king and rook of a legal castle
+    // or both pieces lifted during a capture.
     if(extra.length===2&&extra.every(i=>frame[i]==="."))
-      return solver.partial(alt.after,frame).some(next=>next.capture&&extra.includes(next.to)&&extra.includes(next.from));
+      return solver.partial(alt.after,frame).some(next=>next.castle||
+        next.capture&&extra.includes(next.to)&&extra.includes(next.from));
     return extra.length===1&&solver.partial(alt.after,frame).some(next=>
       extra.every(i=>side(frame[i]==="."?alt.after.board[i]!:frame[i]!)===alt.after.turn||next.capture&&next.to===i));
   });
