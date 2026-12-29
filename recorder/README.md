@@ -21,6 +21,14 @@
 
 Games are stored on this device. If saving stalls, leave the app open, save each pending trace and use **Retry save**. At eight queued games the app pauses to preserve them. Reconnect after recovery. In **Archive**, use **Open trace** for a saved file. Continuing a recording preserves the original. Simulated traces stay separate from live games.
 
+## Play through a bad reading
+
+Leave **Board warning** on and try **Settings → Test sound** before a casual game. If one position still has no explanation after two seconds, the app beeps once and asks you to check the board. Muting it leaves the visual warning on. The beep makes no ruling about legality. An ordinary lift, competing legal histories and a king gesture stay quiet.
+
+Keep playing while someone centres a piece. A piece sliding along a file may light up several squares, even one past the intended destination. The live score can move back. On a board that reports repeatedly, a second sample of a passing square can still be provisional. A later reply can settle it. If the board looks right but the warning persists, save the trace including the moves on both sides of the problem.
+
+For a quick physical check, play **1. e4 e5 2. Bc4 Nc6**. Slide the bishop from f1 through c4 to b5 and back to c4, with Black already lifting the b8 knight. Continue **3. Bxf7+ Kxf7**. The final line should contain one bishop move to c4 and the capture. Try the same sequence at different speeds. Keep the original reports for any mismatch.
+
 ## Test a board
 
 Start in **Test board** with an empty board. Move the selected piece through the 64 targets, lifting it between readings. Export the CSV. Report intervals alone cannot measure the physical delay of a lift or landing. For that test, film the pieces and display together with a visible clock. Compare each move against the trace, including any missing intermediate readings.
@@ -59,7 +67,9 @@ npm run record -- --replay /absolute/path/to/trace.rook --out .
 const run = RookSimulation.simulate("bishop", 0, 0, 0, 3000, "storm", 17)
 ```
 
-The arguments select a scenario from `RookSimulation.menu`, scan period, placement delay, lift delay, hold time, a profile from `RookSimulation.faults` and a seed. This example drops the knight reply and bishop capture, then recovers both from the recapture. Sensor timings are whole milliseconds from 0 to 500. A zero period reports changes. Use `null` for manual signing. Seeds range from 0 to 999999. Compare `run.records`, `run.confirmedPgn`, `run.estimate` and `run.trace`.
+The arguments select a scenario from `RookSimulation.menu`, scan period, placement delay, lift delay, hold time, a profile from `RookSimulation.faults`, a seed and an optional fixed transport delay of 0–2,000 ms. This example drops the knight reply and bishop capture, then recovers both from the recapture. Sensor timings are whole milliseconds from 0 to 500. A zero period reports changes. Use `null` for manual signing. Seeds range from 0 to 999999. Compare `run.records`, `run.confirmedPgn`, `run.estimate` and `run.trace`.
+
+Try `simulate("drag", 50, 10, 50, 3000, "burst", 1, 250)` to add a quarter second to every delivery and queue some reports for another 200–700 ms. Switch to `"freeze"` to leave a single square stale while others change, or `"sweep"` to read the ranks at different times. In sweep mode a zero interval means an 80 ms scan. A fixed delay shifts the entire stream. Different lift and placement delays can change the apparent order of events. The simulator marks a warning on the timeline and stays silent.
 
 Try `simulate("pawn", 0, 0, 0, 3000, "storm", 1)` on the same object. The first report of e4 is lost. A displaced pawn reads on f3 while Black replies. The players straighten it as White lifts a bishop. Step through e5 and the next reply to see the corrected line. With `"twice"`, the link drops once in each half of play if there are enough changes. The previous link sends a late callback on each reconnection. Very short examples have a single interruption.
 
@@ -68,5 +78,7 @@ Try `simulate("pawn", 0, 0, 0, 3000, "storm", 1)` on the same object. The first 
 - `node tests/stress.mts --radio --seed=17` checks single and repeated outages. Add `--case=radio-twice:0` to inspect the first game with both interruptions.
 - `npm run stress:scans` replays every GM3 scenario across all connection profiles, six combinations of scan and sensor delays and three seeds. It checks the confirmed PGN against the moves played, the three-second signing hold, the partial label on shortened signed games and replay of the downloaded trace. An unsigned game may still have provisional moves.
 - For tournament replay, decompress the December 2024 or December 2025 Lichess broadcast archive from https://database.lichess.org/#broadcasts as `evidence/2024.pgn` or `evidence/2025.pgn`. The reader checks the edition digest before returning games. Run `node tests/stress.mts --blitz=2025` or `rust-script tests/sweep.rs 17 4 --blitz=2025` for four workers. Archive moves come from Lichess broadcasts under CC BY-SA 4.0. Sensor faults, timings and king placements are simulated.
+
+- With the same archive, `npm run stress:handling -- --blitz=2024 --mode=overshoot --seed=39247` tests slides past the target and returns. Select `asymmetric` for different lift and placement delays, `sweep` for staggered scans, `burst` or `freeze` for lag spikes, or `combined` for overlapping faults. Add `--game=642` for the observations and moves of one game. To distribute the full set, run `rust-script tests/sweep.rs 39247 16 --blitz=2024 --handling`. Each worker has its own seed. Use the seed in its JSON file to reproduce a case. Measurement runs write results even on mismatches. Read the counts and issues in each file.
 
 Count incorrect signed moves, shorter marked scores and temporary false confirmations separately. A matching final position alone cannot verify a game.
