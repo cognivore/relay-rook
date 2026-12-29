@@ -1,10 +1,18 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {ratedScore} from "./ratings.mts";
+import {ratedScore,sampleOf} from "./ratings.mts";
 import {evaluate} from "./adjudicate.mts";
 import {replay} from "../src/session.mts";
 import {lesson} from "../src/examples.mts";
 import {take} from "./trial.mts";
+test("Each band has three disjoint chronological samples. Omitted samples still select the original games",()=>{
+  assert.deepEqual(sampleOf("0"),sampleOf("0:1"));
+  assert.deepEqual(sampleOf("3:2"),{group:3,sample:2,from:1024,until:2048});
+  assert.equal(sampleOf("1:2").until,sampleOf("1:3").from);
+  assert.ok(Object.isFrozen(sampleOf("2:3")));
+  for(const bad of ["","4:1","2:0","2:4","0:","2:2:2","01","1:2\n"])
+    assert.throws(()=>sampleOf(bad),/rating group/);
+});
 test("Select rated standard blitz only within the same band and retain no player information",()=>{
   const entry='[Event "Rated Blitz game"]\n[White "E2E_PRIVATE_CANARY"]\n[Result "1-0"]\n[BlackElo "1201"]\n[WhiteElo "1200"]\n\n1. e4 { [%clk 0:03:00] } 1... e5 2. Nc3 1-0';
   const parsed=ratedScore(entry);

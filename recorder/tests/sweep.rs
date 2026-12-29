@@ -15,7 +15,7 @@ enum Scope {
     Variable,
     Blitz2024,
     Blitz2025,
-    Rated(u8),
+    Rated { group: u8, sample: u8 },
 }
 
 #[derive(Clone, Copy)]
@@ -50,8 +50,8 @@ fn trial(
         Scope::Variable => {
             node.args(["--long", "--case=variable"]);
         }
-        Scope::Rated(group) => {
-            node.arg(format!("--rated={group}"))
+        Scope::Rated { group, sample } => {
+            node.arg(format!("--rated={group}:{sample}"))
                 .arg(format!("--split={index}/{workers}"));
         }
         Scope::Blitz2024 | Scope::Blitz2025 => {
@@ -85,6 +85,16 @@ fn trial(
     fs::rename(&path, folder.join(format!("{seed}.json")))?;
     Ok(())
 }
+fn rated(mode: &str) -> io::Result<Scope> {
+    let (group, sample) = match mode.as_bytes() {
+        [g @ b'0'..=b'3'] => (*g - b'0', 1),
+        [g @ b'0'..=b'3', b':', n @ b'1'..=b'3'] => (*g - b'0', *n - b'0'),
+        _ => return Err(Error::other(
+            "Choose a rating group from 0 to 3 and an optional sample from 1 to 3, for example --rated=2:3. No trials started.",
+        )),
+    };
+    Ok(Scope::Rated { group, sample })
+}
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let (input, patterns) = match args.as_slice() {
@@ -98,8 +108,9 @@ fn main() -> io::Result<()> {
         [_, _, mode] if mode == "--variable" && matches!(patterns, Patterns::All) => Scope::Variable,
         [_, _, mode] if mode == "--blitz=2024" => Scope::Blitz2024,
         [_, _, mode] if mode == "--blitz=2025" => Scope::Blitz2025,
-        [_, _, mode] if matches!(patterns, Patterns::Handling) && matches!(mode.as_str(),
-            "--rated=0" | "--rated=1" | "--rated=2" | "--rated=3") => Scope::Rated(mode.as_bytes()[8] - b'0'),
+        [_, _, mode] if matches!(patterns, Patterns::Handling) && mode.starts_with("--rated=") => {
+            rated(&mode["--rated=".len()..])?
+        }
         _ => return Err(Error::other(
             "Use rust-script tests/sweep.rs FIRST_SEED WORKERS [--long|--blitz=2024|--blitz=2025] [--radio] or use --variable alone. For drag and latency measurements select a Blitz edition or --rated=0 through --rated=3 and --handling.",
         )),

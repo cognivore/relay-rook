@@ -30,9 +30,14 @@ export function ratedScore(entry:string){
   return Object.freeze({band:band(Number(white[1])),result,body});
 }
 
+export function sampleOf(level:string){
+  const selected=/^([0-3])(?::([1-3]))?$/.exec(level);
+  if(!selected)throw new Error("Choose a rating group from 0 to 3 and optionally a sample from 1 to 3, for example --rated=2:3.");
+  const group=Number(selected[1]),sample=Number(selected[2]??1);
+  return Object.freeze({group,sample,from:(sample-1)*count,until:sample*count});
+}
 export async function rated(level:string,split:string|undefined,focus?:number){
-  if(!/^[0-3]$/.test(level))throw new Error("Choose a blitz rating group with --rated=0, 1, 2 or 3.");
-  const {part,parts}=partitionOf(split),group=Number(level);
+  const {part,parts}=partitionOf(split),{group,sample,from,until}=sampleOf(level);
   const hash=createHash("sha256");
   const games:Match[]=[];
   const decoder=new TextDecoder("utf-8",{fatal:true});
@@ -40,22 +45,23 @@ export async function rated(level:string,split:string|undefined,focus?:number){
   for await(const block of createReadStream("evidence/ratings.pgn",{end:size})){
     if(!Buffer.isBuffer(block))throw new Error("The rated prefix must be PGN bytes.");
     hash.update(block);
-    if(seen===count)continue;
+    if(seen===until)continue;
     const entries=(pending+decoder.decode(block,{stream:true})).split(/\n(?=\[Event ")/);
     pending=entries.pop()!;
     if(pending.length>1_000_000)throw new Error("A PGN entry exceeded the one million character input limit.");
     for(const entry of entries){
       const score=ratedScore(entry);
       if(!score||score.band!==group)continue;
-      const id=seen++;
+      const id=seen++-from;
+      if(id<0)continue;
       if(id%parts===part&&(focus===undefined||focus===id))games.push(moves(id,score.result,score.body));
-      if(seen===count)break;
+      if(seen===until)break;
     }
   }
   const actual=hash.digest("hex");
   if(actual!==digest)throw new Error("The 128 MiB December 2025 PGN prefix must match "+digest+". Got "+actual+". No games selected.");
-  if(seen!==count)throw new Error("Expected "+count+" complete same-band blitz games. Found "+seen+". Discard this batch.");
+  if(seen!==until)throw new Error("Sample "+sample+" requires "+until+" complete same-band blitz games. Found "+seen+". Discard this batch.");
   if(!games.length)throw new Error("The requested game is outside the selected 1,024-game group or partition.");
-  const source=Object.freeze({group,band:bands[group]!,part,parts,digest,count});
+  const source=Object.freeze({group,sample,from,band:bands[group]!,part,parts,digest,count});
   return Object.freeze({source,games:Object.freeze(games)});
 }
