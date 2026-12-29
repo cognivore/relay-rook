@@ -1,4 +1,4 @@
-import {cells,differences,side,type Placement,type Position} from "./board.mts";
+import {cells,differences,side,type Placement,type Position,type Step} from "./board.mts";
 import type {Engine,Route,SearchLimits} from "./search.mts";
 
 const near=(i:number,j:number)=>Math.abs(i%8-j%8)<=1&&Math.abs((i>>3)-(j>>3))<=1;
@@ -32,68 +32,91 @@ function targets(board:Placement,frame:Placement){
   return Object.freeze([...found]);
 }
 
-// In a two-move blackout the first arrival can be missing entirely
-// or sit on a neighbouring sensor. Seeing it on its old sensor only
-// counts if the board reported that piece lifted before the break.
-function quietPair(p:Position,frame:Placement,diff:readonly number[],beforeBreak:Placement|null){
-  if(diff.length<2||diff.length>4)return null;
-  const other=diff.find(i=>frame[i]==="."&&side(p.board[i]!)!==p.turn);
-  const reply=diff.find(i=>p.board[i]==="."&&side(frame[i]!)!==p.turn);
-  if(other===undefined||reply===undefined||p.board[other]!==frame[reply])return null;
-  if(diff.length===2){
-    if(!beforeBreak)return null;
-    const lifted=differences(p.board,beforeBreak),from=lifted[0];
-    if(lifted.length!==1||from===undefined||beforeBreak[from]!=="."||side(p.board[from]!)!==p.turn)return null;
-    return Object.freeze({from,landing:from,other,reply});
-  }
-  const from=diff.find(i=>frame[i]==="."&&side(p.board[i]!)===p.turn);
-  if(from===undefined)return null;
-  const landing=diff.find(i=>p.board[i]==="."&&side(frame[i]!)===p.turn);
-  if(diff.length===4&&(landing===undefined||frame[landing]!==p.board[from]))return null;
-  return Object.freeze({from,landing,other,reply});
-}
-
+type Context=Readonly<{beforeBreak:Placement|null;openingLift:boolean;checkReturn:boolean}>;
 type Choices=Readonly<{paths:readonly Route[];visits:number;limited:boolean}>;
 // Each path has a legal end position. A zero-length path represents
 // continued handling. The caller keeps distinct rights and move orders.
 export function continuationsAfterBreak(p:Position,frame:Placement,previous:Placement|null,
-    solver:Engine,limits:SearchLimits,beforeBreak:Placement|null):Choices{
+    solver:Engine,limits:SearchLimits,context:Context):Choices{
+  const {beforeBreak,openingLift}=context;
   let visits=0;
   const paths:Route[]=[];
   const finish=(limited:boolean):Choices=>Object.freeze({paths:Object.freeze(paths),visits,limited});
   const fresh=previous===null;
+  // One to three moves by distinct pieces can be visible together on
+  // reconnect. One of the landings may be missing or a sensor away, even
+  // if the literal board is also legal. Check the whole position after
+  // every candidate route. A lift alone is not a new move.
+  function arrivals(diff:readonly number[],returned?:number){
+    const arrived=diff.filter(i=>frame[i]!==".");
+    const origins=diff.filter(i=>p.board[i]!=="."&&frame[i]===".");
+    if(returned!==undefined){origins.push(returned);arrived.push(returned)}
+    if(arrived.length<1||arrived.length>3||origins.length===0||origins.length>6)return true;
+    const max=Math.min(3,limits.plies,origins.length);
+    const missing=origins.length>arrived.length;
+    function search(pos:Position,path:Route,hidden:Step|null):boolean{
+      for(const from of origins){
+        if(side(pos.board[from]!)!==pos.turn||pos.board[from]!==p.board[from]||path.some(m=>m.from===from))continue;
+        if(visits>=limits.nodes)return false;
+        visits++;
+        for(const m of solver.moves(pos,from)){
+          if(m.castle||m.promotion||path.some(prev=>prev.to===m.to))continue;
+          const piece=m.after.board[m.to]!;
+          let suspect=hidden;
+          if(frame[m.to]!==piece){
+            if(hidden!==null||frame[m.to]!=="."||
+              !(missing||arrived.some(i=>frame[i]===piece&&near(i,m.to))))continue;
+            suspect=m;
+          }else if(!arrived.includes(m.to))continue;
+          const length=path.length+1;
+          if(suspect!==null&&(length>=2||m.capture)&&length>=arrived.length){
+            const changed=differences(m.after.board,frame);
+            const to=suspect.to;
+            const other=changed.find(i=>i!==to);
+            // The last piece lifted might not have landed yet. Only
+            // infer a missing arrival with evidence from a capture,
+            // a reply or a pre-break lift followed by further play.
+            const witnessed=suspect.capture||suspect!==m&&(length===2||beforeBreak?.[suspect.from]===".");
+            const offset=changed.length===2&&other!==undefined&&near(to,other)&&
+              m.after.board[other]==="."&&frame[other]===m.after.board[to];
+            if(changed.includes(to)&&(offset||changed.length===1&&witnessed)){
+              paths.push(Object.freeze([...path,m]));
+              if(paths.length>limits.branches)return false;
+            }
+          }
+          if(length<max&&length<arrived.length+Number(missing)&&
+              !search(m.after,Object.freeze([...path,m]),suspect))return false;
+        }
+      }
+      return true;
+    }
+    return search(p,Object.freeze([]),null);
+  }
+  const diff=differences(p.board,frame);
+  if(limits.plies>=2&&(fresh||openingLift)){
+    if(!arrivals(diff))return finish(true);
+    // If only the opponent moved, our piece may have been bumped back
+    // onto its own sensor. Keep quiet adjacent landings until a repair.
+    // The visible reply alone cannot prove an unseen out-and-back.
+    const dest=diff.find(i=>frame[i]!==".");
+    if(fresh&&diff.length===2&&dest!==undefined&&p.board[dest]==="."&&side(frame[dest]!)!==p.turn&&
+       diff.some(i=>p.board[i]===frame[dest]&&frame[i]===".")){
+      const lifted=beforeBreak?differences(p.board,beforeBreak):[];
+      const witness=lifted.length===1&&beforeBreak?.[lifted[0]!]==="."&&side(p.board[lifted[0]!]!)===p.turn?lifted[0]:undefined;
+      for(let i=0;i<64;i++)if((witness===undefined||i===witness)&&side(p.board[i]!)===p.turn&&
+         !arrivals(diff,i))return finish(true);
+    }
+  }
   if(fresh){
     // A long move may have landed next to the first reported destination.
     // Demand the original lift and exact piece identity. Its actual arrival
     // or a conflicting move must distinguish a slip from the literal route.
-    const diff=differences(p.board,frame);
     const from=diff.find(i=>frame[i]==="."),to=diff.find(i=>p.board[i]===".");
     if(diff.length===2&&from!==undefined&&to!==undefined&&frame[to]===p.board[from]&&
         "bBrRqQ".includes(frame[to]!)){
       for(const m of solver.moves(p,from)){
         if(m.to!==to&&p.board[m.to]==="."&&near(m.to,to))
           paths.push(Object.freeze([m]));
-      }
-    }
-    const pair=limits.plies>=2?quietPair(p,frame,diff,beforeBreak):null;
-    if(pair){
-      const {from,landing,other,reply}=pair;
-      if(++visits>limits.nodes)return finish(true);
-      const moves=solver.moves(p,from);
-      // A literal pair already has its own path and landing watcher.
-      // A missing piece could have been captured by the reply. Also
-      // keep quiet landings until the piece reappears or play rules out
-      // the alternatives.
-      if(!moves.some(m=>m.to===landing))for(const step of moves){
-        if(step.castle||step.promotion||step.capture||frame[step.to]!==".")continue;
-        if(landing!==undefined&&!near(step.to,landing))continue;
-        if(++visits>limits.nodes)return finish(true);
-        for(const answer of solver.moves(step.after,other)){
-          if(answer.to!==reply||answer.capture||answer.castle||answer.promotion||
-              differences(answer.after.board,frame).length!==(landing===undefined?1:2))continue;
-          paths.push(Object.freeze([step,answer]));
-          if(paths.length>limits.branches)return finish(true);
-        }
       }
     }
   }
@@ -125,6 +148,34 @@ export function continuationsAfterBreak(p:Position,frame:Placement,previous:Plac
       }
     }
     if(paths.length>limits.branches)return finish(true);
+  }
+  // A piece lifted just before the outage and back on its old sensor
+  // can be the first and last move around a three-ply interval. Only
+  // open that fifth ply against a four-ply explanation of the whole
+  // board. Check both legs, including checks, pins and changed rights.
+  if(fresh&&context.checkReturn&&beforeBreak){
+    const lifted=differences(p.board,beforeBreak),from=lifted[0];
+    if(lifted.length===1&&from!==undefined&&beforeBreak[from]==="."&&p.board[from]===frame[from]&&
+        side(frame[from]!)===p.turn&&frame[from]!.toLowerCase()!=="p"){
+      if(++visits>limits.nodes)return finish(true);
+      for(const out of solver.moves(p,from)){
+        if(out.castle||out.capture||frame[out.to]!==".")continue;
+        const copy=frame.split("");
+        copy[out.to]=frame[from]!;copy[from]=".";
+        const prior=cells(copy.join(""));
+        if(prior.kind!=="ok")return finish(true);
+        const middle=solver.gap(out.after,prior.value,3,{...limits,nodes:limits.nodes-visits});
+        visits+=middle.visits;
+        if(middle.limited)return finish(true);
+        for(const route of middle.routes){
+          if(++visits>limits.nodes)return finish(true);
+          for(const back of solver.direct(route.at(-1)!.after,frame)){
+            if(back.from===out.to&&back.to===from)paths.push(Object.freeze([out,...route,back]));
+            if(paths.length>limits.branches)return finish(true);
+          }
+        }
+      }
+    }
   }
   const checked=new Set<string>();
   if(fresh)for(const route of paths.slice()){

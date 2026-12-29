@@ -49,9 +49,9 @@ function splitAdvance(route:Route){
 const maximumPlies=1024;
 export function recorder(start:Position,policy?:SearchLimits){
   const limits=Object.freeze({...policy??standard});
-  // Reserve a fifth ply solely to test a split pawn advance on reconnect.
+  // Reserve a fifth ply for a split pawn advance or a witnessed lift and return.
   // An explicit caller budget also caps this alternative.
-  const splitDepth=policy?limits.plies:5;
+  const outageDepth=policy?limits.plies:5;
   // On a fresh link a single visible move can also be a two-step slide
   // via many different squares. Allow a second set of histories until
   // the next landing resolves whose turn it is. Respect explicit caps.
@@ -138,6 +138,7 @@ export function recorder(start:Position,policy?:SearchLimits){
     // reached by the same piece. Let the regular correction logic watch
     // for a repair before promoting live moves. A heartbeat is not play.
     let safe=contested(shadows,next.lines[0]!.plies,next.at);
+    if(recovery)safe=Math.min(safe,commonPrefix([next.lines[0]!,...recovery.lines]));
     if(landing){
       const moves=next.lines[0]!;
       if(next.stage==="ready"&&moves.plies.length>=landing.until)landing=null;
@@ -541,8 +542,8 @@ export function recorder(start:Position,policy?:SearchLimits){
     // prove the original double advance before recording a second turn.
     const watch=landing?.prefix.plies.length;
     const adjusting=watch!==undefined&&active.some(l=>l.plies.slice(watch).some(({step:m})=>
-      m.before.board[m.from]?.toLowerCase()==="p"&&frame[m.to]==="."&&
-      solver.moves(m.before,m.from).some(alt=>doubleAdvance(alt)&&alt.to!==m.to&&frame[alt.to]===m.before.board[m.from])));
+      m.before.board[m.from]?.toLowerCase()==="p"&&end(l).board[m.to]===m.before.board[m.from]&&frame[m.to]==="."&&
+      solver.moves(m.before,m.from).some(alt=>doubleAdvance(alt)&&end(l).board[alt.to]==="."&&frame[alt.to]===m.before.board[m.from])));
     if(adjusting&&previous&&state.stage==="moving"&&likely.length){
       const lift=differences(anchor.board,previous);
       if(lift.length===1&&lift.every(i=>previous[i]==="."&&frame[i]==="."))
@@ -615,10 +616,10 @@ export function recorder(start:Position,policy?:SearchLimits){
       // turn. The two histories have opposite turns on the same board.
       // Preserve them until an actual continuation decides the order.
       if((reconnecting||pair&&depth===2&&doubleAdvance(first.step))&&
-          found.length&&active.length===1&&!returnTo&&depth%2===0&&depth<splitDepth){
+          found.length&&active.length===1&&!returnTo&&depth%2===0&&depth<outageDepth){
         const alternatives:Line[]=[];
         if(reconnecting&&found.some(l=>l.plies.slice(-depth).some(p=>p.step.before.turn===anchor.turn&&doubleAdvance(p.step)))){
-          const longer=solver.gap(anchor,frame,depth+1,{...limits,nodes:remaining,plies:splitDepth});
+          const longer=solver.gap(anchor,frame,depth+1,{...limits,nodes:remaining,plies:outageDepth});
           if(longer.limited)return hold("limit","Several pawn orders fit the missing readings. Keep the original reports.");
           remaining-=longer.visits;
           for(const path of longer.routes)if(splitAdvance(path))alternatives.push(extend(best,path,at,"gap"));
@@ -843,7 +844,12 @@ export function recorder(start:Position,policy?:SearchLimits){
       let next=cache.get(p.fen);
       if(!next){
         next=continuationsAfterBreak(p,frame,previous,solver,
-          {...limits,branches:recoveryBranches,nodes:limits.nodes-visits},anchor.stage==="moving"?anchor.board:null);
+          {...limits,branches:recoveryBranches,nodes:limits.nodes-visits},Object.freeze({
+            beforeBreak:anchor.stage==="moving"?anchor.board:null,
+            openingLift:changes===1&&absent!==null&&p.board===current(anchor).board,
+            checkReturn:outageDepth>=5&&normal?.stage==="ready"&&normal.lines.some(l=>
+              l.plies.length===source.plies.length+4&&l.plies.at(-4)?.at===at)
+          }));
         cache.set(p.fen,next);
         visits+=next.visits;
       }
@@ -891,6 +897,12 @@ export function recorder(start:Position,policy?:SearchLimits){
     const result=unchanged?(unresolved||landing?set({},false):normal):seen(leaders,at,previous||normal&&normal.gaps>anchor.gaps?"seen":"gap");
     if(result.stage==="limit"||settled)return result;
     recovery=Object.freeze({anchor,lines:all,changes:changes+1,absent});
+    // If the only competing readings differ by one adjacent sensor,
+    // keep watching the other square in the background. The live board
+    // is exact. The landing guard still delays confirmation while a
+    // player straightens it, including during the next player's turn.
+    if(board===frame&&all.every(l=>end(l).board===frame||
+      l.plies.length===leaders[0]!.plies.length&&displacement(end(l),frame,l.plies,at)))return set({},false);
     return set({stage:"disturbed",uncertainFrom:Math.min(anchor.confirmed,commonPrefix([...all,anchor.lines[0]!])),
       note:"A piece may still be in hand after reconnecting. Checking the next landing before confirming the moves."});
   }
@@ -916,7 +928,7 @@ export function recorder(start:Position,policy?:SearchLimits){
         // A first king transfer can look like two new moves from the
         // unrewound line. Reaching a gesture settles neither history.
         beforeSignal=Object.freeze({view:state,rewind:returnTo});
-      }else if(state.stage==="ready"&&current(state).board===previous){
+      }else if((state.stage==="ready"||state.stage==="disturbed"&&beforeSignal)&&current(state).board===previous){
         // Preserve an ordinary legal step into the centre as a possible
         // final move. It does not by itself confirm the step, rewrite an
         // earlier move or choose between competing histories.
@@ -944,9 +956,15 @@ export function recorder(start:Position,policy?:SearchLimits){
       // back from the neighbouring square during a break.
       const pending=recovery;
       recovery=null;
-      if(pending?.anchor.stage==="ready"&&pending.anchor.lines.some(l=>l.plies.at(-4)?.step.before.board===frame)){
-        // The most recent four plies already returned here. An identical
-        // fresh report cannot distinguish a quiet link from another cycle.
+      if(pending?.anchor.stage==="ready"&&pending.anchor.lines.some(l=>{
+        if(l.plies.at(-4)?.step.before.board===frame)return true;
+        // Three observed moves can also be the end of a shuttle. Check
+        // whether one legal move now re-enters that same three-ply line.
+        const first=l.plies.at(-3)?.step,last=l.plies.at(-1)?.step;
+        return first&&last&&first.from===last.to&&first.to===last.from&&
+          solver.direct(end(l),first.before.board).length>0;
+      })){
+        // An identical report cannot distinguish a quiet link from a cycle.
         preserveGap(pending.anchor,pending.anchor.common);
       }
       if(pending?.anchor.board && pending.anchor.stage==="moving" && !returnTo){
@@ -1070,7 +1088,7 @@ export function recorder(start:Position,policy?:SearchLimits){
     return ok(attempt(frame,at,previous,priorAt));
   }
   function interrupt(){
-    if(state.stage!=="reconnect"&&state.stage!=="waiting"&&!state.pendingCastle&&(!returnTo||state.possibleEnd.length||shadows.length)){
+    if(state.stage!=="reconnect"&&state.stage!=="waiting"&&(!returnTo||state.possibleEnd.length||shadows.length)){
       const lines=recovery?.lines??frozen([...state.lines,...state.possibleEnd,...shadows.flatMap(group=>group.map(s=>line(s.plies)))]);
       recovery=Object.freeze({anchor:recovery?.anchor??state,lines,changes:0,absent:null});
     }

@@ -15,12 +15,12 @@ function interrupted(fen=initial){
   function play(move:string,changes?:Readonly<Record<string,string>>){
     g.move(move);return read(changes);
   }
-  function sign(match:"complete"|"partial"|"prefix"="complete"){
+  function sign(match:"complete"|"partial"|"prefix"="complete",result:"1-0"|"0-1"="1-0"){
     const keys:Record<string,string>={};
     for(const p of g.board().flat())if(p?.type==="k")keys[p.square]=".";
-    sample(report({...keys,d5:"k",e4:"K"}));
+    sample(report(result==="1-0"?{...keys,d5:"k",e4:"K"}:{...keys,d4:"K",e5:"k"}));
     const signed=take(s.advance(s.view().at+3000));
-    assert.equal(signed.decision?.result,"1-0");
+    assert.equal(signed.decision?.result,result);
     const saved=new Chess();saved.loadPgn(s.pgn());
     const recorded=saved.history(),moves=g.history();
     assert.deepEqual(recorded,moves.slice(0,recorded.length),"The slip may omit disputed plies but must never substitute a different history.");
@@ -366,6 +366,202 @@ test("A bishop check and retreat survive a pawn sliding home during castling",()
     assert.deepEqual(s.view().game.lines[0]!.plies.map(p=>p.step.san),g.history());
     sign(link==="continuous"?"complete":"prefix");
   }
+});
+
+test("An invisible first pawn push and an independent reply cannot manufacture a knight trip",()=>{
+  const {g,s,read,play,sign}=interrupted();
+  take(s.interrupt());g.move("a3");play("Nc6",{a3:".",a2:"P"});
+  read({a3:".",a2:"P"});read({b1:"."});
+  play("Nc3");play("Nh6");read();sign();
+});
+
+test("A lost complete shuttle can start one move before a recently observed repetition",()=>{
+  const {s,read,play,sign}=interrupted("8/pp1r1kp1/2n1pb2/3r4/2R3P1/1P2BN2/P3RPK1/8 b - - 0 27");
+  play("e5");play("Nd2");play("Bd8");play("Nf3");take(s.interrupt());
+  read();read();sign("prefix");
+  assert.ok(s.view().signature?.incomplete);
+});
+
+test("A hidden exchange by identical pawns cannot move past a later castle",()=>{
+  const {s,g,read,play,sign}=interrupted("r1bq1rk1/pp3pb1/2n1p1p1/2pPN1Pp/3P1P1P/2N1P3/PP1Q4/R3KB1R b KQ - 0 14");
+  play("exd5");play("Bg2");play("Be6");play("Rd1");take(s.interrupt());
+  g.move("cxd4");g.move("exd4");play("Ne7");read();
+  for(const m of ["O-O","Rc8","Qf2","Nf5","Rd2"])play(m);
+  read();
+  assert.ok(s.view().game.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("prefix");
+});
+
+test("A captured pawn lifted before a break cannot be assigned an extra push",()=>{
+  const {s,g,read,play,sign}=interrupted("rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2");
+  play("Nf3");play("e6");play("d4");play("cxd4");
+  read({d4:"."});read({d4:".",f3:"."});take(s.interrupt());
+  const slip={d4:".",d3:"N"};
+  play("Nxd4",slip);assert.ok(read(slip).confirmed<=4);play("a6",slip);play("h3",slip);
+  read({...slip,d8:"."});play("Qc7");play("Bd3");play("b5");read();
+  assert.ok(s.view().game.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("prefix");
+});
+
+test("A lifted knight can return after five missed plies instead of an invented rook route",()=>{
+  const {s,g,read,play,sign}=interrupted("8/1pk2p2/p2rb1p1/2n1p2p/2P1P2P/P2BP1P1/2P2R2/3RK3 w - - 5 31");
+  play("Rf6");play("Nd7");play("Rf1");read({d7:"."});take(s.interrupt());
+  for(const m of ["Nc5","Rd2","Rb6","Rdf2"])g.move(m);
+  play("Nd7");read();play("Kd2");read({h5:"."});
+  play("Kd8",{h5:"."});play("Rxf7",{h5:"."});read({h5:".",e6:"."});play("Bxf7");
+  g.move("Rxf7");play("a5");read();
+  const alternatives=s.view().game.lines;
+  assert.ok(alternatives.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  assert.ok(alternatives.every(l=>l.plies[3]!.step.from===l.plies[7]!.step.to&&
+    l.plies[3]!.step.to===l.plies[7]!.step.from));
+  sign("partial");
+});
+
+test("A pawn that has already advanced again is not an old repair during a new lift",()=>{
+  const {g,s,read,play,sign}=interrupted("7k/2p1r1p1/1p1nNq1p/p2P1p2/P1P2Q2/1P2R1P1/5PK1/8 w - - 4 48");
+  play("Qf3");play("Kg8");take(s.interrupt());
+  const drift={b6:".",a6:"p"},held={e2:"."};
+  for(const m of ["Qe2","g5","f3"])play(m,drift);
+  read({...drift,f5:"."});play("f4");read({e3:"."});play("Re5");play("fxg3");read({f3:"."});
+  play("f4");read(held);
+  for(const m of ["Nf5","fxg5","hxg5","Re4"])play(m,held);
+  read({...held,e7:"."});play("Rh7");play("Kg1");play("Qa1+");play("Qe1");read();
+  assert.deepEqual(s.view().game.lines[0]!.plies.map(p=>p.step.san),g.history());
+  sign("prefix");
+});
+
+test("A final king step under a live sensor dispute cannot produce an unlabelled short score",()=>{
+  const {s,g,play,read,sign}=interrupted("8/p1rbk3/1npr2p1/N4p2/1P2p2p/1BR1P2P/P4PP1/2R3K1 b - - 4 29");
+  play("Nd5");play("Bxd5");take(s.interrupt());g.move("Rxd5");
+  for(const m of ["a4","Kd6","Nc4+","Ke6","Na5","Kd6","Nb3","Rb7","Nd4","Ke5"])play(m);
+  read();read();
+  sign("partial","0-1");
+});
+
+test("A second apparent landing during recovery is not a new confirmed move, even on duplicate packets",()=>{
+  const {s,g,read,play,sign}=interrupted("rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq - 0 2");
+  const first={d4:".",e4:"P"},second={b7:".",a6:"p"},third={g3:".",g4:"P"};
+  play("c4");read(first);play("e6",first);take(s.interrupt());g.move("Nf3");play("c5",first);
+  read({...first,c4:"."});play("cxd5");read(second);
+  for(const m of ["exd5","Nc3","Nf6"])play(m,second);
+  read({...second,g2:"."});play("g3");read(third);
+  for(const m of ["Nc6","Bg2","c4"]){
+    play(m,third);
+    const v=read(third);
+    assert.deepEqual(v.lines[0]!.plies.slice(0,v.confirmed).map(p=>p.step.san),g.history().slice(0,v.confirmed));
+  }
+  read({...third,e1:"."});read({e1:"."});play("O-O");read();
+  assert.deepEqual(s.view().game.lines[0]!.plies.map(p=>p.step.san),g.history());
+  sign("prefix");
+});
+
+test("A pawn pushed too far on reconnect cannot change its earlier starting square",()=>{
+  const {s,g,read,play,sign}=interrupted("1n4NR/5k2/8/3R4/6P1/1PP1P3/6P1/1K6 w - - 1 31");
+  play("Rh3");play("Nd7");play("Ne7");take(s.interrupt());g.move("Kxe7");
+  const drift={c4:".",c5:"P"};
+  play("c4",drift);play("Nf6",drift);read({...drift,d5:"."});
+  play("Rdh5");play("Nxg4",{b3:"."});play("Rc5",{b3:"."});play("Ne5");read();
+  assert.deepEqual(s.view().game.lines[0]!.plies.map(p=>p.step.san),g.history());
+  sign("prefix");
+});
+
+test("A missing knight may have moved before a visible pawn push or after it",()=>{
+  const {s,g,read,play,sign}=interrupted("4k1nr/R4p1p/2p5/2B5/8/N2P4/1P2K2P/8 b k - 1 24");
+  play("Kd8");play("b4");read({g8:"."});take(s.interrupt());
+  g.move("Ne7");g.move("Bf2");play("h6",{e7:"."});read({a7:".",e7:"."});
+  play("Rxe7");play("Kxe7",{f2:"."});play("Bh4+");play("Ke8");play("Be1");read();
+  assert.ok(s.view().game.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("partial");
+});
+
+test("A king can leave check while a displaced rook still masks the true file",()=>{
+  const {s,g,read,play,sign}=interrupted("7r/1b1p4/1p2k3/2r4p/8/p2pP2P/P6R/4K1N1 b - - 1 35");
+  play("Rb5");play("Rd2");take(s.interrupt());g.move("d6");
+  const drift={c2:".",d1:"R"};
+  for(const m of ["Rc2","Rb1+","Kf2","Rxg1"])play(m,drift);
+  read({...drift,f2:"."});read({f2:"."});play("Kxg1");play("Be4");
+  read({c2:"."});play("Rg2");play("Kd5");read();
+  assert.ok(s.view().game.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("prefix");
+});
+
+test("A pawn repair after a missed pair and a reply cannot reverse the two black moves",()=>{
+  const {s,g,read,play,sign}=interrupted();
+  play("a4");take(s.interrupt());g.move("c6");g.move("d3");
+  const drift={d3:".",e3:"P"};
+  play("Nf6",drift);play("c4",drift);play("Qa5+",drift);
+  read({...drift,b1:"."});play("Nd2");play("Qd8");read();
+  assert.ok(s.view().game.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("partial");
+});
+
+test("A reply landing one sensor away is not a later move during repair",()=>{
+  const {s,g,read,play,sign}=interrupted("rnbqkbnr/ppp2ppp/4p3/3p4/4P3/3P4/PPP2PPP/RNBQKBNR w KQkq - 0 3");
+  play("Nd2");play("Nf6");take(s.interrupt());g.move("Ngf3");
+  const drift={c5:".",d4:"p"};
+  for(const m of ["c5","g3","g6","Bg2"])play(m,drift);
+  read({...drift,f8:"."});read({f8:"."});play("Bg7");play("O-O");play("O-O");read();
+  assert.deepEqual(s.view().game.lines[0]!.plies.map(p=>p.step.san),g.history());
+  sign("prefix");
+});
+
+test("Both reported rook destinations are legal until the king lifts for a repair",()=>{
+  const {s,g,read,play,sign}=interrupted("1b6/1p3r1k/2p5/3P2pp/8/4N3/5P2/1R3K2 b - - 0 41");
+  play("cxd5",{e3:"."});play("Nxd5",{b8:"."});
+  take(s.interrupt());g.move("Ba7");
+  const drift={b2:".",a1:"R"};
+  play("Rb2",drift);play("g4",drift);read({...drift,f1:"."});read({f1:"."});
+  play("Kg2");play("Kg6");play("Ra2");play("Bd4",{a2:"."});play("Rd2");read();
+  assert.deepEqual(s.view().game.lines[0]!.plies.map(p=>p.step.san),g.history());
+  sign("prefix");
+});
+
+test("A d-pawn repair during an overlapping lift does not require hidden knight moves",()=>{
+  const {s,g,read,play,sign}=interrupted();
+  take(s.interrupt());g.move("d4");
+  const drift={d4:".",d3:"P"};
+  play("d5",drift);read(drift);play("Nf3",drift);read({...drift,e7:"."});read({e7:"."});
+  play("e6");play("Bf4");play("Bd6");play("Bg3");read();
+  assert.deepEqual(s.view().game.lines[0]!.plies.map(p=>p.step.san),g.history());
+  sign("prefix");
+});
+
+test("A missing rook when a knight lands on its file need not have been captured",()=>{
+  const {s,g,read,play,sign}=interrupted("8/3n4/6k1/R6p/5K1p/8/5P2/8 b - - 0 71");
+  play("Nf6");play("Rg5+");play("Kh6");take(s.interrupt());
+  const held={g1:"."};
+  play("Rg1",held);assert.ok(play("Ng4",held).confirmed<=3);
+  play("f3",held);read({...held,g4:"."});play("Nf2");play("Rf1");play("Nh3+");read();
+  assert.ok(s.view().game.lines.some(l=>l.plies.every((p,i)=>p.step.san===g.history()[i])&&l.plies.length===g.history().length));
+  sign("prefix");
+});
+
+test("An earlier king lift and a hidden rook capture leave two possible orders",()=>{
+  const {s,g,read,play,sign}=interrupted("3b4/p4p2/5k1p/1R1P4/4n3/6PP/P4PK1/8 w - - 1 34");
+  play("Rb4");play("Nc3");play("Rh4",{f6:"."});take(s.interrupt());
+  g.move("Ke5");g.move("Rxh6");play("Nxa2",{h6:"."});
+  play("Ra6");play("Bb6");read();
+  assert.ok(s.view().game.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("partial");
+});
+
+test("An unseen queen recapture can be followed by a move of that queen",()=>{
+  const {s,g,read,play,sign}=interrupted("3r2k1/pp3ppp/8/2p1pq2/1nP5/1P2P3/PB2QPPP/3R2K1 b - - 0 20");
+  play("Rxd1+");take(s.interrupt());g.move("Qxd1");play("Nd3",{d1:"."});
+  play("Qd2",{e5:"."});
+  for(const m of ["e4","h3","h5","Bc3","Kh7","Qe2","Kg6","Qd2"])play(m);
+  read();
+  assert.ok(s.view().game.lines.some(l=>l.plies.map(p=>p.step.san).join(" ")===g.history().join(" ")));
+  sign("prefix");
+});
+
+test("An apparent first half of castling cannot suppress recovery of the opponent's castle",()=>{
+  const {s,read,play,g,sign}=interrupted("r1b1kb1r/pp2pp1p/2n3p1/2q5/4QB2/2P5/PP3PPP/R3KBNR w KQkq - 0 10");
+  play("Nf3");play("Bg7");play("Rd1");read({e8:"."});take(s.interrupt());
+  g.move("O-O");assert.ok(play("Be3",{c5:"."}).confirmed<=3);
+  play("Qf5",{e4:"."});play("Qh4",{f5:"."});play("Qg4");play("Qxg4");play("Bxg4");read();
+  assert.deepEqual(s.view().game.lines[0]!.plies.map(p=>p.step.san),g.history());
+  sign("prefix");
 });
 
 test("A pawn sliding home between king shuffles cannot erase the repetition",()=>{
