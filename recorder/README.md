@@ -17,7 +17,7 @@
 
 **Settings** supports 0.25 to 60 seconds or manual signing. A changed king placement, unreadable report or reported disconnection cancels the hold. A quiet, connected board can sign without a second report. A radio failure that the device has yet to detect is indistinguishable from silence. The gesture records the result. Players or an arbiter can supply a reason.
 
-**Save PGN** exports confirmed moves. A signature can settle the outcome with the move list still marked partial. **Review the score** offers the shared line and a best estimate. Choose **Save trace** to keep a replay of the reports and decisions alongside the PGN. Two sequences that produce identical readings can stay ambiguous.
+**Save PGN** keeps confirmed moves. After signing, if multiple histories still fit, **Save annotated PGN** includes one legal line with the choices marked in comments. **Confirmed PGN** keeps the agreed portion. The signature records the outcome. An estimated move never becomes confirmed through signing. **Review the score** shows alternatives. **Save trace** preserves the original observations and decisions for replay. Save the annotated file too if you need the exact estimate from this engine version.
 
 Games are stored on this device. If saving stalls, leave the app open, save each pending trace and use **Retry save**. At eight queued games the app pauses to preserve them. Reconnect after recovery. In **Archive**, use **Open trace** for a saved file. Continuing a recording preserves the original. Simulated traces stay separate from live games.
 
@@ -28,6 +28,25 @@ Leave **Board warning** on and try **Settings → Test sound** before a casual g
 Keep playing while someone centres a piece. A piece sliding along a file may light up several squares, even one past the intended destination. The live score can move back. On a board that reports repeatedly, a second sample of a passing square can still be provisional. A later reply can settle it. If the board looks right but the warning persists, save the trace including the moves on both sides of the problem.
 
 For a quick physical check, play **1. e4 e5 2. Bc4 Nc6**. Slide the bishop from f1 through c4 to b5 and back to c4, with Black already lifting the b8 knight. Continue **3. Bxf7+ Kxf7**. The final line should contain one bishop move to c4 and the capture. Try the same sequence at different speeds. Keep the original reports for any mismatch.
+
+## What the sensors can establish
+
+Choose **Try a game → An unresolved order**. A single report after **1. e4 e5 2. Nf3** has the same squares as **1. Nf3 e5 2. e4**. The next landing can sometimes settle the order. In **En passant settles a tie**, the capture proves which pawn just advanced. With two independent knight moves, even the full FEN after **1. Nf3 Nf6 2. Nc3** is identical to that after **1. Nc3 Nf6 2. Nf3**. No additional search of that observation can reveal the actual order.
+
+A precise limit depends on what was observed. Start from the standard position and assume the exact number of legal half-moves is known. Keep just the final placement, with no intermediate contacts, individual identities within a piece type, clocks, takebacks or other evidence. Group all possible histories by this observation. A single guess can be right for at most one history per group. With equal probability per history the best possible fraction is the number of groups divided by the number of histories. For a known nonuniform distribution, sum the probability of the most likely history in each group. An engine preference is not a measured probability.
+
+| Half-moves | Legal histories | Distinct placements | Histories with unique placement | Largest group | Uniform ceiling |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 20 | 20 | 20 | 1 | 100% |
+| 2 | 400 | 400 | 400 | 1 | 100% |
+| 3 | 8,902 | 5,362 | 1,862 | 4 | 60.23% |
+| 4 | 197,281 | 71,852 | 9,373 | 16 | 36.42% |
+
+Run `npm run ambiguity -- --long` to reproduce every group size with chess.js. In this opening bound, one more exact placement after ply two distinguishes every history ending at ply three or four. The calculation does not bound typical play or establish completeness of the recorder’s bounded search.
+
+The app compares the first differing moves with Stockfish 19 Lite after signing. It sends the position before the fork and limits the engine to the solver’s candidates. It keeps only histories with the chosen move and repeats at later forks. A shorter line wins when the alternative is stopping or playing on. The PGN explains that case separately. The engine receives no player details and the live recorder receives no evaluation. Going back in the replay discards the pending comparison.
+
+The signed app runs the single-threaded WebAssembly build offline, with 6,000 nodes per fork, an 8 MiB hash and eight seconds for the whole job. The simulator, CLI and fallback use **Rook search**, a two-ply material and position search over chessops legal moves. If the worker fails or proposes an unlisted move, the app identifies the fallback. Neither estimate changes the saved evidence. Stockfish.js 19.0.2 is distributed under GPLv3. Source and build instructions are at https://github.com/nmrugg/stockfish.js/tree/v19.0.2 and the app includes the licence in **Settings → Recording and privacy**.
 
 ## Test a board
 

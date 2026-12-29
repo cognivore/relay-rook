@@ -4,6 +4,7 @@ import {label,glyph} from "../src/diagram.mts";
 import {discrepancies} from "../src/disturbance.mts";
 import {current,type Ply} from "../src/recorder.mts";
 import {notation} from "../src/score.mts";
+import type {Advice} from "../src/uci.mts";
 import type {Session} from "../src/session.mts";
 import {settings,validHold,type Start} from "../src/trace.mts";
 import type {Result} from "../src/result.mts";
@@ -79,16 +80,20 @@ function moves(line:readonly Ply[],confirmed:number){
   target.replaceChildren(rows);
   if(follow)target.scrollTop=target.scrollHeight;
 }
-export type Screen=Readonly<{playback:boolean;example:boolean;status:string;connected:boolean;clock:number;bench:boolean;allowResume:boolean}>;
+export type Comparison=Exclude<Advice,{kind:"cancelled"}>|Readonly<{kind:"pending"}>|null;
+export type Screen=Readonly<{comparison:Comparison;playback:boolean;example:boolean;status:string;connected:boolean;clock:number;bench:boolean;allowResume:boolean}>;
 export function view(){
   const {render:board,flip,connectPreferences}=display(el);
+  let prior:Comparison=null;
   let raw=false,previous="",drawn:Session|undefined,revision=-1,previousBoard:Placement|null=null;
   function render(s:Session,x:Screen,choose:(i:number)=>void){
     const status=s.view(),v=status.game,line=v.lines[0]!.plies,p=current(v);
     const started=v.stage!=="waiting",signed=status.decision,live=!x.playback;
     const locked=live&&s.config.mode==="tournament"&&started&&!signed;
     const sensor=raw&&!!v.board;
-    const visibleLine=signed?line.slice(0,signed.through):line;
+    const comparison=x.comparison,pending=comparison?.kind==="pending";
+    const ranking=comparison&&!pending?comparison.ranking:undefined;
+    const visibleLine=ranking?.line.plies??(signed?line.slice(0,signed.through):line);
     const physical=v.board??p.board;
     const review=signed?(visibleLine.at(-1)?.step.after??v.start):p;
     const logical=review.board;
@@ -113,7 +118,10 @@ export function view(){
       const sig=status.signature;
       text("signed",sig.method==="gesture"?"Signed by centre kings · "+((sig.heldMs??0)/1000).toFixed(2)+" s":"Signed · "+sig.method);
       text("outcome",signed.reason==="kings"||signed.reason==="declared"?"Result recorded":signed.reason[0]!.toUpperCase()+signed.reason.slice(1));
-      text("slipNote",sig.incomplete?"Some moves remain unresolved. Save the trace alongside the result.":live?"Set up the next game to begin automatically.":"This result is saved in the trace.");
+      const pick=ranking?.choices[0];
+      text("slipNote",pending?"Comparing possible move orders on this device…":pick?
+        v.lines.length+" histories fit. "+(pick.selected?ranking!.method+" chose "+pick.selected.san+" at ply "+(pick.ply+1)+
+        ". Also possible "+pick.other.join(", ")+".":"Kept the shorter line. Play may have continued with "+pick.other.join(", ")+"."):sig.incomplete?"Some moves remain unresolved. Save the trace alongside the result.":live?"Set up the next game to begin automatically.":"This result is saved in the trace.");
     }
     if(status.signal&&!signed){
       const hold=status.signal;
@@ -136,7 +144,13 @@ export function view(){
       el("liveNote").classList.toggle("warn",warn&&!locked);
     }
     const visibility=locked?"private":String(sensor);
-    if(drawn===s&&revision===status.revision&&previousBoard===v.board&&previous===visibility)return;
+    if(drawn===s&&revision===status.revision&&previousBoard===v.board&&previous===visibility&&prior===comparison)return;
+    prior=comparison;
+    show("confirmedPGN",!!comparison);
+    text("pgn",comparison?"Save annotated PGN":"Save PGN");
+    disable("pgn",pending);
+    show("livePGN",!comparison);
+    show("estimate",!comparison);
     const reset=drawn!==s;
     drawn=s;previous=visibility;revision=status.revision;previousBoard=v.board;
     show("board",!locked);show("showRaw",!locked);show("showScore",!locked);show("flip",!locked);
@@ -144,23 +158,29 @@ export function view(){
     disable("showRaw",!v.board);
     board(locked?undefined:focus,{compare:v.board?(sensor?logical:physical):null,review:locked?undefined:review,
       ...(!locked&&!sensor?{step:visibleLine.at(-1)?.step,line:visibleLine.map(p=>p.step.uci).join(" ")}:{})});
-    text("turn",locked?"Recording privately":signed?"Final position":!started?"Starting position":p.turn==="w"?"White to move":"Black to move");
+    text("turn",locked?"Recording privately":ranking?"Estimated position":signed?"Final position":!started?"Starting position":p.turn==="w"?"White to move":"Black to move");
     text("observed",locked||status.signal?"":d.slice(0,5).map(e=>e.square+" reads "+label(e.reported)+", expected "+label(e.expected)).join(" · ")+(d.length>5?" · "+(d.length-5)+" more":""));
     show("exports",!locked&&!!v.frames);show("moveList",!locked);show("legend",!locked);
     const confirmed=signed?signed.through:v.confirmed;
     text("count",locked?"Screen hidden":visibleLine.length?confirmed+" of "+visibleLine.length+" confirmed":signed?"0 confirmed":"Waiting");
     moves(locked?[]:visibleLine,confirmed);
-    text("legend",locked?"":v.possibleEnd.length?
+    text("legend",locked?"":ranking?(comparison?.kind==="fallback"?comparison.issue.message+" ":"")+
+      "Dotted moves are estimates. Only the result is signed. The annotated PGN lists alternatives.":v.possibleEnd.length?
       "A hidden pair of moves may fit. Best estimate preserves it separately.":signed&&status.signature?.incomplete?"Only the agreed portion is shown.":v.lines.length>1?
-      "Dotted moves show one possible line. The standard PGN keeps only agreed moves.":visibleLine.length>confirmed?
+      "Dotted moves show one possible line. Save PGN keeps the confirmed moves. Signing will mark any remaining choices.":visibleLine.length>confirmed?
       "Dotted moves are provisional. Later reports can revise them.":visibleLine.length?"All shown moves are in the confirmed score.":"");
     show("review",!locked&&started);
     const editable=live&&!signed&&started;
     show("undo",editable&&v.stage==="takeback");show("manual",editable);
     show("accept",editable&&v.stage==="ready"&&v.lines.length===1);
-    text("reviewNote",x.playback?"Replay is read-only. Export a copy of the shared line or a marked estimate.":s.config.mode==="tournament"?
+    text("reviewNote",comparison?"Other histories are preserved in the trace.":x.playback?"Replay is read-only. Export a copy of the shared line or a marked estimate.":s.config.mode==="tournament"?
       "Only enter corrections confirmed by the arbiter.":"The game can continue without review. Use this only when the record needs a correction.");
     el("options").replaceChildren();
+    if(comparison)for(const l of v.lines){
+      const row=document.createElement("p");
+      row.textContent=(l===ranking?.line?"Estimate · ":"")+(notation(l.plies.slice(v.common))||"No further moves");
+      el("options").append(row);
+    }
     if(v.lines.length>1&&editable)for(const [i,l]of v.lines.entries()){
       const b=button(notation(l.plies.slice(v.common)),()=>choose(i));
       b.disabled=!(v.stage==="ready"||v.stage==="signal");el("options").append(b);

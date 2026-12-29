@@ -61,7 +61,8 @@ enum Assets {
         var hash = SHA256()
         for file in ["index.html", "theme.css", "rook.svg", "rook.js"] {
             let data = try Data(contentsOf: folder.appendingPathComponent(file))
-            guard !data.isEmpty && data.count <= 2_097_152 else { return false }
+            let limit = file == "rook.js" ? 4_194_304 : 2_097_152
+            guard !data.isEmpty && data.count <= limit else { return false }
             hash.update(data: data)
         }
         return hash.finalize().map { String(format: "%02x", $0) }.joined() == expected

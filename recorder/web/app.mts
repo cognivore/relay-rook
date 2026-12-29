@@ -10,13 +10,15 @@ import {table,type Ticket,type Input} from "../src/table.mts";
 import {reasons,results,type Result} from "../src/result.mts";
 import {encode,header,maxChars,parseTrace,settings,startLine,type Control,type Start} from "../src/trace.mts";
 import type {Message,Phase} from "../src/port.mts";
-import {anonymous,supported,type Export} from "../src/score.mts";
+import {anonymous,rankable,supported,type Export} from "../src/score.mts";
+import {advise} from "../src/uci.mts";
+import {stockfish} from "./stockfish.mts";
 import {warning} from "../src/warning.mts";
 import {sound} from "./sound.mts";
 import {library} from "./library.mts";
 import {link} from "./link.mts";
 import {player} from "./player.mts";
-import {el,list,input,dialog,text,show,button,ask,addChoice,title,disable,drawSettings,readSettings,view} from "./ui.mts";
+import {el,list,input,dialog,text,show,button,ask,addChoice,title,disable,drawSettings,readSettings,view,type Comparison} from "./ui.mts";
 
 import rulesTerms from "../node_modules/chessops/LICENSE.txt";
 import resultTerms from "../node_modules/@badrap/result/LICENSE";
@@ -183,14 +185,40 @@ function save(s:Session){
 function schedule(){
   if(!dirty)dirty=requestAnimationFrame(()=>{dirty=0;draw()});
 }
+// Keep lookups off the report path. Closing a result, starting a new
+// game or scrubbing the replay retires its worker and its answer together.
+let lookup:Readonly<{game:ReturnType<Session["view"]>["game"];cancel:AbortController}>|undefined;
+let comparison:Comparison=null;
+function compareSigned(s:Session){
+  const {game,decision}=s.view();
+  const wanted=page==="game"&&decision&&rankable(game,decision)?game:undefined;
+  if(wanted===lookup?.game)return;
+  lookup?.cancel.abort();
+  lookup=undefined;
+  comparison=null;
+  if(!wanted)return;
+  const owner=lookup=Object.freeze({game,cancel:new AbortController()});
+  comparison=Object.freeze({kind:"pending"});
+  void advise(game,stockfish,owner.cancel.signal).then(answer=>{
+    if(lookup!==owner||answer.kind==="cancelled")return;
+    comparison=answer;
+    schedule();
+  },reason=>{
+    if(lookup!==owner)return;
+    comparison=null;
+    localError("The move order could not be compared. Save the confirmed PGN.",reason);
+    schedule();
+  });
+}
 function draw(){
   const s=source(),v=s.view(),online=phase==="online",playing=!!playback.view();
+  compareSigned(s);
   text("connectLabel",online?"Disconnect":connected()?"Cancel":"Connect Pro");
   show("devices",phase==="searching"&&el("choices").childElementCount>0);
   if(page==="bench"){paintBench();return}
   if(page!=="game")return;
   const ticket=desk.ticket();
-  screen.render(s,{playback:playing,example:playback.isExample(),status:phases[phase],connected:online,bench:testing,
+  screen.render(s,{comparison,playback:playing,example:playback.isExample(),status:phases[phase],connected:online,bench:testing,
     clock:playing?v.at:desk.elapsed(),allowResume:!connected()&&fresh()&&!testing&&!!v.events},i=>review({action:"choose",index:i},ticket));
   el("signKings").onclick=()=>{
     if(!playing&&v.signal)decide({action:"end",declaration:{reason:"kings",result:v.signal.result,through:supported(v.game)}},ticket);
@@ -396,7 +424,8 @@ function savePGN(which:Export){
   const stamp=playback.view()?playback.date():shelf.date(s);
   const recorded=stamp===undefined?null:new Date(stamp);
   const date=recorded?[recorded.getFullYear(),recorded.getMonth()+1,recorded.getDate()].map(n=>String(n).padStart(2,"0")).join("."):anonymous.date;
-  channel.save("pgn",s.pgn(which,Object.freeze({...anonymous,date})),"RookScore-"+which);
+  const choice=comparison&&comparison.kind!=="pending"?comparison.ranking:undefined;
+  channel.save("pgn",s.pgn(which,Object.freeze({...anonymous,date}),choice),"RookScore-"+which);
 }
 function selectResult(result:Result|null){
   selected=result;
@@ -438,7 +467,12 @@ function setup(){
       if(!connected()&&fresh()&&playback.view()===game)replace(game.config,game);
     });
   };
-  el("pgn").onclick=()=>savePGN("confirmed");
+  el("pgn").onclick=()=>{
+    if(comparison?.kind==="pending")return;
+    if(comparison&&comparison.ranking.view!==source().view().game){draw();return}
+    savePGN(comparison?"estimate":"confirmed");
+  };
+  el("confirmedPGN").onclick=()=>savePGN("confirmed");
   el("livePGN").onclick=()=>savePGN("live");
   el("estimate").onclick=()=>savePGN("estimate");
   el("trace").onclick=()=>channel.save("rook",encode(playback.trace()??live().trace()),"RookScore");
@@ -506,6 +540,12 @@ async function selfTest(){
     const l=lesson(e.id),s=requireValue(replay(l.trace));
     if(e.id!=="unknown"&&s.view().game.common!==l.truth.length)throw new Error("The bundled replay did not match its move count.");
     if(e.id==="gesture"&&s.view().signature?.method!=="gesture")throw new Error("The bundled signature test failed.");
+    if(e.id==="unknown"){
+      const before=s.pgn(),answer=await advise(s.view().game,stockfish,new AbortController().signal);
+      if(answer.kind!=="ranked")throw new Error(answer.kind==="fallback"?answer.issue.message:"The bundled comparison was cancelled.");
+      if(answer.ranking.method!=="Stockfish 19 Lite"||!s.pgn("estimate",anonymous,answer.ranking).includes("Stockfish 19 Lite chose")||before!==s.pgn())
+        throw new Error("The bundled engine must annotate a legal alternative and preserve the signed evidence.");
+    }
   }
   const board=defaults.start.board;
   if(requireValue(decode(synthetic(board))).board!==board)throw new Error("The bundled board reader failed.");

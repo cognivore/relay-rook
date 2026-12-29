@@ -1,6 +1,7 @@
 import {centre,central,qualifier,type Declaration} from "./result.mts";
 import {Chess} from "chess.js";
 import {initial,type Position} from "./board.mts";
+import {ambiguous,applies,portable,type Ranking} from "./ranking.mts";
 import type {Ply,View} from "./recorder.mts";
 
 const draw="1/2-1/2";
@@ -24,18 +25,24 @@ export function outcome(start:Position,line:readonly Ply[]){
   }
   return "*";
 }
-export function notation(plies:readonly Ply[],marked=false){
+export function notation(plies:readonly Ply[],marked=false,ranking?:Ranking){
+  const choices=new Map(ranking?.choices.map(c=>[c.ply,c]));
   const tokens:string[]=[];
   for(const [i,p] of plies.entries()){
     const step=p.step;
     if(step.before.turn==="w")tokens.push(step.before.number+".");
     else if(i===0)tokens.push(step.before.number+"...");
     tokens.push(step.san);
+    const pick=choices.get(i);
+    if(pick?.selected)tokens.push("{Ambiguous at ply "+(i+1)+". "+ranking!.method+" chose "+step.san+
+      ". Also possible "+pick.other.join(", ")+". The board did not decide.}");
     if(marked&&p.origin!=="seen"){
       tokens.push(p.origin==="gap"?"{inferred from later board}":p.origin==="overlap"?"{overlapping lift}":p.origin==="disturbed"?"{other pieces displaced}":
         p.origin==="selected"?"{reviewed by operator}":p.origin==="restored"?"{continued from restored board}":"{revised from later report}");
     }
   }
+  const stop=choices.get(plies.length);
+  if(stop)tokens.push("{Ambiguous ending. Kept the shorter score. A further move could be "+stop.other.join(", ")+".}");
   return tokens.join(" ");
 }
 export type Players=Readonly<{white:string;black:string;date:string;event:string}>;
@@ -72,11 +79,15 @@ export function supported(view:View){
   return bound;
 }
 export type Export="live"|"confirmed"|"estimate";
-export function pgn(view:View,which:Export="confirmed",players:Players=anonymous,declared:Declaration|null=null){
-  const pair=which==="estimate"?view.possibleEnd[0]:undefined;
+export function rankable(view:View,declared:Declaration|null){
+  return ambiguous(view)&&(!declared||declared.through===supported(view));
+}
+export function pgn(view:View,which:Export="confirmed",players:Players=anonymous,declared:Declaration|null=null,choice?:Ranking){
+  const ranking=which==="estimate"&&rankable(view,declared)?(applies(view,choice)?choice:portable(view)):undefined;
+  const pair=which==="estimate"&&!ranking?view.possibleEnd[0]:undefined;
   const estimate=(!!pair||which==="estimate"&&!view.restore&&(view.lines.length>1||!!declared&&declared.through<view.common))&&
     (!declared||declared.through===supported(view));
-  const basis=estimate&&pair?pair.plies:view.lines[0]!.plies;
+  const basis=ranking?.line.plies??(estimate&&pair?pair.plies:view.lines[0]!.plies);
   const length=estimate?basis.length:declared?.through??(which==="confirmed"?view.confirmed:view.common);
   const moves=basis.slice(0,length),result=declared?.result??outcome(view.start,moves);
   const headers=[["Event",players.event],["Site","?"],["Date",/^\d{4}\.\d\d\.\d\d$/.test(players.date)?players.date:"????.??.??"],
@@ -84,12 +95,15 @@ export function pgn(view:View,which:Export="confirmed",players:Players=anonymous
   const tags=headers.map(([k,v])=>'['+k+' "'+tag(v)+'"]');
   if(view.start.fen!==initial)tags.push('[SetUp "1"]','[FEN "'+view.start.fen+'"]');
   if(estimate)tags.push(pair?'[RookEstimate "unconfirmed final pair"]':view.lines.length>1?'[RookEstimate "one of '+view.lines.length+' histories"]':'[RookEstimate "uncertain ending"]');
+  if(ranking?.method)tags.push('[RookEngine "'+ranking.method+'"]');
+  if(ranking)tags.push('[RookConfirmedPly "'+(declared?.through??view.confirmed)+'"]');
   if(declared){
     const kind=qualifier(declared);
     if(kind)tags.push('[Termination "'+kind+'"]');
     tags.push('[RookDecision "'+declared.reason+'"]');
   }
-  const body=notation(moves,true);
-  const pending=estimate?"{estimated order from ply "+((declared?.through??(view.common-view.restore))+1)+"} ":declared?"":which!=="confirmed"&&length>view.confirmed?"{provisional from ply "+(view.confirmed+1)+"} ":view.lines.length>1?"{unresolved continuation} ":"";
-  return tags.join("\n")+"\n\n"+wrap(((body?body+" ":"")+pending+result).replace(/\}\s+\{/g,", "))+"\n";
+  const body=notation(moves,true,ranking);
+  const warning=ambiguous(view)&&!estimate?"{Ambiguous from ply "+(view.common+1)+". "+view.lines.length+" legal histories fit. No engine choice included.} ":"";
+  const pending=estimate?"{estimated order from ply "+((declared?.through??(view.common-view.restore))+1)+"} ":declared?"":which!=="confirmed"&&length>view.confirmed?"{provisional from ply "+(view.confirmed+1)+"} ":view.lines.length>1&&!warning?"{unresolved continuation} ":"";
+  return tags.join("\n")+"\n\n"+wrap(((body?body+" ":"")+pending+warning+result).replace(/\.\}\s+\{/g,". ").replace(/\}\s+\{/g,", "))+"\n";
 }

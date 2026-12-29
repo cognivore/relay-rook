@@ -1,6 +1,7 @@
 import {invalid,ok,reverse,type Parsed,type Placement} from "./board.mts";
 import {recorder,type View} from "./recorder.mts";
 import {centre,hold,type Signal,type Declaration} from "./result.mts";
+import type {Ranking} from "./ranking.mts";
 import {pgn,supported,type Players,type Export} from "./score.mts";
 import {control,header,maxChars,maxEvents,validTime,type Control,type Event,type Ruling,type Sample,type Start,type Trace} from "./trace.mts";
 
@@ -139,8 +140,8 @@ export function session(config:Start){
       if(e.kind==="sample")return sample(e.board,e.at,e.format);
       return apply(Object.freeze({kind:e.kind,at:e.at}));
     },
-    pgn:(which:Export="confirmed",players?:Players)=>{
-      const score=pgn(status.game,which,players,status.decision);
+    pgn:(which:Export="confirmed",players?:Players,choice?:Ranking)=>{
+      const score=pgn(status.game,which,players,status.decision,choice);
       if(!status.signature)return score;
       const signed=status.signature;
       const tags=['[RookSignedBy "'+signed.method+'"]','[RookSignedAtMs "'+signed.signedAt+'"]'];

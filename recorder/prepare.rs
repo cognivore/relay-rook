@@ -211,7 +211,8 @@ fn main() -> Result<()> {
         } else {
             bytes
         };
-        ensure!(!bytes.is_empty() && bytes.len()<=2_097_152, "The native bundle needs a nonempty {asset} up to 2 MiB. Observed {} bytes. Rebuild with compatible assets.",bytes.len());
+        let limit = if asset == "rook.js" { 4_194_304 } else { 2_097_152 };
+        ensure!(!bytes.is_empty() && bytes.len()<=limit, "The native bundle needs a nonempty {asset} up to {limit} bytes. Observed {} bytes. Rebuild with compatible assets.",bytes.len());
         combined.update(&bytes);
         write(ui.join(asset), &bytes)?;
     }

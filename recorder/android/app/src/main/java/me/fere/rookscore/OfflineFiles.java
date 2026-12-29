@@ -28,8 +28,9 @@ final class OfflineFiles implements WebViewAssetLoader.PathHandler {
             try (InputStream src = assets.open(file);
                  ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                 int n;
+                final int limit = file.equals("rook.js") ? 4_194_304 : 2_097_152;
                 while ((n = src.read(buffer)) != -1) {
-                    if (out.size() + n > 2_097_152) throw new IOException("A bundled interface file exceeds 2 MiB.");
+                    if (out.size() + n > limit) throw new IOException("Bundled " + file + " exceeds its limit of " + limit + " bytes. Rebuild the offline interface.");
                     out.write(buffer, 0, n);
                 }
                 byte[] bytes = out.toByteArray();

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src blob:; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Rook Score</title>
 <link rel="icon" href="rook.svg" type="image/svg+xml">
 <link rel="stylesheet" href="theme.css">
@@ -71,7 +71,7 @@
           <div class="scoreHead"><h3>Moves</h3><span id="count" class="digits"></span></div>
           <div id="moveList" tabindex="0" role="region" aria-label="Recorded moves"></div>
           <p id="legend"></p>
-          <div id="exports" class="actions" hidden><button id="pgn" class="main">Save PGN</button><button id="trace">Save trace</button></div>
+          <div id="exports" class="actions" hidden><button id="pgn" class="main">Save PGN</button><button id="confirmedPGN" hidden>Confirmed PGN</button><button id="trace">Save trace</button></div>
         </article>
         <details class="card" id="review" hidden><summary>Review the score</summary>
           <p class="muted" id="reviewNote"></p><div id="options"></div>
@@ -138,9 +138,14 @@
       <button type="button" id="trySound">Test sound</button>
     </article>
     <details class="card"><summary>Recording and privacy</summary>
-      <p>Keep the app open while recording. A disconnect cancels the signing timer. On return, the recorder tries to recover missed moves. When the evidence supports several lines, the standard export stops at the last shared move. Save the trace for later review.</p>
+      <p>Keep the app open while recording. A disconnect cancels the signing timer. On return, the recorder tries to recover missed moves. If multiple histories fit after signing, the annotated PGN marks the engine’s choice and lists alternatives. Confirmed PGN stops at the last supported move. Save the trace for later review.</p>
       <p>Ask the organiser before using any device in a competition. The slip is a local record. It does not replace an official scoresheet or an arbiter.</p>
       <p>Traces contain the reported squares, elapsed times and decisions. Games stay on this device unless you export them. Keep copies of important games before removing the app.</p>
+      <details><summary>Comparing move orders · Stockfish 19 Lite</summary>
+        <p>After signing, Stockfish compares only legal candidates from the recorder. An engine preference can’t establish which move was played. If Stockfish is unavailable, Rook search compares each candidate against the opponent’s legal replies. Both run offline.</p>
+        <p>Stockfish.js 19.0.2 © 2026 Chess.com, LLC. Based on Stockfish by T. Romstad, M. Costalba, J. Kiiski, G. Linscott and contributors. Network by Chris Bao. GNU GPLv3, reproduced below.</p>
+        <p>Source and build instructions at https://github.com/nmrugg/stockfish.js/tree/v19.0.2</p>
+      </details>
       <details><summary>chessops and Chessground · GPLv3+</summary>
         <p>Rook Score uses Niklas Fiekas’s chessops 0.15.2 to find legal moves. The optional GM3 board includes Chessground.</p>
         <pre id="rulesLicence"></pre>

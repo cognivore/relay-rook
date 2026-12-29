@@ -19,7 +19,7 @@
     "stress:scans": "node tests/delays.mts",
     "stress:handling": "node tests/handling.mts",
     "stress:arrivals": "node tests/arrivals.mts",
-    "build": "esbuild web/app.mts --loader:.txt=text --loader:=text --bundle --minify --charset=utf8 --target=es2022,safari16.4 --outfile=app/rook.js",
+    "build": "esbuild web/app.mts --loader:.wasm=base64 --loader:.txt=text --loader:=text --bundle --minify --charset=utf8 --target=es2022,safari16.4 --outfile=app/rook.js",
     "pieces": "node pieces.mts",
     "simulation": "esbuild web/simulator.mts --bundle --minify --format=iife --global-name=RookSimulation --charset=utf8 --target=es2021,safari16 --outfile=dist/rook-sim.js"
   },
@@ -34,6 +34,7 @@
     "esbuild": "0.28.2",
     "fflate": "0.8.2",
     "playwright-core": "1.66.1",
+    "stockfish": "19.0.2",
     "typescript": "5.9.3"
   }
 }
