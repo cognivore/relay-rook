@@ -37,7 +37,7 @@ export function pastVictim(pos:Position,frame:Placement,previous:Placement,solve
   if(pos.board[target]!==".")return solver.moves(pos,from).find(s=>s.to===target&&s.capture);
 }
 
-// One slider occupies a crossing and its real landing simultaneously.
+// A slider or a double pawn advance can register on several squares.
 // Its stale crossing can refresh directly to another tag, or the piece
 // can return there after a reply without a single intervening reading.
 export function staleSource(history:readonly View[],frame:Placement,at:number,solver:Engine,protectedCount:number){
@@ -52,10 +52,14 @@ export function staleSource(history:readonly View[],frame:Placement,at:number,so
     if(prior.stage!=="ready"||prior.lines.length!==1||prior.common<=protectedCount||prior.reviewFrom!==null)continue;
     const step=prior.lines[0]!.plies.at(-1)!.step;
     const through=step.to,tag=p[through]!;
-    if(step.capture||!"rbq".includes(tag.toLowerCase())||step.after.board!==p||old[through]!==tag)continue;
+    if(step.capture||!"rbqp".includes(tag.toLowerCase())||step.after.board!==p||old[through]!==tag)continue;
     if(k!==through&&(old[k]!==tag||frame[k]!=="."||p[k]!=="."))continue;
     const delta=differences(p,b);
-    if(delta.length!==1||b[delta[0]!]!==tag||p[delta[0]!]!==".")continue;
+    if(!delta.length||delta.some(n=>b[n]!==tag||p[n]!=="."||!sameRay(step,n)))continue;
+    // A scan can catch consecutive squares further along the ray.
+    // Only move the clearance back when the original contact refreshes.
+    if((delta.length>1||tag.toLowerCase()==="p")&&(k!==through||frame[k]!=="."||
+       delta.some(n=>Math.abs(n-step.from)<=Math.abs(through-step.from))))continue;
     const points=history.slice(i+1);
     if(points.some(v=>v.board![through]!==tag))continue;
     const extra=new Set<number>();
@@ -72,7 +76,7 @@ export function staleSource(history:readonly View[],frame:Placement,at:number,so
     }
     if(!together)captured=points.some(v=>[...extra].some(n=>side(v.board![n]!)===step.after.turn));
     const beyond=solver.moves(step.before,step.from).find(m=>
-      m.to!==through&&!m.capture&&m.to===delta[0]&&sameRay(step,m.to));
+      m.to!==through&&!m.capture&&delta.includes(m.to));
     if(!beyond||!together&&!captured&&!crossingCapture(beyond.after,frame,solver))continue;
     const snapshots=points.map(({board,at})=>{
       const raw=board!;
@@ -82,7 +86,7 @@ export function staleSource(history:readonly View[],frame:Placement,at:number,so
     });
     if(snapshots.some(s=>centre(s.board)))return;
     snapshots.push(Object.freeze({board:frame,at}));
-    return Object.freeze({anchor:prior,snapshots:Object.freeze(snapshots),name:squares[through],taken:null});
+    return Object.freeze({kind:"crossing" as const,anchor:prior,snapshots:Object.freeze(snapshots),name:squares[through],taken:null});
   }
 }
 

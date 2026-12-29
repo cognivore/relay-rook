@@ -1300,3 +1300,86 @@ test("If the overshoot is a separate move instead, an immediate reply can still 
   show("Qf5");show("f4");show("Nc7");
   finish();
 });
+
+test("A rook travelling past a frozen square cannot move a pawn on an earlier turn",()=>{
+  const {show,finish}=moving("8/2p2bk1/1p1q1p2/3p2pp/1P1P1p1n/r1PB1P1P/3NRNP1/1Q4K1 b - - 4 32");
+  show("c6");
+  show("Qb2");
+  show("",{a4:"r"});
+  show("",{a3:".",a4:"r"});
+  show("",{a3:".",a4:"r",a5:"r",a6:"r"});
+  show("Ra7",{a4:"r",a8:"r"});
+  show("",{a4:"r"});
+  show("Re1",{a4:"r"});
+  show("",{a4:"r",c5:"p"});
+  show("c5",{a4:"r"});
+  const cleared=show();
+  assert.deepEqual(cleared.lines[0]?.plies.map(p=>p.step.san),["c6","Qb2","Ra7","Re1","c5"]);
+  assert.equal(cleared.lines.length,2);
+  show("bxc5");
+  show("bxc5");
+  finish(0);
+});
+
+test("The first square of a double push leaves a stale tag through the reply and a knight crossing",()=>{
+  const {show,finish}=moving("rnb1kbnr/p1ppqppp/1p6/4N3/4P3/8/PPPP1PPP/RNBQKB1R w KQkq - 1 4");
+  show("",{d2:".",d3:"P"});
+  show("d4",{d3:"P"});
+  show("",{d3:"P",d4:".",d5:"P"});
+  show("",{d3:"P",d5:"P"});
+  show("",{d3:"P"});
+  show("",{d3:"P",f6:"p"});
+  show("f6",{d3:"P"});
+  show("",{d3:"P",f4:"N"});
+  show("",{f4:"N"});
+  show("",{f4:"N",e5:"."});
+  show("Nf3");
+  show("",{e4:".",e6:"q"});
+  show("",{e7:".",e4:".",e6:"q",e5:"q"});
+  show("",{e7:".",e4:".",e5:"q"});
+  show("Qxe4+");
+  show("Qe2");
+  finish();
+});
+
+test("An early reply and a crossing on the third knight trip cannot replace a witnessed first jump",()=>{
+  const {show,finish}=moving("r5k1/2p1n1pp/P4p2/2p1p3/2r5/5KPP/5P2/RR2B3 b - - 0 26");
+  show("Nc6",{d6:"n"});
+  show("",{b1:".",b3:"R",b4:"R"});
+  show("",{b1:"."});
+  show("Rb7",{b6:"R"});
+  show();
+  show("",{c6:".",b5:"n"});
+  show("Nb4",{b5:"n"});
+  show("a7",{a6:"P"});
+  const passing=show("",{b4:".",c3:"n"});
+  assert.equal(passing.stage,"moving");
+  assert.equal(passing.lines[0]?.plies[0]?.step.san,"Nc6");
+  show("Nc2");
+  show("",{b8:"R"});
+  show("Rb8+");
+  show("Kf7");
+  finish();
+});
+
+test("An ambiguous pawn capture keeps the later bishop move through a rook lift",()=>{
+  const {show,finish}=moving("1r1q1rk1/1b2npbp/4p1p1/p2nP3/1p1P4/3BB1NP/PP1QN1P1/3R1RK1 w - - 1 20");
+  show("",{e3:".",f4:"B"});
+  show("",{e3:"."});
+  show("Bg5");
+  show("",{g5:".",h6:"B"});
+  show();
+  show("",{f7:"."});
+  show("f6");
+  show("",{f6:"."});
+  assert.equal(show("exf6").lines.length,2);
+  show("",{f6:"."});
+  show("Bxf6");
+  show("Bh6",{f8:"."});
+  const answer=show("Rf7");
+  assert.equal(answer.stage,"ready");
+  assert.equal(answer.lines.length,2);
+  assert.ok(answer.lines.every(l=>l.plies.at(-2)?.step.san==="Bh6"));
+  show("Qc2");
+  finish(1);
+});

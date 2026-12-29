@@ -77,7 +77,7 @@ export function lagged(history:readonly View[],frame:Placement,at:number,solver:
     });
     if(snapshots.some(s=>centre(s.board)))return;
     if(changed.length>1)snapshots.push(Object.freeze({board:frame,at}));
-    return Object.freeze({anchor,snapshots:Object.freeze(snapshots),name:squares[k],taken});
+    return Object.freeze({kind:landing?"landing" as const:"lift" as const,anchor,snapshots:Object.freeze(snapshots),name:squares[k],taken});
   }
 }
 

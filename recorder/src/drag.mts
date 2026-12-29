@@ -169,6 +169,24 @@ export function missedTarget(p:Position,frame:Placement,previous:Placement,solve
     solver.moves(p,from).some(m=>!m.capture&&crossingCapture(m.after,frame,solver)));
 }
 
+// A third jump can start before the reply's source clears. Its corner
+// only looks like a second landing from a different first square.
+export function thirdJump(pos:Position,from:number,via:number,reply:Step,
+  previous:Placement,frame:Placement,solver:Engine){
+  const tag=pos.board[from]!;
+  if(tag.toLowerCase()!=="n"||frame[via]!==tag||previous[via]!=="."||
+     previous[from]!=="."||previous[reply.from]!==reply.before.board[reply.from]||
+     previous[reply.to]!==reply.after.board[reply.to])return false;
+  return solver.moves(pos,from).some(jump=>{
+    if(previous[jump.to]!==tag||frame[jump.to]!==".")return false;
+    const answer=solver.moves(jump.after,reply.from).find(m=>m.uci===reply.uci);
+    return answer&&differences(previous,answer.after.board).every(i=>i===reply.from)&&
+      Math.max(Math.abs(jump.to%8-via%8),Math.abs((jump.to>>3)-(via>>3)))===1&&
+      solver.moves(answer.after,jump.to).some(m=>Math.abs(m.to%8-via%8)<=1&&Math.abs((m.to>>3)-(via>>3))<=1)&&
+      differences(answer.after.board,frame).every(i=>i===jump.to||i===via);
+  });
+}
+
 // If a new contact only makes sense by changing an earlier move,
 // first check the original piece for a corner on a knight path or
 // one square of overshoot beyond a legal capture.

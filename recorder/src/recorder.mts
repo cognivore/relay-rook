@@ -9,7 +9,7 @@ import {excursion,joined,returned} from "./deferred.mts";
 import {secondTrip,witnessed} from "./witnessed.mts";
 import {corner,directCapture,registration,twoSlides} from "./registration.mts";
 import {landed,localNoise,masks,passing} from "./disturbance.mts";
-import {answeredSlide,crossing,crossingCapture,delayedCapture,frozenOvershoot,handover,lateLanding,missedTarget,passingStop,resumeSlide,sweptCapture,sameRay,trail} from "./drag.mts";
+import {answeredSlide,crossing,crossingCapture,delayedCapture,frozenOvershoot,handover,lateLanding,missedTarget,passingStop,resumeSlide,sweptCapture,sameRay,thirdJump,trail} from "./drag.mts";
 import {engine,score,standard,type Route,type SearchLimits} from "./search.mts";
 
 export type Origin="seen"|"gap"|"disturbed"|"overlap"|"corrected"|"selected"|"restored";
@@ -1266,7 +1266,8 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
                 if(--remaining<0)return hold("limit","The intervening replies exceed the search budget. Keep the original reports.");
                 const m=solver.moves(position,p.step.from).find(m=>m.uci===p.step.uci);
                 if(!m){
-                  if(p===r.plies.at(-1)&&!p.step.capture&&passingStop(position,old.to,p.step.to,frame,solver)){
+                  if(!p.step.capture&&(p===r.plies.at(-1)?passingStop(position,old.to,p.step.to,frame,solver):
+                     shortest===2&&thirdJump(position,old.to,p.step.to,r.plies.at(-1)!.step,previous,frame,solver))){
                     set({possibleEnd:frozen(revisions),uncertainFrom:Math.min(index,state.uncertainFrom??Infinity)},false);
                     return hold("moving","A piece may still be passing through. Waiting for its landing before revising the score.");
                   }
@@ -1796,6 +1797,12 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           return changed?.origin==="corrected"&&changed.step.to===resolved.to&&
             resolved.plies[resolved.baseline-1]?.step.to===resolved.from;
         });
+        // When a player actually plays to an earlier overshoot square,
+        // the opponent may already have lifted a reply. That lift fits
+        // the new turn and cannot certify a repair of the earlier one.
+        if(!resolved.complete&&shifted&&state.stage==="ready"&&previous===moving.board&&
+           state.lines.every(l=>solver.overlap(end(l),frame).length))
+          return ok(attempt(frame,at,previous,priorAt));
         const lifted=shifted&&resolved.landed&&previous&&solver.partial(moving,previous)
           .some(m=>m.uci===resolved.plies.at(-1)!.step.uci);
         if(resolved.complete&&(!shifted&&previous===moving.board&&state.stage==="ready"||
@@ -1858,7 +1865,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     return ok(attempt(frame,at,previous,priorAt));
   }
   let recent:readonly View[]=frozen([]);
-  let delayed:ReturnType<typeof lagged>;
+  let delayed:ReturnType<typeof lagged|typeof staleSource>;
   function observed(frame:Placement,at:number):Parsed<View>{
     const before=state;
     const result=observe(frame,at);
@@ -1953,7 +1960,11 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     }))return result;
     const resumed=priorGuess&&(before.stage!=="ready"||state.stage==="takeback")&&recent.includes(priorGuess.anchor)&&at-priorGuess.anchor.at<1600&&
       priorGuess.snapshots.length<16?Object.freeze({...priorGuess,snapshots:frozen([...priorGuess.snapshots,Object.freeze({board:frame,at})])}):undefined;
-    const guess=staleSource(recent,frame,at,solver,protectedCount)??lagged(recent,frame,at,solver)??resumed;
+    // Continue a witnessed crossing or late landing through the next
+    // handover. The next arrival can otherwise restart from a stale
+    // board. A lone removal may itself be the start of a capture.
+    const guess=staleSource(recent,frame,at,solver,protectedCount)??
+      (resumed&&resumed.kind!=="lift"?resumed:lagged(recent,frame,at,solver)??resumed);
     if(!guess||state.stage==="takeback"&&guess!==resumed||state.stage==="signal"||state.pendingCastle)return result;
     const trial=assemble(start,policy,{view:guess.anchor,protectedCount:Math.max(protectedCount,
       Math.min(guess.anchor.confirmed,guess.anchor.common-1))});
