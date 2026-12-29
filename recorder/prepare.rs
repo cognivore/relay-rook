@@ -154,7 +154,7 @@ fn icons(out: &Path) -> Result<()> {
     Ok(())
 }
 // Optional, separately reviewed renderer. Never fetch executable code at runtime.
-const BOARD_SHA256: &str = "33363336497de3f9a104e13615c722bb01c3cb215208a7124b435272dd41bfe5";
+const BOARD_SHA256: &str = "bd04a4bb72077c74781f040727b43d56e5d9d3a279562b5714befec99ab9c816";
 fn board() -> Result<Vec<u8>> {
     let mut args = std::env::args_os().skip(1);
     let source = match args.next() {
