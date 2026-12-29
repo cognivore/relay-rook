@@ -88,9 +88,9 @@ fn trial(
 fn rated(mode: &str) -> io::Result<Scope> {
     let (group, sample) = match mode.as_bytes() {
         [g @ b'0'..=b'3'] => (*g - b'0', 1),
-        [g @ b'0'..=b'3', b':', n @ b'1'..=b'3'] => (*g - b'0', *n - b'0'),
+        [g @ b'0'..=b'3', b':', n @ b'1'..=b'9'] => (*g - b'0', *n - b'0'),
         _ => return Err(Error::other(
-            "Choose a rating group from 0 to 3 and an optional sample from 1 to 3, for example --rated=2:3. No trials started.",
+            "Choose a rating group from 0 to 3 and an optional sample from 1 to 9, for example --rated=2:3. No trials started.",
         )),
     };
     Ok(Scope::Rated { group, sample })

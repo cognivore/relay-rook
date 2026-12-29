@@ -1,4 +1,4 @@
-// First 128 MiB of decompressed December 2025 Lichess rated standard PGN.
+// Fixed prefixes of the decompressed December 2025 Lichess rated standard PGN.
 // Use only complete records wholly inside the prefix. The sample is
 // chronological and stratified by online rating, not representative.
 import {createHash} from "node:crypto";
@@ -6,8 +6,10 @@ import {createReadStream} from "node:fs";
 import {results} from "../src/result.mts";
 import {moves,partitionOf,type Match} from "./broadcast.mts";
 
-const digest="69d2e417cde6b7295c675430ee560807dfcbbf036e963b265f4bfb7c3a1868fa";
-const size=128*1024*1024;
+const original=Object.freeze({mib:128,file:"evidence/ratings.pgn",
+  digest:"69d2e417cde6b7295c675430ee560807dfcbbf036e963b265f4bfb7c3a1868fa"});
+const extended=Object.freeze({mib:384,file:"evidence/ratings-long.pgn",
+  digest:"9d257c9a4bc572e827d96a5513bd9a19f026ac52dac2c271a041d6b433493ec2"});
 const bands=Object.freeze(["under 1200","1200–1599","1600–1999","2000 and above"] as const);
 const count=1024;
 function band(elo:number){
@@ -31,18 +33,19 @@ export function ratedScore(entry:string){
 }
 
 export function sampleOf(level:string){
-  const selected=/^([0-3])(?::([1-3]))?$/.exec(level);
-  if(!selected)throw new Error("Choose a rating group from 0 to 3 and optionally a sample from 1 to 3, for example --rated=2:3.");
+  const selected=/^([0-3])(?::([1-9]))?$/.exec(level);
+  if(!selected)throw new Error("Choose a rating group from 0 to 3 and optionally a sample from 1 to 9, for example --rated=2:3.");
   const group=Number(selected[1]),sample=Number(selected[2]??1);
   return Object.freeze({group,sample,from:(sample-1)*count,until:sample*count});
 }
 export async function rated(level:string,split:string|undefined,focus?:number){
   const {part,parts}=partitionOf(split),{group,sample,from,until}=sampleOf(level);
+  const {file,mib,digest}=sample<=3?original:extended;
   const hash=createHash("sha256");
   const games:Match[]=[];
   const decoder=new TextDecoder("utf-8",{fatal:true});
   let pending="",seen=0;
-  for await(const block of createReadStream("evidence/ratings.pgn",{end:size})){
+  for await(const block of createReadStream(file,{end:mib*1024*1024-1})){
     if(!Buffer.isBuffer(block))throw new Error("The rated prefix must be PGN bytes.");
     hash.update(block);
     if(seen===until)continue;
@@ -59,7 +62,7 @@ export async function rated(level:string,split:string|undefined,focus?:number){
     }
   }
   const actual=hash.digest("hex");
-  if(actual!==digest)throw new Error("The 128 MiB December 2025 PGN prefix must match "+digest+". Got "+actual+". No games selected.");
+  if(actual!==digest)throw new Error("The "+mib+" MiB December 2025 PGN prefix in "+file+" must match "+digest+". Got "+actual+". No games selected.");
   if(seen!==until)throw new Error("Sample "+sample+" requires "+until+" complete same-band blitz games. Found "+seen+". Discard this batch.");
   if(!games.length)throw new Error("The requested game is outside the selected 1,024-game group or partition.");
   const source=Object.freeze({group,sample,from,band:bands[group]!,part,parts,digest,count});
