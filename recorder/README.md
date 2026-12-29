@@ -63,7 +63,7 @@ The arguments select a scenario from `RookSimulation.menu`, scan period, placeme
 
 Try `simulate("pawn", 0, 0, 0, 3000, "storm", 1)` on the same object. The first report of e4 is lost. A displaced pawn reads on f3 while Black replies. The players straighten it as White lifts a bishop. Step through e5 and the next reply to see the corrected line. With `"twice"`, the link drops once in each half of play if there are enough changes. The previous link sends a late callback on each reconnection. Very short examples have a single interruption.
 
-- `npm run opening` enumerates legal three-ply openings and checks delayed recovery after the next reply.
+- `npm run opening` compares the Lichess chessops generator with chess.js for every three-ply opening. It checks legal move order, notation, resulting positions and delayed recovery after the next reply. Reproducing the order matters for choices saved in earlier traces.
 - `npm run stress -- --seed=17` uses synthetic games. To inspect a single failure use `node tests/stress.mts --seed=17 --case=variable:0`.
 - `node tests/stress.mts --radio --seed=17` checks single and repeated outages. Add `--case=radio-twice:0` to inspect the first game with both interruptions.
 - `npm run stress:scans` replays every GM3 scenario across all connection profiles, six combinations of scan and sensor delays and three seeds. It checks the confirmed PGN against the moves played, the three-second signing hold, the partial label on shortened signed games and replay of the downloaded trace. An unsigned game may still have provisional moves.

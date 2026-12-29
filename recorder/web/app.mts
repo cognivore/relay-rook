@@ -16,6 +16,12 @@ import {link} from "./link.mts";
 import {player} from "./player.mts";
 import {el,list,input,dialog,text,show,button,ask,addChoice,title,disable,drawSettings,readSettings,view} from "./ui.mts";
 
+import rulesTerms from "../node_modules/chessops/LICENSE.txt";
+import resultTerms from "../node_modules/@badrap/result/LICENSE";
+
+text("rulesLicence",rulesTerms);
+text("resultLicence",resultTerms);
+
 const requireValue=<T,>(v:Parsed<T>):T=>{
   if(v.kind==="invalid")throw new Error(v.reason);
   return v.value;

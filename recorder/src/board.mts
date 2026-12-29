@@ -1,4 +1,8 @@
 import { Chess,DEFAULT_POSITION,validateFen,type Square } from 'chess.js';
+import {Chess as Rules,castlingSide} from "chessops/chess";
+import {makeFen,parseFen} from "chessops/fen";
+import {makeSanAndPlay} from "chessops/san";
+import {kingCastlesTo,makeUci,opposite} from "chessops/util";
 
 declare const placementBrand:unique symbol;
 declare const positionBrand:unique symbol;
@@ -84,13 +88,52 @@ function trusted(fen:string):Position{
 
 export type Step=Readonly<{from:number;to:number;san:string;uci:string;before:Position;after:Position;
   capture:boolean;castle:boolean;promotion:boolean;changed:readonly number[]}>;
+const promotions=Object.freeze(["knight","bishop","rook","queen"] as const);
+const ordinary=Object.freeze([undefined]);
+// Earlier traces identify a reviewed line by index and by its moves. Keep
+// chess.js 1.4 ordering, including promotions and the two castles, when
+// several legal histories tie. This key never decides move legality.
+const rays=Object.freeze([-9,-8,-7,1,9,8,7,-1]);
+const jumps=Object.freeze([-10,-17,-15,-6,10,17,15,6]);
+function order(step:Step){
+  const {from,to,before}=step;
+  if(step.castle)return 8192+Number(to<from);
+  const dx=to%8-from%8,dy=(to>>3)-(from>>3);
+  const tag=before.board[from]!.toLowerCase();
+  const rank=tag==="p"?dx===0?Math.abs(dy):4+(before.turn==="w"?dx:-dx):
+    tag==="n"?jumps.indexOf(to-from):
+    rays.indexOf(8*Math.sign(dy)+Math.sign(dx))*8+Math.max(Math.abs(dx),Math.abs(dy));
+  return from*128+rank;
+}
 export function continuations(p:Position,origin?:Square):readonly Step[]{
-  const game=new Chess(p.fen);
-  const candidates=origin?game.moves({verbose:true,square:origin}):game.moves({verbose:true});
-  return Object.freeze(candidates.map(m=>{
-    const after=trusted(m.after);
-    return Object.freeze({from:index(m.from),to:index(m.to),san:m.san,uci:m.lan,before:p,after,
-      capture:!!m.captured,castle:m.isKingsideCastle()||m.isQueensideCastle(),promotion:!!m.promotion,
-      changed:differences(p.board,after.board)});
-  }));
+  // The sensor and score use a8 first. chessops numbers from a1.
+  // Parse just the position fields. These recordings support longer
+  // move counters than the library's normalised FEN representation.
+  const fields=p.fen.split(" ");
+  const parsed=parseFen(fields.slice(0,4).join(" "));
+  if(!parsed.isOk)throw new Error("The generator could not read the four position fields of a checked board. Keep the last score and trace.",{cause:parsed.error});
+  const legal=Rules.fromSetup(parsed.value);
+  if(!legal.isOk)throw new Error("The generator rejected a previously checked position. Keep the last score and trace.",{cause:legal.error});
+  const pos=legal.value;
+  pos.halfmoves=Number(fields[4]);
+  pos.fullmoves=p.number;
+  const ctx=pos.ctx(),steps:Step[]=[];
+  const origins=origin===undefined?pos.board[pos.turn]:[index(origin)^56];
+  for(const from of origins)for(const to of pos.dests(from,ctx)){
+    const pawn=pos.board.pawn.has(from);
+    const capture=pos.board[opposite(pos.turn)].has(to)||pawn&&to===pos.epSquare;
+    for(const promotion of pawn&&(to<8||to>=56)?promotions:ordinary){
+      const move=promotion?{from,to,promotion}:{from,to};
+      // Lichess encodes castling as king to rook. Use the king's actual
+      // landing square for standard UCI, the board and saved decisions.
+      const castle=castlingSide(pos,move);
+      const dest=castle?kingCastlesTo(pos.turn,castle):to;
+      const uci=makeUci(castle?{from,to:dest}:move);
+      const child=pos.clone(),san=makeSanAndPlay(child,move);
+      const after=trusted(makeFen(child.toSetup(),{epd:true})+" "+child.halfmoves+" "+child.fullmoves);
+      steps.push(Object.freeze({from:from^56,to:dest^56,san,uci,before:p,after,capture,
+        castle:!!castle,promotion:!!promotion,changed:differences(p.board,after.board)}));
+    }
+  }
+  return Object.freeze(steps.sort((a,b)=>order(a)-order(b)));
 }

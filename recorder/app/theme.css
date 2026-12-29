@@ -84,7 +84,7 @@ progress{display:block;width:100%;height:9px;accent-color:var(--dark);margin:16p
 label.check{display:flex;gap:10px;align-items:center}
 .gestureExamples{display:flex;align-items:flex-start;justify-content:space-around;gap:8px;margin:22px 0 8px}
 .gestureExamples figure{margin:0;max-width:29%;text-align:center;font-size:13px;font-weight:540}.gestureExamples svg{width:100%;max-width:94px}
-#licence{white-space:pre-wrap;font-size:12px}.vitals{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
+#licence,#rulesLicence,#resultLicence{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}.vitals{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
 .vitals div{padding:16px;background:var(--card);border-radius:14px;border:1px solid var(--edge)}
 .vitals small{display:block;color:var(--muted);font-size:14px}.vitals b{font:500 clamp(19px,2.3vw,29px)/1.5 var(--serif)}
 #bench .playing{margin-top:24px}#probeNote{font-size:20px;font-weight:540}.intro{max-width:650px}

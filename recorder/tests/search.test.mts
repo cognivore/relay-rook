@@ -57,3 +57,29 @@ test("A tie stays visible. A previous lift can rank the candidates without rewri
   const limited=e.gap(p,t,3,{nodes:1,plies:4,branches:1});
   assert.ok(limited.limited&&limited.visits===1);
 });
+
+test("Legal branches retain the order, scores and clocks of earlier chess.js recordings",()=>{
+  for(const fen of [
+    initial,
+    "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 149 9999",
+    "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 987654 654321",
+    "2r1r2k/3P4/8/8/8/8/8/K7 w - - 0 19",
+    "7k/8/8/8/8/8/3p4/2R1R2K b - - 0 29",
+    "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 18",
+    "4k3/8/8/8/3pP3/8/8/4K3 b - e3 0 18",
+    "4k3/8/8/8/3Q4/3Q4/8/3Q3K w - - 150 52",
+    "2r3k1/6pp/8/8/8/8/5PPP/3R2K1 w - - 0 35",
+    "4k3/8/2N5/8/2N3N1/8/8/5K2 w - - 0 35",
+    "4k3/3p4/2N1N3/8/8/8/8/4K3 b - - 0 1",
+  ]){
+    const p=start(fen),reference=new Chess(fen).moves({verbose:true}),all=continuations(p);
+    assert.deepEqual(all.map(m=>[squares[m.from],squares[m.to],m.uci,m.san,m.after.fen,m.capture,m.castle,m.promotion]),
+      reference.map(m=>[m.from,m.to,m.lan,m.san,m.after,!!m.captured,m.isKingsideCastle()||m.isQueensideCastle(),!!m.promotion]),fen);
+    for(const sq of squares){
+      const subset=continuations(p,sq);
+      assert.deepEqual(subset,all.filter(m=>squares[m.from]===sq),fen+" at "+sq);
+      assert.ok(Object.isFrozen(subset));
+      for(const m of subset)assert.ok(Object.isFrozen(m)&&Object.isFrozen(m.after)&&Object.isFrozen(m.changed));
+    }
+  }
+});

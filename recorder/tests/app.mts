@@ -105,6 +105,8 @@ try{
   await page.locator("#moveList").filter({hasText:"c5"}).waitFor();
   await page.click("#back");
   await page.click('[data-page="setup"]');await checks(page,"Settings");
+  assert.equal(await page.textContent("#rulesLicence"),await readFile("node_modules/chessops/LICENSE.txt","utf8"));
+  assert.equal(await page.textContent("#resultLicence"),await readFile("node_modules/@badrap/result/LICENSE","utf8"));
   await page.selectOption("#rule","tournament");await page.fill("#seconds","0.5");await page.click("#settingsSave");
   await page.click("#connect");await host(page,[{kind:"state",state:"online"},...frames]);
   await page.getByText("Recording privately").waitFor();

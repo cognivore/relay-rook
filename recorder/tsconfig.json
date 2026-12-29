@@ -14,5 +14,5 @@
     "erasableSyntaxOnly": true,
     "noEmit": true
   },
-  "include": ["*.mts", "src/**/*.mts", "web/**/*.mts", "tests/**/*.mts"]
+  "include": ["*.mts", "src/**/*.mts", "web/**/*.mts", "web/**/*.d.ts", "tests/**/*.mts"]
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {Chess} from "chess.js";
-import {initial,placement,position,type Placement} from "../src/board.mts";
+import {initial,placement,position,continuations,type Placement} from "../src/board.mts";
 import {engine,standard} from "../src/search.mts";
 import {recorder} from "../src/recorder.mts";
 import {take} from "./trial.mts";
@@ -11,9 +11,16 @@ let count=0,withShorter=0,limited=0,failed=0;
 const learned=new Map<string,number>();
 const latent=new Map<string,number>();
 let followUps=0,carried=0;
-for(const a of new Chess().moves({verbose:true})){
-  for(const b of new Chess(a.after).moves({verbose:true})){
-    for(const c of new Chess(b.after).moves({verbose:true})){
+// The independent reference also fixes the ordering of reviewed lines.
+function children(fen:string){
+  const expected=new Chess(fen).moves({verbose:true});
+  const actual=continuations(take(position(fen)));
+  assert.deepEqual(actual.map(m=>[m.uci,m.san,m.after.fen]),expected.map(m=>[m.lan,m.san,m.after]),fen);
+  return Object.freeze(expected.map(m=>Object.freeze({lan:m.lan,after:m.after})));
+}
+for(const a of children(initial)){
+  for(const b of children(a.after)){
+    for(const c of children(b.after)){
       const board=take(placement(c.after.split(" ")[0])),existing=paths.get(board)??new Set<string>();
       existing.add(a.lan+" "+b.lan+" "+c.lan);
       paths.set(board,existing);count++;
