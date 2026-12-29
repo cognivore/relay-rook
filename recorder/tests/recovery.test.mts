@@ -351,3 +351,36 @@ test("A silent round trip on a repeated board cannot certify the number of repet
   for(const m of cycle)g.move(m);
   read();read();sign("partial");
 });
+
+test("A bishop check and retreat survive a pawn sliding home during castling",()=>{
+  for(const link of ["continuous","before","during"]){
+    const {g,s,read,play,sign}=interrupted("rnbqk2r/ppp1ppbp/3p1np1/8/3PP3/5N2/PPPN1PPP/R1BQKB1R w KQkq - 0 5");
+    play("Bb5+");read({c2:"."});
+    play("c6",{c2:"."});read({c2:".",b5:"."});play("Bd3");
+    const bump={c6:".",c7:"p"};
+    if(link==="before")take(s.interrupt());
+    read(bump);
+    if(link==="during")take(s.interrupt());
+    play("O-O",bump);read({...bump,e1:"."});
+    play("O-O");play("Qc7");play("Re1");play("e5");play("c3");read();
+    assert.deepEqual(s.view().game.lines[0]!.plies.map(p=>p.step.san),g.history());
+    sign(link==="continuous"?"complete":"prefix");
+  }
+});
+
+test("A pawn sliding home between king shuffles cannot erase the repetition",()=>{
+  for(const link of ["continuous","before","during"]){
+    const {g,s,read,play,sign}=interrupted("8/b5p1/P7/4k1p1/2K4p/2N2P1P/8/8 w - - 22 56");
+    play("Ne2",{g7:"."});play("g6");play("Kd3");read({e5:"."});
+    play("Kf5");read({d3:"."});play("Kc4");
+    const bump={g7:"p",g6:"."};
+    if(link==="before")take(s.interrupt());
+    read(bump);
+    if(link==="during")take(s.interrupt());
+    play("Ke5",bump);read({...bump,c4:"."});read({c4:"."});
+    play("Kd3");read({f3:"."});play("Kf5",{f3:"."});read({f3:".",d3:"."});read({d3:"."});
+    play("Kc4");read({f5:"."});play("Ke5");read();
+    assert.deepEqual(s.view().game.lines[0]!.plies.map(p=>p.step.san),g.history());
+    sign(link==="continuous"?"complete":"prefix");
+  }
+});

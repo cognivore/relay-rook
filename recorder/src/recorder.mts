@@ -89,6 +89,9 @@ export function recorder(start:Position,policy?:SearchLimits){
     const now=end(l).board;
     const changed=differences(now,frame);
     const home=changed.some(i=>homePawn(frame,i));
+    // Even after a break, a single adjacent slip cannot establish
+    // a new line from a missed rewind. Exact returns are checked separately.
+    if(home&&changed.length===2&&displacement(end(l),frame,l.plies,at))return null;
     const gained=(c:"w"|"b")=>changed.reduce((n,i)=>n+Number(side(frame[i]!)===c)-Number(side(now[i]!)===c),0)>0;
     const forced=home||gained("w")||gained("b");
     const count=l.plies.length;
@@ -391,11 +394,13 @@ export function recorder(start:Position,policy?:SearchLimits){
       if(!previous||!differences(previous,frame).every(i=>previous[i]?.toLowerCase()==="k"||frame[i]?.toLowerCase()==="k"))
         set({possibleEnd:frozen<Line>([])},false);
     }
-    // A home pawn cannot have returned through forward play. A slow
-    // scan can miss the exact rewind if the next player has already
-    // lifted a piece from the restored position.
-    const homeRestored=differences(anchor.board,frame).some(i=>homePawn(frame,i));
-    const resumed=(reconnecting||homeRestored)&&returnTo===null&&active.length===1&&!corrected.length?
+    // A home pawn alone can be a one-square knock. Look for a missed
+    // rewind only if a second piece changed with its return. Continued
+    // play beside the same displaced pawn is not new rewind evidence.
+    const delta=differences(anchor.board,frame);
+    const homeRestored=delta.some(i=>homePawn(frame,i));
+    const returning=delta.length>2&&delta.some(i=>homePawn(frame,i)&&previous?.[i]!==frame[i]);
+    const resumed=(reconnecting||returning)&&returnTo===null&&active.length===1&&!corrected.length?
       missedRewind(active[0]!,frame,at):null;
     if(resumed==="limit")return hold("limit","Too many ways to resume after a rollback. Keep the original readings.");
     if(resumed?.kind==="return")returnTo=resumed.rewind;
@@ -475,7 +480,7 @@ export function recorder(start:Position,policy?:SearchLimits){
     }
     if(corrected.length)return seen(corrected,at,"corrected");
     const best=active[0]!;
-    const vacant=differences(anchor.board,frame);
+    const vacant=delta;
     if(vacant.length===2&&vacant.every(i=>frame[i]===".")&&limits.plies>=2){
       const pairs=inferred(active,frame,at);
       if(!pairs)return hold("limit","Too many explanations for two missing pieces. Keep the original readings.");
@@ -522,7 +527,7 @@ export function recorder(start:Position,policy?:SearchLimits){
     }
     // Two friendly arrivals and a reply can all look like one-square bumps.
     // Check the whole observation before accepting any single disturbed move.
-    const changes=differences(anchor.board,frame);
+    const changes=delta;
     const arrivals=changes.filter(i=>frame[i]!==".");
     const afterLift=pair&&previous&&state.stage==="disturbed"&&arrivals.length>=2&&
       differences(anchor.board,previous).every(i=>previous[i]===".");
