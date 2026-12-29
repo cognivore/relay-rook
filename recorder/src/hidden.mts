@@ -249,6 +249,8 @@ export function transit(history:readonly View[],frame:Placement,at:number,solver
       const direct=solver.direct(pos,frame).find(m=>m.to===k&&m.capture&&sameRay(m,via));
       if(direct)return Object.freeze({prior,from:prior.common,routes:Object.freeze([Object.freeze([direct])])});
     }
+    if(history.at(-1)?.stage==="disturbed"&&history.some(v=>v.stage==="ready"&&v.board===frame))
+      return duplicateTurn(history,frame,at,k,solver);
     return;
   }
   const end=history.at(-1)!;

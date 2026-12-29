@@ -6,10 +6,35 @@ import type {Engine,Route} from "./search.mts";
 type Leg=Readonly<{from:number;to:number;uci?:string}>;
 type Alternative=Readonly<{from:number;steps:Route}>;
 
+// A, B, A, B can be two continuous slides. Replay both rays
+// from the original position. Only challenge a run where at least
+// one handover was inferred and neither crossing was a capture.
+export function twoSlides(plies:readonly Ply[],at:number,locked:number,solver:Engine):Route|undefined{
+  const n=plies.length-4;
+  if(n<locked)return;
+  const a=plies[n]!,b=plies[n+1]!,c=plies[n+2]!,d=plies[n+3]!;
+  if(d.at!==at||at-a.at>2000||a.step.capture||b.step.capture||
+    a.step.to!==c.step.from||b.step.to!==d.step.from||
+    !(c.origin==="gap"||b.origin==="gap"||b.origin==="disturbed")||
+    !sameRay(a.step,c.step.to)||!sameRay(b.step,d.step.to)||
+    ![a,b].every(p=>"rbq".includes(p.step.before.board[p.step.from]!.toLowerCase())))return;
+  const first=solver.moves(a.step.before,a.step.from).find(m=>m.to===c.step.to);
+  const reply=first&&solver.direct(first.after,d.step.after.board).find(m=>m.from===b.step.from&&m.to===d.step.to);
+  if(first&&reply)return Object.freeze([first,reply]);
+}
+
 // A late sensor can change *which* move appears to have come first. Retain
 // the onset of each uninterrupted vacancy, never across a connection cut.
 export function registration(solver:Engine){
   const vacantSince=Array<number>(64).fill(Infinity);
+  // Repeated reports of the vacancy must not reset the clock. Other
+  // squares can change between this landing and the origin clearing.
+  type Vacancy=Readonly<{lift:number;landing:number}>;
+  const released=Array<Vacancy|undefined>(64);
+  function briefStop(square:number,placed:number){
+    const gap=released[square];
+    return !!gap&&gap.lift>=placed&&gap.landing-gap.lift>=gap.lift-placed;
+  }
   // The apparent endpoint of a slide can be the contact that froze.
   // Seeing the same piece further along its path, then seeing it lifted,
   // is also consistent with the other player capturing it there.
@@ -25,6 +50,15 @@ export function registration(solver:Engine){
     if(delta.some(i=>frame[i]===tag&&previous[i]==="."&&sameRay(m,i)&&
         solver.moves(m.before,m.from).some(s=>s.to===i&&!s.capture)))
       contact=Object.freeze({move:m,index:plies.length-1,at});
+  }
+  function possiblePawnReturn(pawn:Ply,at:number){
+    // A duplicate along the outward path is routine. Suspect a
+    // return only if the crossing lit again or the full advance
+    // disappeared as quickly as its preceding contact cleared.
+    const move=pawn.step;
+    return contact!==undefined&&at-contact.at<=1100&&contact.move.from===move.from&&
+      contact.move.before.fen===move.before.fen&&
+      (contact.move.to===move.to||vacantSince[move.to]!-pawn.at<=pawn.at-contact.at);
   }
   function unsettled(plies:readonly Ply[],at:number){
     let safe=Infinity;
@@ -49,9 +83,14 @@ export function registration(solver:Engine){
     return safe;
   }
   function observe(previous:Placement|null,frame:Placement,at:number){
-    if(!previous)vacantSince.fill(Infinity);
-    else if(previous!==frame)for(const i of differences(previous,frame))
+    if(!previous){
+      vacantSince.fill(Infinity);
+      released.fill(undefined);
+    }else if(previous!==frame)for(const i of differences(previous,frame)){
+      const lift=vacantSince[i]!;
+      released[i]=Number.isFinite(lift)?Object.freeze({lift,landing:at}):undefined;
       vacantSince[i]=frame[i]==="."?at:Infinity;
+    }
   }
   function orders(plies:readonly Ply[],at:number,earliest:number,split:boolean,budget:number){
     let visits=0,limited=false;
@@ -125,5 +164,5 @@ export function registration(solver:Engine){
       }
     }
   }
-  return Object.freeze({observe,orders,lateTransfer,watch,unsettled});
+  return Object.freeze({observe,orders,lateTransfer,watch,unsettled,possiblePawnReturn,briefStop});
 }

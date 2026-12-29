@@ -101,9 +101,15 @@ export function withReply(first:Step,frame:Placement,points:readonly View[],solv
 // its final position looks exactly like a physical takeback.
 export function duplicateTurn(history:readonly View[],frame:Placement,at:number,k:number,solver:Engine):RouteMatch|undefined{
   for(let i=history.length-3;i>=0;i--){
-    const prior=history[i]!,next=history[i+1]!,p=prior.board,b=next.board;
+    const next=history[i+1]!,b=next.board;
+    let start=i;
+    while(start>0&&history[start]!.stage!=="ready")start--;
+    const prior=history[start]!,p=prior.board;
     if(!p||!b||at-next.at>1000)return;
     if(prior.stage!=="ready"||prior.lines.length!==1||prior.reviewFrom!==null||prior.pendingCastle)continue;
+    // A slider can cross several cells while its source still reads
+    // occupied. Check the last crossing before the reply as well.
+    if(start!==i&&(p!==frame||at-prior.at>2000))continue;
     const delta=differences(p,b);
     if(delta.length!==1)continue;
     const j=delta[0]!,tag=b[j]!;
@@ -113,7 +119,7 @@ export function duplicateTurn(history:readonly View[],frame:Placement,at:number,
     const sources=p===frame||k===j?Array.from(p).flatMap((v,n)=>v===tag?[n]:[]):[k];
     const routes:Route[]=[];
     for(const from of sources){
-      if(p[from]!==tag||history.slice(i+1).some(v=>v.board![from]!==tag))continue;
+      if(p[from]!==tag||history.slice(start+1).some(v=>v.board![from]!==tag))continue;
       const first=solver.moves(pos,from).find(m=>m.to===j&&!m.castle);
       if(!first)continue;
       for(const h of history.slice(i+2)){
@@ -214,7 +220,7 @@ function missedLanding(prior:View,frame:Placement,solver:Engine,protectedCount:n
 // A, B, A back, B back and a takeback leave the same pieces on
 // the board. Require both B away before A returns and B still away
 // afterwards. The two reports need not be free of duplicate tags.
-function reversals(first:Step,points:readonly View[],solver:Engine):readonly Route[]{
+function reversals(first:Step,points:readonly View[],solver:Engine,previous?:Step):readonly Route[]{
   const result:Route[]=[];
   const at=first.after;
   if(first.capture||first.castle||first.promotion||points.length<2)return Object.freeze(result);
@@ -222,14 +228,22 @@ function reversals(first:Step,points:readonly View[],solver:Engine):readonly Rou
   for(const [i,v] of points.entries()){
     const board=v.board!;
     if(board[first.to]!==at.board[first.to]||board[first.from]!==".")continue;
-    for(const from of differences(at.board,board)){
-      if(board[from]!=="."||side(at.board[from]!)!==at.turn)continue;
+    const origins=differences(at.board,board);
+    // A stuck source still permits a return to the preceding square.
+    const frozen=previous&&board[previous.to]===at.board[previous.to]&&
+      board[previous.from]===at.board[previous.to]&&at.board[previous.from]===".";
+    for(const from of frozen?[...origins,previous.to]:origins){
+      const tag=at.board[from]!;
+      if(side(tag)!==at.turn)continue;
+      const lifted=board[from]===".";
+      const checked=lifted&&first.san.endsWith("+")&&tag.toLowerCase()==="k"&&!board.includes(tag);
       for(const second of solver.moves(at,from)){
         if(second.capture||second.castle||second.promotion||tried.has(second.uci)||
-          board[second.to]!==at.board[from])continue;
+          !lifted&&previous?.from!==second.to||!checked&&board[second.to]!==tag)continue;
         tried.add(second.uci);
         const third=solver.moves(second.after,first.to).find(m=>m.to===first.from);
-        if(!third||!points.slice(i+1).some(p=>moved(second,[p])&&moved(third,[p])))continue;
+        if(!third||!points.slice(i+1).some(p=>moved(third,[p])&&
+          (checked?!p.board!.includes(tag):p.board![second.to]===tag)))continue;
         const last=solver.direct(third.after,first.before.board).find(m=>m.from===second.to&&m.to===from);
         if(last)result.push(Object.freeze([second,third,last]));
       }
@@ -245,7 +259,7 @@ export function returned(history:readonly View[],frame:Placement,solver:Engine,p
   if(!prior||prior.lines.length!==1||prior.common<protectedCount||prior.pendingCastle)return;
   const first=prior.lines[0]!.plies.at(-1)?.step;
   if(!first||first.before.board!==frame||first.after.board!==prior.board)return;
-  const routes=reversals(first,history.slice(i+1),solver);
+  const routes=reversals(first,history.slice(i+1),solver,prior.lines[0]!.plies.at(-2)?.step);
   if(routes.length)return Object.freeze({prior,from:prior.common,routes});
 }
 

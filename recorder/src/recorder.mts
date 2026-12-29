@@ -6,7 +6,7 @@ import {followsCrossing,hidden,pastVictim,recapture,staleSource,transit,unseenTa
 import {continuationsAfterBreak,hiddenTurns} from "./recovery.mts";
 import {reconcile} from "./reconcile.mts";
 import {joined,returned} from "./deferred.mts";
-import {registration} from "./registration.mts";
+import {registration,twoSlides} from "./registration.mts";
 import {landed,localNoise,masks,passing} from "./disturbance.mts";
 import {answeredSlide,crossing,crossingCapture,handover,lateLanding,missedTarget,resumeSlide,sweptCapture,sameRay,trail} from "./drag.mts";
 import {engine,score,standard,type Route,type SearchLimits} from "./search.mts";
@@ -263,6 +263,24 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     }
     const gesture=centre(frame);
     if(gesture)return hold("signal","Centre kings suggest "+gesture+". Hold to sign or play on.",[],returnTo===null?0:Math.max(0,state.common-returnTo.common));
+    if(frame===anchor.board&&returnTo&&previous&&state.possibleEnd.length){
+      // A lift or a duplicate can intervene between two visits. Replay
+      // from the actual earlier position, not the partial last sample.
+      const repeats:Line[]=[];
+      for(const l of state.possibleEnd){
+        for(const m of solver.direct(end(l),frame))repeats.push(extend(l,[m],at,"seen"));
+      }
+      if(!repeats.length&&limits.plies>=2){
+        const pair=inferred(state.possibleEnd,frame,at);
+        if(!pair)return hold("limit","Too many moves fit the return. Keep the recording for review.");
+        repeats.push(...pair);
+      }
+      if(repeats.length){
+        if(repeats.length+active.length>limits.branches)
+          return hold("limit","Too many possible repetitions. Keep the recording for review.");
+        return seen([...repeats,...active],at,"gap");
+      }
+    }
     if(frame===anchor.board&&state.stage==="takeback"&&previous&&state.possibleEnd.length){
       // A–B–A may be a stray report of B or two consecutive missing pairs.
       // A later arrival cannot be appended to just one of these histories.
@@ -334,7 +352,10 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
           const beyond=2*prior.step.to-prior.step.from;
           const crossed=prior.step.before.board[beyond]==="."&&
             evidence.some(b=>b[beyond]===prior.step.after.board[prior.step.to]);
-          const brief=(prior.at===priorAt&&at-prior.at<750||vanished&&changedAt-prior.at<750)&&prior.origin!=="corrected"&&
+          const swapped=previous&&at-prior.at<750&&previous[take.to]===frame[take.to]&&
+            sensors.briefStop(take.to,prior.at)&&
+            previous[take.from]===take.before.board[take.from];
+          const brief=(prior.at===priorAt&&at-prior.at<750||vanished&&changedAt-prior.at<750||swapped)&&prior.origin!=="corrected"&&
             l.plies.length>state.confirmed;
           const push=solver.moves(prior.step.before,prior.step.from).find(doubleAdvance);
           const ep=push&&solver.direct(push.after,frame).find(m=>m.uci===take.uci);
@@ -995,6 +1016,25 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         }
       }
       return visible(overlapping,"overlap");
+    }
+    // The player who moved first can already be picking the same
+    // piece up again. Its last reported landing and the reply's
+    // destination arrived together, before their releases cleared.
+    if(previous&&changes.length===3&&arrivals.length===1&&limits.plies>=2&&
+      side(frame[arrivals[0]!]!)!==anchor.turn&&previous[arrivals[0]!]===frame[arrivals[0]!]){
+      const to=arrivals[0]!,diff=differences(previous,frame);
+      const via=diff.find(i=>anchor.board[i]==="."&&frame[i]==="."&&side(previous[i]!)===anchor.turn);
+      const from=changes.find(i=>side(anchor.board[i]!)===anchor.turn&&frame[i]===".");
+      if(via!==undefined&&from!==undefined&&diff.length===2&&previous[from]==="."&&
+          previous[via]===anchor.board[from]&&diff.every(i=>frame[i]===".")){
+        const held=cells(frame.slice(0,via)+previous[via]+frame.slice(via+1));
+        if(held.kind==="ok"){
+          const pairs=inferred(active,held.value,at);
+          if(!pairs)return hold("limit","The overlapping handover needs more search. Keep the reports for review.");
+          const candidates=pairs.filter(l=>l.plies.at(-2)!.step.to===via&&l.plies.at(-1)!.step.to===to);
+          if(sameBoard(candidates))return visible(candidates,"overlap");
+        }
+      }
     }
     // At slow scan rates a quiet pair and the next lift can first
     // appear together. Try restoring just that lifted piece before a
@@ -1840,6 +1880,35 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     return ok(set({note:"A delayed reading on "+guess.name+" can explain the earlier movement. Checked the intervening reports.",
       stage:alternate.stage,candidates:alternate.candidates,confirmed:Math.min(revised.confirmed,alternate.confirmed)}));
   }
+  // First let the timing repairs consume the original observations.
+  // Only then challenge a legal line built from unwitnessed stops.
+  function checked(frame:Placement,at:number):Parsed<View>{
+    const previous=state;
+    const result=observed(frame,at);
+    if(result.kind!=="ok"||previous.board===frame||restore||policy||state.stage!=="ready"||
+       previous.stage==="reconnect"||state.lines.length!==1||state.pendingCastle||
+       state.reviewFrom!==null||state.possibleEnd.length||recovery||landing)return result;
+    const match=state.lines[0]!;
+    // En passant and a capture after a single push leave identical
+    // boards. A doubled tag or a gap through the reply can make a
+    // short advance look long too. Keep both on a fast handover.
+    for(let i=Math.max(protectedCount,match.plies.length-4);i+1<match.plies.length;i++){
+      const pawn=match.plies[i]!,reply=match.plies[i+1]!;
+      if(at-pawn.at>1100||!reply.step.capture||
+        !doubleAdvance(pawn.step)||reply.step.to!==(pawn.step.from+pawn.step.to)/2||
+        !(sensors.possiblePawnReturn(pawn,at)||reply.origin==="gap"))continue;
+      const short=solver.moves(pawn.step.before,pawn.step.from).find(m=>m.to===reply.step.to);
+      const take=short&&solver.direct(short.after,reply.step.after.board).find(m=>m.uci===reply.step.uci);
+      if(!short||!take||take.after.fen!==reply.step.after.fen)continue;
+      const variant=line([...match.plies.slice(0,i),
+        Object.freeze({...pawn,step:short}),Object.freeze({...reply,step:take}),...match.plies.slice(i+2)],match.penalty);
+      return ok(seen(frozen([match,variant]),at,"corrected"));
+    }
+    const shorter=twoSlides(match.plies,at,protectedCount,solver);
+    if(!shorter)return result;
+    const start=line(match.plies.slice(0,-4),match.penalty);
+    return ok(seen(frozen([extend(start,shorter,at,"gap"),match]),at,"corrected"));
+  }
   function interrupt(){
     lastRepeat=-Infinity;sampling=false;changedAt=-Infinity;
     delayed=undefined;
@@ -1912,7 +1981,7 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     }
     return invalid("That decision is unavailable for the current position. Keep the score and review the visible choices.");
   }
-  return Object.freeze({view:()=>state,observe:observed,interrupt,resolve:(version:number,cmd:Command)=>{
+  return Object.freeze({view:()=>state,observe:checked,interrupt,resolve:(version:number,cmd:Command)=>{
     const chosen=resolve(version,cmd);
     if(chosen.kind==="ok"){beforeSignal=null;recent=frozen([]);delayed=undefined;changedAt=-Infinity}
     return chosen;
