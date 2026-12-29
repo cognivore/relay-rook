@@ -2134,6 +2134,12 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       if(first.origin==="gap"&&first.at===match.plies[n-1]!.at&&first.step.before.board===frame)
         return ok(seen(frozen([match,line(match.plies.slice(0,n),match.penalty)]),at,"corrected"));
     }
+    const early=sensors.earlierLift(match.plies,at,protectedCount);
+    if(early&&limits.branches>1){
+      const start=line(match.plies.slice(0,early.from),match.penalty);
+      const other=line(match.plies,match.penalty+1);
+      return ok(seen(frozen([extend(start,early.steps,at,"gap"),other]),at,"corrected"));
+    }
     const swap=sensors.knights(match.plies,at,protectedCount);
     if(swap){
       const start=line(match.plies.slice(0,-3),match.penalty);

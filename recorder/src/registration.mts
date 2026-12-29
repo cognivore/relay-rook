@@ -6,10 +6,34 @@ import type {Engine,Route} from "./search.mts";
 type Leg=Readonly<{from:number;to:number;uci?:string}>;
 type Alternative=Readonly<{from:number;steps:Route}>;
 
+// A removed victim and the capturer crossing an intermediate square
+// can look like a meeting there. The other player's delayed landing
+// can be their only move. Replay it first, then the direct capture,
+// and require any subsequent reply to reach its exact observed board.
+function liftedVictim(plies:readonly Ply[],at:number,locked:number,solver:Engine):Alternative|undefined{
+  if(plies.at(-1)?.at!==at)return;
+  for(const depth of [4,5]){
+    const from=plies.length-depth;
+    if(from<locked)return;
+    const a=plies[from]!,b=plies[from+1]!,c=plies[from+2]!.step,d=plies[from+3]!.step;
+    if(a.origin!=="gap"||a.at!==b.at||at-a.at>2000||a.step.capture||!b.step.capture||
+      a.step.to!==b.step.to||b.step.to!==d.from||d.to!==a.step.from||
+      !"rbq".includes(b.step.after.board[d.from]!.toLowerCase())||!sameRay(b.step,d.to))continue;
+    const first=solver.moves(a.step.before,c.from).find(m=>m.uci===c.uci);
+    const take=first&&solver.direct(first.after,d.after.board)
+      .find(m=>m.from===b.step.from&&m.to===d.to&&m.capture);
+    if(!first||!take)continue;
+    if(depth===4)return Object.freeze({from,steps:Object.freeze([first,take])});
+    const reply=plies.at(-1)!.step;
+    const final=solver.direct(take.after,reply.after.board).find(m=>m.uci===reply.uci);
+    if(final)return Object.freeze({from,steps:Object.freeze([first,take,final])});
+  }
+}
+
 // A moving rook can cross d8, take on e8 and be reported at
 // exactly the same time as a reply. The crossing is not proof that
 // the capture came *after* that reply. Check the whole position.
-export function directCapture(plies:readonly Ply[],at:number,locked:number,solver:Engine):Alternative|undefined{
+function crossingAndReply(plies:readonly Ply[],at:number,locked:number,solver:Engine):Alternative|undefined{
   const last=plies.at(-1);
   if(last?.origin!=="gap"||at-last.at>1000)return;
   for(const depth of [3,5]){
@@ -30,6 +54,10 @@ export function directCapture(plies:readonly Ply[],at:number,locked:number,solve
     const reply=move&&solver.direct(move.after,final.after.board).find(m=>m.uci===b.step.uci);
     if(move&&reply)return Object.freeze({from,steps:Object.freeze([move,reply])});
   }
+}
+
+export function directCapture(plies:readonly Ply[],at:number,locked:number,solver:Engine){
+  return crossingAndReply(plies,at,locked,solver)??liftedVictim(plies,at,locked,solver);
 }
 
 // A, B, A, B can be two continuous slides. Replay both rays
@@ -198,6 +226,41 @@ export function registration(solver:Engine){
     }
     return safe;
   }
+  // Recompute every move against the actual predecessor, even when
+  // the remaining pieces look identical. En passant and castling
+  // rights can differ between two legal routes to the same board.
+  function replay(plies:readonly Ply[],from:number,legs:readonly Leg[],admit?:()=>boolean):Alternative|undefined{
+    const steps:Step[]=[];
+    let position=plies[from]!.step.before;
+    for(const leg of legs){
+      if(side(position.board[leg.from]!)!==position.turn||admit&&!admit())return;
+      const step=solver.moves(position,leg.from).find(m=>m.to===leg.to&&(!leg.uci||m.uci===leg.uci));
+      if(!step)return;
+      position=step.after;steps.push(step);
+    }
+    if(position.board===plies.at(-1)!.step.after.board)
+      return Object.freeze({from,steps:Object.freeze(steps)});
+  }
+  // The earlier lift can get labelled as the third turn when a
+  // disturbed handover is replayed. A witnessed landing before the
+  // other piece left, or two indistinguishable recaptures on the same
+  // square, justifies reopening that order even after internal replay.
+  function earlierLift(plies:readonly Ply[],at:number,locked:number):Alternative|undefined{
+    const latest=plies.at(-1);
+    if(!latest||at-latest.at>=1000)return;
+    for(const depth of [3,4]){
+      const from=plies.length-depth;
+      if(from<locked)return;
+      const a=plies[from]!,b=plies[from+1]!.step,c=plies[from+2]!;
+      const early=vacantSince[c.step.from]!,late=vacantSince[a.step.from]!;
+      if(!(early<late&&late<=at&&at-early<=1800))continue;
+      const exchange=a.step.to===b.to&&b.to===c.step.to&&b.capture&&c.step.capture&&
+        a.step.before.board[a.step.from]===a.step.before.board[c.step.from];
+      if(!exchange&&!(a.origin==="overlap"&&c.origin==="gap"))continue;
+      const order=replay(plies,from,[c.step,b,a.step,...plies.slice(from+3).map(p=>p.step)]);
+      if(order&&(exchange||points.some(p=>p.at>=early&&p.at<late&&p.board===order.steps[0]!.after.board)))return order;
+    }
+  }
   // Two knights can each reach both observed squares. A late
   // registration may reverse their landings, even across a capture.
   function knights(plies:readonly Ply[],at:number,locked:number):Route|undefined{
@@ -288,21 +351,13 @@ export function registration(solver:Engine){
   function orders(plies:readonly Ply[],at:number,earliest:number,split:boolean,budget:number){
     let visits=0,limited=false;
     const alternatives:Alternative[]=[];
-    // Regenerate every step, including the suffix. Even two routes with
-    // the same pieces on all 64 squares can have different legal replies.
     function tryOrder(from:number,legs:readonly Leg[]){
-      const steps:Step[]=[];
-      let position=plies[from]!.step.before;
-      for(const leg of legs){
-        if(side(position.board[leg.from]!)!==position.turn)return;
-        if(visits>=budget){limited=true;return}
+      const alternate=replay(plies,from,legs,()=>{
+        if(visits>=budget){limited=true;return false}
         visits++;
-        const step=solver.moves(position,leg.from).find(m=>m.to===leg.to&&(!leg.uci||m.uci===leg.uci));
-        if(!step)return;
-        position=step.after;steps.push(step);
-      }
-      if(position.board===plies.at(-1)!.step.after.board)
-        alternatives.push(Object.freeze({from,steps:Object.freeze(steps)}));
+        return true;
+      });
+      if(alternate)alternatives.push(alternate);
     }
     // Two moves by the same colour can register in reverse order. Only
     // reopen a disturbed sequence when the late piece was already absent
@@ -357,5 +412,5 @@ export function registration(solver:Engine){
       }
     }
   }
-  return Object.freeze({observe,orders,lateTransfer,watch,unsettled,pawnContact,possiblePawnReturn,briefStop,secondTurn,knights});
+  return Object.freeze({observe,orders,lateTransfer,watch,unsettled,pawnContact,possiblePawnReturn,briefStop,secondTurn,earlierLift,knights});
 }

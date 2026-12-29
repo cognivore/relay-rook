@@ -398,3 +398,45 @@ test("A rook can play onto an earlier overshoot when a reply lands in the same f
   assert.ok(reply.confirmed>=5);
   assert.deepEqual(score(),g.history().slice(0,reply.confirmed));
 });
+
+test("Lifting the queen ahead of an unreported knight landing can look like a queen move",()=>{
+  const {read,g,score}=trial("r3kbnr/pp3pp1/1qn1p3/2p4p/3pP1bP/1QP3N1/PP1P1PPN/R1B1KB1R b KQkq - 3 9");
+  read("",{g8:"."});
+  read("",{g8:".",b6:"."});
+  read("Nf6",{},true);
+  for(const square of ["b4","b5","b6"])read("",{f6:".",b6:".",b3:".",[square]:"Q"});
+  read("Qxb6");
+  read("",{b6:"."});
+  const v=read("axb6");
+  assert.equal(histories(v)[0],g.history().join(" "),histories(v).join(" / "));
+  assert.deepEqual(score(),[]);
+});
+
+test("A confirmed meeting on a crossing remains a real capture",()=>{
+  const {read,verify}=trial("r3kbnr/pp3pp1/1qn1p3/2p4p/3pP1bP/1QP3N1/PP1P1PPN/R1B1KB1R b KQkq - 3 9");
+  for(const move of ["Qb4","Qxb4","Nf6","Qb6","axb6"])read(move);
+  verify();
+});
+
+test("An earlier queen landing survives a bishop crossing before the reply registers",()=>{
+  const {read,g,score}=trial("r2qk2r/pppb4/2n1p2b/1B2PpN1/3P2pp/2PQB3/P1P3PP/R4RK1 w kq - 2 16");
+  read("Qd2");
+  read("",{a7:".",b5:".",c4:"B"});
+  read("a6",{b5:".",c4:"B"});
+  read("Bc4",{},true);
+  const v=read("Qe7");
+  assert.equal(histories(v)[0],g.history().join(" "),histories(v).join(" / "));
+  assert.deepEqual(score(),[]);
+});
+
+test("Two knights can recapture on the same square while the destination is frozen",()=>{
+  const {read,g,score}=trial("r3kb1r/ppp2ppb/1n2pn1p/4N1P1/3q3P/1BN5/PPP1QP2/R1B1K2R b KQkq - 0 12");
+  read("",{f6:"."});
+  read("",{f6:".",c3:"."});
+  read("",{f6:".",c3:".",b6:"."});
+  read("Nfd5",{},true);read("Nxd5",{},true);read("Nxd5",{},true);
+  read("g6",{d5:"."});
+  const v=read();
+  assert.equal(histories(v)[0],g.history().join(" "),histories(v).join(" / "));
+  assert.deepEqual(score(),[]);
+});
