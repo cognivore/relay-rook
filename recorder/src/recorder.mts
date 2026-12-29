@@ -52,6 +52,10 @@ export function recorder(start:Position,policy?:SearchLimits){
   // Reserve a fifth ply solely to test a split pawn advance on reconnect.
   // An explicit caller budget also caps this alternative.
   const splitDepth=policy?limits.plies:5;
+  // On a fresh link a single visible move can also be a two-step slide
+  // via many different squares. Allow a second set of histories until
+  // the next landing resolves whose turn it is. Respect explicit caps.
+  const recoveryBranches=policy?limits.branches:2*limits.branches;
   if(![limits.nodes,limits.plies,limits.branches].every(Number.isSafeInteger)||limits.plies<1||limits.plies>5||
     limits.nodes<1||limits.nodes>2048||limits.branches<1||limits.branches>64)
     throw new RangeError("Search needs 1–5 plies, 1–2048 origin expansions and 1–64 histories. Choose bounded settings before recording.");
@@ -724,13 +728,17 @@ export function recorder(start:Position,policy?:SearchLimits){
     };
     if(normal&&normal.stage==="ready")for(const l of normal.lines)add(l);
     const cache=new Map<string,ReturnType<typeof continuationsAfterBreak>>();
-    let visits=0,limited=changes>=16;
+    // A pawn that appears one rank short can stay untouched for many turns.
+    // Keep the alternative through 32 lift/landing pairs. Each reading
+    // still has its own node and branch limits. Duplicates cost no turns.
+    let visits=0,limited=changes>=64;
     for(const source of pending.lines){
       if(limited)break;
       const p=end(source);
       let next=cache.get(p.fen);
       if(!next){
-        next=continuationsAfterBreak(p,frame,previous,solver,{...limits,nodes:limits.nodes-visits});
+        next=continuationsAfterBreak(p,frame,previous,solver,
+          {...limits,branches:recoveryBranches,nodes:limits.nodes-visits},anchor.stage==="moving"?anchor.board:null);
         cache.set(p.fen,next);
         visits+=next.visits;
       }
@@ -738,8 +746,12 @@ export function recorder(start:Position,policy?:SearchLimits){
       for(const path of next.paths){
         if(path.length+source.plies.length>maximumPlies){limited=true;break}
         const origin=!previous||path.length>1?"gap":path.at(-1)?.after.board===frame?"seen":"disturbed";
-        add(path.length?extend(source,path,at,origin):source);
-        if(paths.size>limits.branches){limited=true;break}
+        // A witnessed lift immediately before the outage favours a move
+        // by that piece, but does not rule out an unrelated adjustment.
+        const penalty=!previous&&path[0]&&anchor.stage==="moving"&&anchor.board
+          ?score([path[0]],[anchor.board]):0;
+        add(path.length?extend(source,path,at,origin,penalty):source);
+        if(paths.size>recoveryBranches){limited=true;break}
       }
     }
     recovery=null;

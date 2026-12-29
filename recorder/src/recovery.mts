@@ -1,5 +1,7 @@
-import {cells,differences,type Placement,type Position} from "./board.mts";
+import {cells,differences,side,type Placement,type Position} from "./board.mts";
 import type {Engine,Route,SearchLimits} from "./search.mts";
+
+const near=(i:number,j:number)=>Math.abs(i%8-j%8)<=1&&Math.abs((i>>3)-(j>>3))<=1;
 
 // The first packet on a new connection can arrive in the middle of a
 // capture, or during a repair and a lift. Restore only observed origins,
@@ -11,7 +13,7 @@ function targets(board:Placement,frame:Placement){
   const lifted=changed.filter(i=>frame[i]===".");
   for(const from of lifted){
     const options=changed.filter(i=>frame[i]===board[from]&&
-      Math.abs(i%8-from%8)<=1&&Math.abs((i>>3)-(from>>3))<=1);
+      near(i,from));
     for(const to of [from,...options]){
       const pair=frame.split("");
       pair[from]=board[from]!;
@@ -30,11 +32,32 @@ function targets(board:Placement,frame:Placement){
   return Object.freeze([...found]);
 }
 
+// In a two-move blackout the first arrival can be missing entirely
+// or sit on a neighbouring sensor. Seeing it on its old sensor only
+// counts if the board reported that piece lifted before the break.
+function quietPair(p:Position,frame:Placement,diff:readonly number[],beforeBreak:Placement|null){
+  if(diff.length<2||diff.length>4)return null;
+  const other=diff.find(i=>frame[i]==="."&&side(p.board[i]!)!==p.turn);
+  const reply=diff.find(i=>p.board[i]==="."&&side(frame[i]!)!==p.turn);
+  if(other===undefined||reply===undefined||p.board[other]!==frame[reply])return null;
+  if(diff.length===2){
+    if(!beforeBreak)return null;
+    const lifted=differences(p.board,beforeBreak),from=lifted[0];
+    if(lifted.length!==1||from===undefined||beforeBreak[from]!=="."||side(p.board[from]!)!==p.turn)return null;
+    return Object.freeze({from,landing:from,other,reply});
+  }
+  const from=diff.find(i=>frame[i]==="."&&side(p.board[i]!)===p.turn);
+  if(from===undefined)return null;
+  const landing=diff.find(i=>p.board[i]==="."&&side(frame[i]!)===p.turn);
+  if(diff.length===4&&(landing===undefined||frame[landing]!==p.board[from]))return null;
+  return Object.freeze({from,landing,other,reply});
+}
+
 type Choices=Readonly<{paths:readonly Route[];visits:number;limited:boolean}>;
 // Each path has a legal end position. A zero-length path represents
 // continued handling. The caller keeps distinct rights and move orders.
 export function continuationsAfterBreak(p:Position,frame:Placement,previous:Placement|null,
-    solver:Engine,limits:SearchLimits):Choices{
+    solver:Engine,limits:SearchLimits,beforeBreak:Placement|null):Choices{
   let visits=0;
   const paths:Route[]=[];
   const finish=(limited:boolean):Choices=>Object.freeze({paths:Object.freeze(paths),visits,limited});
@@ -48,8 +71,29 @@ export function continuationsAfterBreak(p:Position,frame:Placement,previous:Plac
     if(diff.length===2&&from!==undefined&&to!==undefined&&frame[to]===p.board[from]&&
         "bBrRqQ".includes(frame[to]!)){
       for(const m of solver.moves(p,from)){
-        if(m.to!==to&&p.board[m.to]==="."&&Math.abs(m.to%8-to%8)<=1&&Math.abs((m.to>>3)-(to>>3))<=1)
+        if(m.to!==to&&p.board[m.to]==="."&&near(m.to,to))
           paths.push(Object.freeze([m]));
+      }
+    }
+    const pair=limits.plies>=2?quietPair(p,frame,diff,beforeBreak):null;
+    if(pair){
+      const {from,landing,other,reply}=pair;
+      if(++visits>limits.nodes)return finish(true);
+      const moves=solver.moves(p,from);
+      // A literal pair already has its own path and landing watcher.
+      // A missing piece could have been captured by the reply. Also
+      // keep quiet landings until the piece reappears or play rules out
+      // the alternatives.
+      if(!moves.some(m=>m.to===landing))for(const step of moves){
+        if(step.castle||step.promotion||step.capture||frame[step.to]!==".")continue;
+        if(landing!==undefined&&!near(step.to,landing))continue;
+        if(++visits>limits.nodes)return finish(true);
+        for(const answer of solver.moves(step.after,other)){
+          if(answer.to!==reply||answer.capture||answer.castle||answer.promotion||
+              differences(answer.after.board,frame).length!==(landing===undefined?1:2))continue;
+          paths.push(Object.freeze([step,answer]));
+          if(paths.length>limits.branches)return finish(true);
+        }
       }
     }
   }
@@ -82,16 +126,23 @@ export function continuationsAfterBreak(p:Position,frame:Placement,previous:Plac
     }
     if(paths.length>limits.branches)return finish(true);
   }
+  const checked=new Set<string>();
   if(fresh)for(const route of paths.slice()){
     const [first,reply,last]=route;
     if(route.length!==3||!first||!reply||!last||last.after.board!==frame||
        first.to!==last.from||first.before.board[first.to]!=="."||last.before.board[last.to]!==".")continue;
     // A slider passing through a corner in two separate moves can also
     // be one misplaced landing plus a reply. Preserve both until repair.
+    // A rook can visit many intermediate squares on the same file. Each
+    // three-ply history is distinct, but its shorter repair depends only
+    // on the original square, the reply and the observed final square.
+    const key=first.from+" "+reply.uci+" "+last.to;
+    if(checked.has(key))continue;
+    checked.add(key);
     if(++visits>limits.nodes)return finish(true);
     for(const m of solver.moves(p,first.from)){
       if(p.board[m.to]!=="."||m.to===last.to||
-         Math.abs(m.to%8-last.to%8)>1||Math.abs((m.to>>3)-(last.to>>3))>1)continue;
+         !near(m.to,last.to))continue;
       if(++visits>limits.nodes)return finish(true);
       for(const answer of solver.moves(m.after,reply.from)){
         if(answer.uci===reply.uci&&answer.after.board[m.to]===frame[last.to]&&

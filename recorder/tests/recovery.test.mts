@@ -208,6 +208,77 @@ test("Missing two landings and a bumped pawn cannot justify a made-up queen sort
   const drift={e4:".",f3:"P"};
   play("Bb7",drift);play("Qc2",drift);play("Qh4",drift);
   read({...drift,f1:"."});read({f1:"."});play("Bd3");
-  read({f7:"."});play("f5");read();
-  sign("prefix");
+  read({f7:"."});play("f5");
+  const repaired=read();
+  assert.deepEqual(repaired.lines[0]?.plies.map(p=>p.step.san),g.history());
+  assert.equal(repaired.confirmed,0);
+  // Both e3 and e4 could have appeared on f3. Only the pawn from e4
+  // can play e5, then let Black reply without a further white move.
+  play("Nf3");play("Qh6");play("e5");play("Ne7");
+  sign();
+});
+
+test("A much later bishop move can settle a disputed pawn landing after reconnection",()=>{
+  const {s,g,play,sign}=interrupted();
+  play("e4");take(s.interrupt());g.move("e5");
+  for(const move of ["Nf3","Nc6","Bc4","Bc5","O-O","Nf6","d3","d6","c3","O-O","Re1","Bb6","a4","a5","h3","h6","Bb3"])
+    play(move);
+  // If Black had played e6 and the pawn had slipped to e5, e6 would still be occupied.
+  play("Be6");
+  sign();
+});
+
+test("Several rook detours can imply the same shorter move without proving it",()=>{
+  const {g,s,play,sign}=interrupted("8/5k2/6p1/6P1/1r2R2p/5K1P/5P2/8 b - - 3 46");
+  take(s.interrupt());g.move("Rb5");
+  play("Kg4");
+  // Either b5 was correct or the rook was on b6 and reported one rank short.
+  // Rb2 from either square leaves the identical board and turn.
+  const reply=play("Rb2");
+  assert.equal(reply.reviewFrom,null);
+  assert.deepEqual(reply.lines.map(l=>l.plies[0]?.step.san).sort(),["Rb5","Rb6"]);
+  for(const m of ["Rf4+","Kg7","Kxh4","Rb1","Rf3"])play(m);
+  sign("partial");
+});
+
+test("The reply to a queen capture can rule out a hidden round trip",()=>{
+  const {g,s,play,sign}=interrupted("3r2k1/5ppp/pqR3n1/1pp1p3/7P/2P2PB1/1PN1Q1P1/7K b - - 0 30");
+  take(s.interrupt());g.move("Qxc6");
+  play("h5");
+  for(const m of ["Nf8","Qxe5","Re8","Qf4","Qe6","Ne1"])play(m);
+  sign();
+});
+
+test("A lifted pawn back over its old sensor can have given check during a blackout",()=>{
+  const {g,s,read,play,sign}=interrupted("8/8/4kb2/2p5/5PK1/2Bn3P/1P6/8 w - - 1 46");
+  read({f4:"."});take(s.interrupt());g.move("f5+");
+  const offset={f5:".",f4:"P"};
+  play("Kf7",offset);play("Kf3",offset);play("Nxb2",offset);
+  read({...offset,c3:"."});read({c3:"."});play("Bd2");play("Nc4");
+  read({d2:"."});play("Bf4");play("Nb6");
+  const after=read();
+  assert.deepEqual(after.lines[0]?.plies.map(p=>p.step.san),g.history());
+  assert.equal(after.common,0);
+  assert.ok(after.lines.some(l=>l.plies[0]?.step.san==="Bd2"));
+  sign("partial");
+});
+
+test("An unreported bishop is not necessarily the victim of the rook that just arrived",()=>{
+  for(const returned of [true,false]){
+    const {g,s,read,play,sign}=interrupted("r5k1/ppB1ppbp/2n3p1/8/2b5/2N2N2/PPP2PPP/3R2K1 w - - 0 18");
+    read({c7:"."});take(s.interrupt());
+    g.move(returned?"Bf4":"Bd8");
+    const absent={f4:"."};
+    play(returned?"Rd8":"Rxd8",absent);
+    for(const m of ["Rxd8+","Nxd8","Nd1"]){
+      assert.equal(play(m,absent).confirmed,0);
+    }
+    read({...absent,c4:"."});read({c4:"."});play("Be2");play("Nc3");read();
+    if(returned){
+      assert.deepEqual(s.view().game.lines[0]?.plies.map(p=>p.step.san),g.history());
+      // A neighbouring landing on e5 or g3 can no longer explain Bg5.
+      play("Ba6");play("Bg5");play("Ne6");read();
+      sign();
+    }else sign("partial");
+  }
 });
