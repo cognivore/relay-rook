@@ -635,7 +635,12 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         const m=prior.step;
         const capture=crossingCapture(m.before,frame,solver,m.from);
         if(capture){
-          set({uncertainFrom:Math.min(state.uncertainFrom??Infinity,l.plies.length-1)},false);
+          // The same piece may have come back down its ray to take a
+          // reply that the board missed. Keep that exact pair available
+          // until the next landing distinguishes it from the crossing.
+          const alternatives=limits.plies>=2?inferred(active,frame,at):frozen<Line>([]);
+          if(!alternatives)return hold("limit","Too many replies fit the crossing. Keep the original readings.");
+          set({uncertainFrom:Math.min(state.uncertainFrom??Infinity,l.plies.length-1),possibleEnd:alternatives},false);
           return hold("moving","The piece is still crossing the board during a capture.",[capture.san]);
         }
         if(prior.origin!=="seen"&&prior.origin!=="corrected"&&prior.origin!=="gap")continue;

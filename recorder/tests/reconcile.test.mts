@@ -326,3 +326,20 @@ test("A slide and a reply between scans can be a repetition or a physical takeba
   assert.deepEqual(reply.lines.map(l=>l.plies.map(p=>p.step.san)),[g.history(),["Qg7","Re8"]]);
   assert.deepEqual(score(),["Qg7"]);
 });
+
+test("An apparent crossing after Ba8 can instead be a capture on the way back",()=>{
+  const {read,g,score}=trial("1n2kbnr/1B2pp1p/6p1/p1p1p1B1/8/2P2b2/PPN2PPP/R4RK1 w k - 0 12");
+  read("Ba8");
+  read("Bd5",{},true);
+  const landing=read("Bxd5");
+  assert.equal(landing.stage,"moving");
+  assert.equal(landing.confirmed,0);
+  assert.ok(landing.possibleEnd.some(l=>l.plies.map(p=>p.step.san).join(" ")==="Ba8 Bd5 Bxd5"));
+  read("",{e5:"."});
+  read("a4",{e5:"."});
+  read("Rab1",{e5:"."});
+  read("",{f8:".",e5:"."});
+  read("Bh6");
+  assert.deepEqual(score("live"),g.history());
+  assert.deepEqual(score(),g.history().slice(0,-1));
+});
