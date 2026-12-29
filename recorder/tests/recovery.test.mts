@@ -282,3 +282,28 @@ test("An unreported bishop is not necessarily the victim of the rook that just a
     }else sign("partial");
   }
 });
+
+test("A one-rank error after reconnect is repaired while another pawn is lifted",()=>{
+  const {s,play,read,sign}=interrupted();
+  play("c4");take(s.interrupt());
+  const short={e5:".",e6:"p"};
+  play("e5",short);read(short);play("Nc3",short);play("Nc6",short);
+  play("g3",short);read({...short,f7:"."});
+  assert.ok(read({f7:"."}).confirmed<=1);
+  assert.equal(play("f5").lines[0]!.plies[1]!.step.san,"e5");
+  read({g1:"."});play("Bg2",{g1:"."});
+  read({g1:".",g8:"."});read({g8:"."});play("Nf6");
+  play("e3");play("g6");read();sign();
+});
+
+test("A second pawn push is genuine if the other lifted piece returns",()=>{
+  const {s,g,play,read,sign}=interrupted();
+  play("c4");take(s.interrupt());
+  play("e6");play("Nc3");play("Nc6");play("g3");
+  read({f7:"."});
+  const pending=play("e5",{f7:"."});
+  assert.ok(pending.confirmed<=1);
+  read();play("Bg2");play("Nf6");play("e3");play("g6");
+  assert.deepEqual(read().lines[0]!.plies.map(p=>p.step.san),g.history());
+  sign();
+});

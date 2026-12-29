@@ -516,7 +516,19 @@ export function recorder(start:Position,policy?:SearchLimits){
     function sameBoard(lines:readonly Line[]){
       return lines.length>0&&lines.length<=limits.branches&&lines.every(l=>end(l).board===end(lines[0]!).board);
     }
-    if(previous&&previous!==anchor.board&&likely.length){
+    // A pawn reported one rank short after a break can be straightened
+    // while another piece is lifted. Give the next landing a chance to
+    // prove the original double advance before recording a second turn.
+    const watch=landing?.prefix.plies.length;
+    const adjusting=watch!==undefined&&active.some(l=>l.plies.slice(watch).some(({step:m})=>
+      m.before.board[m.from]?.toLowerCase()==="p"&&frame[m.to]==="."&&
+      solver.moves(m.before,m.from).some(alt=>doubleAdvance(alt)&&alt.to!==m.to&&frame[alt.to]===m.before.board[m.from])));
+    if(adjusting&&previous&&state.stage==="moving"&&likely.length){
+      const lift=differences(anchor.board,previous);
+      if(lift.length===1&&lift.every(i=>previous[i]==="."&&frame[i]==="."))
+        return hold("moving","A pawn may have been adjusted. Waiting for the other piece to land.");
+    }
+    if(!adjusting&&previous&&previous!==anchor.board&&likely.length){
       const fresh=likely.filter(l=>{
         const m=l.plies.at(-1)!.step;
         return previous[m.to]!==frame[m.to]&&differences(m.after.board,frame).every(k=>previous[k]===frame[k]);
