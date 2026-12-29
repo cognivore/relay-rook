@@ -12,6 +12,26 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Clone, Copy)]
+enum Trial {
+    Three,
+    Away,
+    Drop,
+    Gap,
+}
+
+impl Trial {
+    fn requested() -> Result<Self> {
+        match std::env::args().nth(1).as_deref() {
+            Some("three") => Ok(Self::Three),
+            Some("away") => Ok(Self::Away),
+            Some("drop") => Ok(Self::Drop),
+            Some("gap") => Ok(Self::Gap),
+            _ => bail!("Select three, away, drop or gap. No emulator was touched."),
+        }
+    }
+}
+
 struct Emulator(&'static str);
 const CLIENT: Emulator = Emulator("emulator-5694");
 const BOARD: Emulator = Emulator("emulator-5696");
@@ -48,14 +68,16 @@ impl Emulator {
         );
         Ok(())
     }
-    fn launch(&self, component: &str, fresh: bool, one_game: bool) -> Result<()> {
+    fn launch(&self, component: &str, fresh: bool, fixture: Option<Trial>) -> Result<()> {
         let mut args = vec!["shell", "am", "start", "-W"];
         if fresh {
             args.push("-S");
         }
         args.extend(["-n", component]);
-        if one_game {
-            args.extend(["--ez", "interrupt", "true"]);
+        match fixture {
+            Some(Trial::Away | Trial::Drop) => args.extend(["--ez", "interrupt", "true"]),
+            Some(Trial::Gap) => args.extend(["--ez", "gap", "true"]),
+            Some(Trial::Three) | None => {}
         }
         let reply = self.call(&args)?;
         ensure!(
@@ -172,7 +194,7 @@ fn press(label: &str, select: impl Fn(&str) -> bool) -> Result<()> {
     Ok(())
 }
 
-fn wait_first_game(pid: &str) -> Result<()> {
+fn wait_fixture(pid: &str, message: &str) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(12);
     while Instant::now() < until {
         let log = BOARD.call(&[
@@ -189,7 +211,7 @@ fn wait_first_game(pid: &str) -> Result<()> {
             !log.contains("Test stopped"),
             "Virtual board rejected the discovery or reporting sequence."
         );
-        if log.contains("Game 1 sent.") {
+        if log.contains(message) {
             ensure!(
                 log.contains("Position subscription accepted")
                     && log.contains("Position reporting enabled"),
@@ -199,7 +221,51 @@ fn wait_first_game(pid: &str) -> Result<()> {
         }
         sleep(Duration::from_millis(50));
     }
-    bail!("No first-game notifications arrived. Check both virtual radios.");
+    bail!("The virtual board did not reach {message:?} within 12 seconds. Check both radios.");
+}
+
+fn verify_gap(pid: &str) -> Result<()> {
+    let initial = wait_for("the board before the gap", |s| s == "6 reports")?;
+    ensure!(
+        initial.iter().any(|r| r.label == "CONNECTED"),
+        "The first six packets arrived without a live board. Check the starting connection."
+    );
+    CLIENT.call(&["shell", "input", "keyevent", "KEYCODE_HOME"])?;
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Snapshot::Ready(rows) = screen()? {
+            if rows.is_empty() {
+                break;
+            }
+        }
+        ensure!(
+            Instant::now() < until,
+            "The recorder remained on screen. The mid-game pause was not observed."
+        );
+    }
+    CLIENT.launch(APP, false, None)?;
+    wait_fixture(pid, "Resumed game sent.")?;
+    let signed = wait_for("the signed interrupted game", |s| {
+        s.starts_with("SIGNED BY CENTRE KINGS")
+    })?;
+    ensure!(
+        signed.iter().any(|r| r.label == "16 reports")
+            && signed
+                .iter()
+                .any(|r| r.label.starts_with("Some moves remain unresolved.")),
+        "The reconnect must retain all 16 reports and warn that the signed score is partial."
+    );
+    press("Archive", |s| s == "Archive")?;
+    let archive = wait_for("the partial result in the archive", |s| {
+        s.contains("half-moves ·")
+    })?;
+    ensure!(
+        archive.iter().find(|r| r.label.contains("half-moves ·")).is_some_and(|r|
+            r.label.contains("5 half-moves ·") && r.label.ends_with(" 0-1")),
+        "Only the five moves up to Qa6 were established. Check the saved move count and Black's win."
+    );
+    println!("Four missed moves and a lifted pawn. The signed 0-1 kept five agreed half-moves.");
+    press("Disconnect", |s| s == "Disconnect")
 }
 
 fn verify_interrupted(away: bool) -> Result<()> {
@@ -214,7 +280,7 @@ fn verify_interrupted(away: bool) -> Result<()> {
     }
     sleep(Duration::from_millis(3900));
     if away {
-        CLIENT.launch(APP, false, false)?;
+        CLIENT.launch(APP, false, None)?;
     }
     let expected = if away { "11 reports" } else { "10 reports" };
     let rows = wait_for("the interrupted game", |s| s == expected)?;
@@ -338,17 +404,11 @@ fn three_games() -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    let mode = std::env::args()
-        .nth(1)
-        .context("Specify three, away or drop.")?;
-    ensure!(
-        matches!(mode.as_str(), "three" | "away" | "drop"),
-        "Specify three, away or drop."
-    );
+    let mode = Trial::requested()?;
     CLIENT.require("RookScoreAPI36")?;
     BOARD.require("RookLabAPI36")?;
-    CLIENT.launch(APP, true, false)?;
-    BOARD.launch(LAB, true, mode != "three")?;
+    CLIENT.launch(APP, true, None)?;
+    BOARD.launch(LAB, true, Some(mode))?;
     let pid = BOARD.call(&["shell", "pidof", "me.fere.rooklab"])?;
     ensure!(
         pid.trim().parse::<u32>().is_ok(),
@@ -356,11 +416,16 @@ fn main() -> Result<()> {
     );
     press("Connect Pro", |s| s == "Connect Pro")?;
     press("the virtual board", |s| s.starts_with("Chessnut Pro 1 "))?;
-    wait_first_game(pid.trim())?;
-    match mode.as_str() {
-        "three" => three_games(),
-        "away" => verify_interrupted(true),
-        _ => {
+    let first = match mode {
+        Trial::Gap => "First five moves sent.",
+        _ => "Game 1 sent.",
+    };
+    wait_fixture(pid.trim(), first)?;
+    match mode {
+        Trial::Three => three_games(),
+        Trial::Gap => verify_gap(pid.trim()),
+        Trial::Away => verify_interrupted(true),
+        Trial::Drop => {
             let check = verify_interrupted(false);
             let restored = BOARD.call(&["shell", "svc", "bluetooth", "enable"]);
             let recovered = restored.is_ok_and(|s| s.contains("Success"));

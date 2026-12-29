@@ -62,6 +62,32 @@ public final class LabActivity extends Activity {
             CN3, CN3, "ASJYAzGFREQERAAAAAAAAEwAACAAAAAAoAB3B3d3pgmbYAAA")
     );
 
+    // 1. c4 Nc6 2. Qa4 e5 3. Qa6, then the link goes away.
+    // ...bxa6 d3 Qg5 g3 are unseen. The a6 pawn is already in the air
+    // on reconnect. Several orders fit even after ...a5 h4 Qxc1#.
+    private static final List<List<String>> GAP = List.of(
+        List.of(START,
+            "ASJYIzGFRERERAAAAAAAAAAAAABwAAAAAAB3dwd3psmbagAA",
+            "ASJYIzGARERERAAAUAAAAAAAAABwAAAAAAB3dwd3psmbagAA",
+            "ASJYIzGARERERAAAUAAAAAAAAABwsAAAAAB3dwd3psmQagAA",
+            "ASJYIzGARARERAAAUAAAQAAAAABwsAAAAAB3dwd3psmQagAA",
+            "ASJYIzGARARERAAAULAAQAAAAABwAAAAAAB3dwd3psmQagAA"),
+        List.of("ASJYIzCARAREQAAAUAAQQAAAAABwAHAABwAHdwB3psmQagAA",
+            "ASJYIzCARAREQAAAUAAQQAAAAABwAHAABwAHdwB3psmQagAA",
+            "ASJYIzCARAREQAAAUAAQQABAAABwAHAABwAHdwB3psmQagAA",
+            "ASJYIzCARAREQAAAUAAQQABAAABwAHAABwAAdwB3psmQagAA",
+            "ASJYIzCARAREQAAAUAAQQABABwBwAHAABwAAdwB3psmQagAA",
+            "ASJYIzCARAREQAAAUAAQQABABwBwAHAABwAAdwB3pskAagAA",
+            "ASJYIzCARAREQAAAUAAAQABABwBwAHAABwAAdwB3pskAagAA",
+            "ASJYIzCARAREQAAAUAAAQABABwBwAHAABwAAdwB3pskQagAA",
+            "ASJYIzCARAREQAAAUAAAQABABwBwAHAABwAAdwB3pskQagAA",
+            "ASJYAzCARAREQAAAUAAAIABABwB8AHAABwAAdwB3pgkQagAA")
+    );
+    private enum Run { THREE, INTERRUPTED_HOLD, MID_GAME }
+    private Run run;
+    private List<String> frames() {
+        return (run == Run.MID_GAME ? GAP : GAMES).get(game);
+    }
     private final Handler main = new Handler(Looper.getMainLooper());
     private final BluetoothGattService board = service("61"), control = service("71");
     private final BluetoothGattCharacteristic positions = new BluetoothGattCharacteristic(uuid("62"),
@@ -71,7 +97,7 @@ public final class LabActivity extends Activity {
     private final BluetoothGattDescriptor cccd = new BluetoothGattDescriptor(
         UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"),
         BluetoothGattDescriptor.PERMISSION_WRITE | BluetoothGattDescriptor.PERMISSION_READ);
-    private boolean halt, subscribed, sending, interrupt;
+    private boolean halt, subscribed, sending;
     private BluetoothManager manager;
     private BluetoothAdapter adapter;
     private BluetoothGattServer server;
@@ -109,7 +135,8 @@ public final class LabActivity extends Activity {
             checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
             fail("Install the fixture with emulator Bluetooth grants."); return;
         }
-        interrupt = getIntent().getBooleanExtra("interrupt", false);
+        run = getIntent().getBooleanExtra("gap", false) ? Run.MID_GAME :
+            getIntent().getBooleanExtra("interrupt", false) ? Run.INTERRUPTED_HOLD : Run.THREE;
         manager = getSystemService(BluetoothManager.class);
         adapter = manager.getAdapter();
         if (adapter == null || !adapter.isEnabled()) { fail("Enable the virtual Bluetooth radio."); return; }
@@ -138,7 +165,7 @@ public final class LabActivity extends Activity {
 
     private void push() {
         if (halt || !sending || peer == null) return;
-        byte[] payload = Base64.decode(resuming ? REPLY : GAMES.get(game).get(frame), Base64.NO_WRAP);
+        byte[] payload = Base64.decode(resuming ? REPLY : frames().get(frame), Base64.NO_WRAP);
         int result = server.notifyCharacteristicChanged(peer, positions, false, payload);
         if (result != BluetoothStatusCodes.SUCCESS) fail("Notification request code " + result);
     }
@@ -148,11 +175,17 @@ public final class LabActivity extends Activity {
         if (resuming) {
             sending = false;
             report("Fresh six-ply position sent to returning client.");
-        } else if (++frame < GAMES.get(game).size()) {
+        } else if (++frame < frames().size()) {
             main.postDelayed(this::push, 30);
         } else {
+            if (run == Run.MID_GAME) {
+                sending = false;
+                report(game == 0 ? "First five moves sent. Waiting for a new reporting request." :
+                    "Resumed game sent. Holding the Black win without packets.");
+                return;
+            }
             report("Game " + (game + 1) + " sent. Holding the result without packets.");
-            if (interrupt) {
+            if (run == Run.INTERRUPTED_HOLD) {
                 sending = false;
             } else if (++game < GAMES.size()) {
                 frame = 0;
@@ -182,7 +215,8 @@ public final class LabActivity extends Activity {
                     peer = device;
                     report("Virtual link established");
                 } else if (state == BluetoothProfile.STATE_DISCONNECTED && device.equals(peer)) {
-                    if (interrupt && frame == GAMES.get(game).size()) {
+                    if ((run == Run.INTERRUPTED_HOLD || run == Run.MID_GAME && game == 0)
+                            && frame == frames().size()) {
                         peer = null;
                         subscribed = false;
                         report("Ready for the same client to return.");
@@ -219,7 +253,16 @@ public final class LabActivity extends Activity {
                 if (reply) server.sendResponse(device, id, accepted ? BluetoothGatt.GATT_SUCCESS :
                     BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, offset, new byte[0]);
                 if (!accepted) { fail("Unexpected command or missing subscription."); return; }
-                resuming = interrupt && frame == GAMES.get(game).size();
+                // The OS may retain the radio link when the client closes
+                // its GATT handle. Require a fresh reporting command either way.
+                if (run == Run.MID_GAME && game == 0 && frame == frames().size()) {
+                    game = 1;
+                    frame = 0;
+                }
+                resuming = run == Run.INTERRUPTED_HOLD && frame == frames().size();
+                if (!resuming && (game >= GAMES.size() || frame >= frames().size())) {
+                    fail("No further frames until a new fixture is started."); return;
+                }
                 sending = true;
                 report("Position reporting enabled");
                 main.postDelayed(LabActivity.this::push, 300);
