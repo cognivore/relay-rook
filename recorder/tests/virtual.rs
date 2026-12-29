@@ -248,15 +248,14 @@ fn verify_gap(pid: &str) -> Result<()> {
     }
     CLIENT.launch(APP, false, None)?;
     wait_fixture(pid, "Resumed game sent.")?;
-    let signed = wait_for("the signed interrupted game", |s| {
-        s.starts_with("SIGNED BY CENTRE KINGS")
+    let signed = wait_for("the offline comparison of the interrupted game", |s| {
+        s.contains("histories fit.") && s.contains("Stockfish 19 Lite chose")
     })?;
     ensure!(
         signed.iter().any(|r| r.label == "16 reports")
-            && signed
-                .iter()
-                .any(|r| r.label.starts_with("Some moves remain unresolved.")),
-        "The reconnect must retain all 16 reports and warn that the signed score is partial."
+            && signed.iter().any(|r| r.label.starts_with("SIGNED BY CENTRE KINGS"))
+            && !signed.iter().any(|r| r.label.contains("Check the pieces or keep playing")),
+        "The reconnect must retain all 16 reports and sign with a silent estimate. Check the virtual board and the partial score."
     );
     press("Archive", |s| s == "Archive")?;
     let archive = wait_for("the partial result in the archive", |s| {
