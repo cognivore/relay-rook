@@ -18,6 +18,7 @@ enum Trial {
     Away,
     Drop,
     Gap,
+    Motion,
 }
 
 impl Trial {
@@ -27,7 +28,8 @@ impl Trial {
             Some("away") => Ok(Self::Away),
             Some("drop") => Ok(Self::Drop),
             Some("gap") => Ok(Self::Gap),
-            _ => bail!("Select three, away, drop or gap. No emulator was touched."),
+            Some("motion") => Ok(Self::Motion),
+            _ => bail!("Select three, motion, away, drop or gap. No emulator was touched."),
         }
     }
 }
@@ -77,6 +79,7 @@ impl Emulator {
         match fixture {
             Some(Trial::Away | Trial::Drop) => args.extend(["--ez", "interrupt", "true"]),
             Some(Trial::Gap) => args.extend(["--ez", "gap", "true"]),
+            Some(Trial::Motion) => args.extend(["--ez", "motion", "true"]),
             Some(Trial::Three) | None => {}
         }
         let reply = self.call(&args)?;
@@ -417,12 +420,32 @@ fn main() -> Result<()> {
     press("Connect Pro", |s| s == "Connect Pro")?;
     press("the virtual board", |s| s.starts_with("Chessnut Pro 1 "))?;
     let first = match mode {
+        Trial::Motion => "Holding an unexplained position.",
         Trial::Gap => "First five moves sent.",
         _ => "Game 1 sent.",
     };
     wait_fixture(pid.trim(), first)?;
     match mode {
         Trial::Three => three_games(),
+        Trial::Motion => {
+            let warning = wait_for("a live board warning", |s| {
+                s.contains("Check the pieces or keep playing")
+            })?;
+            ensure!(
+                !warning.iter().any(|r| r.label.contains("No warning sound")),
+                "The WebView was unable to start its audio output."
+            );
+            wait_fixture(pid.trim(), "Game 1 sent.")?;
+            let ready = wait_for("the recovered six-ply game", |s| s == "21 reports")?;
+            ensure!(
+                !ready
+                    .iter()
+                    .any(|r| r.label.contains("Check the pieces or keep playing")),
+                "The warning remained after recovery."
+            );
+            println!("The live warning appeared and cleared before signing.");
+            three_games()
+        }
         Trial::Gap => verify_gap(pid.trim()),
         Trial::Away => verify_interrupted(true),
         Trial::Drop => {

@@ -83,9 +83,28 @@ public final class LabActivity extends Activity {
             "ASJYIzCARAREQAAAUAAAQABABwBwAHAABwAAdwB3pskQagAA",
             "ASJYAzCARAREQAAAUAAAIABABwB8AHAABwAAdwB3pgkQagAA")
     );
-    private enum Run { THREE, INTERRUPTED_HOLD, MID_GAME }
+    // Same first score, with an unexplained pawn, then a slow drag past
+    // e4 and a bishop crossing c4 twice. The knight lifts as White returns
+    // to c4. The last capture arrives in a burst after a half-second stall.
+    private static final String E3 = "ASJYIzGFRERERAAAAAAAAAAAAAAAAABwAAB3B3d3psmbagAA";
+    private static final List<String> MOTION = List.of(
+        START, "ASJYIzGFRERERAAAAAAAAABwAAAAAAAAAAB3d3cHpsmbagAA",
+        START, E3, E3, E4, "ASJYIzGFRERERAAAAAAAcAAAAAAAAAAAAAB3B3d3psmbagAA",
+        E4, E5, "ASJYIzGFRARERAAAAAAAQAAAAHAAAAAAAAB3l3d3psCbagAA",
+        EARLY, "ASJYIzGFRARERAAAAAAAQAAAAHCQAAAAAAB3B3d3psCbagAA",
+        "ASJYIzGFRARERAAAAAAAQAAJAHAAAAAAAAB3B3d3psCbagAA",
+        "ASJYIzGARARERAAAAAAAQAAAAHCQAAAAAAB3B3d3psCbagAA",
+        "ASJYIzGARARERAAAUAAAQAAAAHCQAAAAAAB3B3d3psCbagAA",
+        "ASJYIzGARABERAAAUAAAQAAAAHCQAAAAAAB3B3d3psCbagAA",
+        "ASJYIzGARABERAAAUAAAQAkAAHAAAAAAAAB3B3d3psCbagAA",
+        "ASJYIzGARABERACQUAAAQAAAAHAAAAAAAAB3B3d3psCbagAA",
+        "ASJYIzGARAlERAAAUAAAQAAAAHAAAAAAAAB3B3d3psCbagAA",
+        REPLY, GAMES.get(0).get(9)
+    );
+    private enum Run { THREE, INTERRUPTED_HOLD, MID_GAME, MOTION }
     private Run run;
     private List<String> frames() {
+        if (run == Run.MOTION && game == 0) return MOTION;
         return (run == Run.MID_GAME ? GAP : GAMES).get(game);
     }
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -136,6 +155,7 @@ public final class LabActivity extends Activity {
             fail("Install the fixture with emulator Bluetooth grants."); return;
         }
         run = getIntent().getBooleanExtra("gap", false) ? Run.MID_GAME :
+            getIntent().getBooleanExtra("motion", false) ? Run.MOTION :
             getIntent().getBooleanExtra("interrupt", false) ? Run.INTERRUPTED_HOLD : Run.THREE;
         manager = getSystemService(BluetoothManager.class);
         adapter = manager.getAdapter();
@@ -176,7 +196,16 @@ public final class LabActivity extends Activity {
             sending = false;
             report("Fresh six-ply position sent to returning client.");
         } else if (++frame < frames().size()) {
-            main.postDelayed(this::push, 30);
+            int wait = 30;
+            if (run == Run.MOTION && game == 0) {
+                if (frame == 2) {
+                    report("Holding an unexplained position.");
+                    wait = 5700;
+                } else if (frame == 16) wait = 500;
+                else if (frame > 16) wait = 5;
+                else if (frame >= 3 && frame <= 8) wait = 140;
+            }
+            main.postDelayed(this::push, wait);
         } else {
             if (run == Run.MID_GAME) {
                 sending = false;
@@ -192,7 +221,7 @@ public final class LabActivity extends Activity {
                 main.postDelayed(this::push, 3600);
             } else {
                 sending = false;
-                report("Sent all 30 notifications. Leave the link open to sign.");
+                report("Sent all " + (run == Run.MOTION ? MOTION.size() + 20 : 30) + " notifications. Leave the link open to sign.");
             }
         }
     }
