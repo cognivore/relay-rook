@@ -68,9 +68,19 @@ export function masks(p:Position,raw:Placement,previous:Placement|null):readonly
 // If that square is on the way to a legal landing, wait rather than inferring extra turns.
 export function passing(p:Position,raw:Placement,solver:Engine):readonly Step[]{
   const changed=differences(p.board,raw);
-  if(changed.length!==2)return Object.freeze([]);
-  const from=changed.find(i=>raw[i]==="."),via=changed.find(i=>p.board[i]===".");
+  if(changed.length<2||changed.length>3)return Object.freeze([]);
+  const from=changed.find(i=>raw[i]==="."&&side(p.board[i]!)===p.turn),via=changed.find(i=>p.board[i]===".");
   if(from===undefined||via===undefined||p.board[from]!==raw[via]||side(raw[via]!)!==p.turn)return Object.freeze([]);
+  // A knight dragged around an occupied square can touch either of the
+  // two intervening sensors. Do not rewrite its earlier landing to make
+  // that intermediate square legal. A removed victim must be the target.
+  const victim=changed.find(i=>i!==from&&i!==via);
+  if(raw[via]!.toLowerCase()==="n"&&near(from,via)){
+    if(victim!==undefined&&raw[victim]!==".")return Object.freeze([]);
+    return Object.freeze(solver.moves(p,from).filter(m=>near(via,m.to)&&
+      (victim===undefined||m.capture&&victim===m.to)));
+  }
+  if(victim!==undefined)return Object.freeze([]);
   const dx=via%8-from%8,dy=(via>>3)-(from>>3);
   return Object.freeze(solver.moves(p,from).filter(m=>{
     const x=m.to%8-from%8,y=(m.to>>3)-(from>>3);
