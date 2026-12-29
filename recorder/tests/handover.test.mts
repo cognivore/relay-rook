@@ -487,3 +487,70 @@ test("A slide through a pawn's empty source after an exchange is a new turn",()=
   take(s.observe(reply.board!,reply.at+1100));
   verify();
 });
+
+test("Two bishop drags with a frozen destination need no invisible return trip",()=>{
+  const {read,g,score}=trial("rnbqkbnr/1ppp1ppp/4p3/8/p1PP4/2N2N2/PP2PPPP/R1BQKB1R b KQkq - 1 4");
+  for(const square of ["e7","d6","c5"])read("",{f8:".",[square]:"b"});
+  read("",{f8:"."});
+  for(const square of ["d2","e3","f4","g5","h6","g5"])read("",{f8:".",c1:".",[square]:"B"});
+  read("Bb4",{},true);
+  read("Bg5");
+  const v=read("f6");
+  assert.equal(histories(v)[0],g.history().join(" "),histories(v).slice(0,3).join(" / "));
+  assert.deepEqual(score(),[]);
+});
+
+test("A very late pawn report can precede all three captures at a single destination",()=>{
+  const {read,g,score}=trial("r2q1r1k/1p1nbp1p/p1np2pN/2p3P1/4P2P/2P1B3/PP1NQP2/R3K2R w KQ - 2 16");
+  read("",{g5:"."});read("",{g5:".",e7:".",f6:"b"});
+  read("",{g5:"b",e7:"."});read("",{g5:".",e7:"."});
+  read("",{g5:".",e7:".",e3:".",f4:"B"});
+  read("",{g5:"B",e7:".",e3:"."});
+  for(const m of ["h5","Bxg5"])read(m,{},true);
+  read("Bxg5",{g5:"."});
+  for(const square of ["e7","f6"])read("",{g5:".",d8:".",[square]:"q"});
+  const v=read("Qxg5");
+  assert.equal(histories(v)[0],g.history().join(" "),histories(v).slice(0,3).join(" / "));
+  assert.deepEqual(score(),[]);
+});
+
+test("A one-report bishop landing survives an entirely missed knight recapture",()=>{
+  const {read,s,verify}=trial("Q5k1/5pp1/1p6/3nB2p/7P/3q2P1/5P2/6K1 b - - 0 34");
+  read("Kh7");
+  read("",{f4:"B"});read("",{e5:"."});read("",{e5:".",d5:"."});
+  read("Bf4",{},true);read("Nxf4",{},true);
+  assert.equal(read("gxf4").stage,"ready");
+  read("b5");
+  const next=read("Qb7");
+  take(s.observe(next.board!,next.at+1100));
+  verify();
+});
+
+test("A crossing rook and the lifted queen leave the preceding pawn move intact",()=>{
+  const {read,s,verify}=trial("1q3rk1/p1p2ppp/3b4/2nPpQ2/1r6/1PN1P2P/PB3PP1/R2R2K1 b - - 10 19");
+  read("g6");
+  read("",{g4:"Q"});
+  read("Qg4",{c4:"r"});
+  for(const [from,to] of [["c4","d4"],["d4","e4"],["e4","f4"]] as const)read("",{g4:".",b4:".",[from]:"r",[to]:"r"});
+  read("Rxg4");
+  assert.equal(read("hxg4").stage,"ready");
+  const next=read("Qc8");
+  take(s.observe(next.board!,next.at+1100));
+  verify();
+});
+
+test("A two-queen handover must not erase three separately reported landings",()=>{
+  const {read,g,s,verify}=trial("8/1p4k1/p2p2pp/P1pPp1q1/4P1n1/1P1B2Pb/2P1Q1NP/6K1 b - - 2 28");
+  read("",{g5:"."});read("Qc1+");
+  read("",{e2:"."});read("Qe1");
+  read("",{b2:"q"});read("Qb2");
+  read("Qd1",{b2:"."});
+  const crossing=read("",{b2:".",c3:"q"});
+  assert.ok(histories(crossing).some(x=>x.startsWith(g.history().join(" "))),histories(crossing).join(" / "));
+  read("Qd4+");
+  read("",{g1:"."});read("Kh1");
+  read("",{g4:".",f3:"n"});
+  const last=read("Nf2+");
+  take(s.observe(last.board!,last.at+1100));
+  verify();
+});

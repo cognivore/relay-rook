@@ -1,7 +1,8 @@
 import {differences,side,type Placement,type Position,type Step} from "./board.mts";
 import {crossingCapture,sameRay} from "./drag.mts";
-import type {Ply} from "./recorder.mts";
-import type {Engine,Route} from "./search.mts";
+import type {Ply,View} from "./recorder.mts";
+import {shorterRoute} from "./witnessed.mts";
+import type {Engine,Route,SearchLimits} from "./search.mts";
 
 type Leg=Readonly<{from:number;to:number;uci?:string}>;
 type Alternative=Readonly<{from:number;steps:Route}>;
@@ -439,5 +440,8 @@ export function registration(solver:Engine){
       }
     }
   }
-  return Object.freeze({observe,orders,lateTransfer,watch,unsettled,pawnContact,possiblePawnReturn,briefStop,secondTurn,earlierLift,knights});
+  function shorter(current:View,locked:number,limits:SearchLimits){
+    return shorterRoute(points,current,locked,solver,limits);
+  }
+  return Object.freeze({observe,shorter,orders,lateTransfer,watch,unsettled,pawnContact,possiblePawnReturn,briefStop,secondTurn,earlierLift,knights});
 }

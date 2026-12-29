@@ -64,6 +64,20 @@ export function witnessed(history:readonly View[],frame:Placement,at:number,solv
       if(--left<0)return;
       for(const move of solver.moves(p,lift.index)){
         if(move.castle||overlap&&(!move.capture||move.to!==same.move.to))continue;
+        // A middle capture can disappear completely between scans.
+        // Its source still has to clear, and two different witnesses
+        // must place the first and last attackers on the same square.
+        if(path.length===1&&limits.plies>=3&&move.capture&&prev&&prev.move.to===move.to&&
+           lift.at>=prev.first&&frame[move.to]!==move.after.board[move.to]&&
+           side(frame[move.to]!)===prev.move.before.turn){
+          for(const reply of solver.direct(move.after,frame)){
+            if(reply.to!==move.to||!reply.capture||
+              !arrivals.some(land=>land.index===move.to&&land.tag===frame[move.to]&&land.at>prev.last))continue;
+            const route=Object.freeze([prev.move,move,reply]);
+            routes.set(route.map(m=>m.uci).join(" "),route);
+            if(routes.size>limits.branches){left=-1;return}
+          }
+        }
         for(const land of arrivals){
           if(land.index!==move.to||land.tag!==move.after.board[move.to]||land.at<=(same?.last??-1))continue;
           const first=Math.min(lift.at,land.at),last=Math.max(lift.at,land.at);
@@ -141,5 +155,35 @@ export function secondTrip(history:readonly View[],current:View,locked:number,so
       (m.to===revised.to||sameRay(m,revised.to))));
     if(!routes.length)return;
     return Object.freeze({anchor,continuations:Object.freeze(routes.map(route=>Object.freeze({source,route})))});
+  }
+}
+
+// A delayed report can give every local explanation the same false first move.
+// Check whether two apparent turns were just contact along the path.
+// Only reopen a quiet crossing next to a gap. Each move on the shorter
+// line must have a landing in a real report or in the current position.
+export function shorterRoute(history:readonly Readonly<{at:number;board:Placement}>[],current:View,locked:number,solver:Engine,limits:SearchLimits){
+  const line=current.lines[0]!.plies,frame=current.board;
+  const end=Math.min(...current.lines.map(l=>l.plies.length));
+  if(!frame||end<locked+4||current.common<=locked||line.at(-1)?.step.after.board!==frame)return;
+  let nodes=limits.nodes;
+  for(let i=Math.max(locked,end-9);i<current.common&&i<=end-4;i++){
+    const first=line[i]!,a=first.step;
+    if(current.at-first.at>2500||a.capture||a.castle||!"rbq".includes(a.after.board[a.to]!.toLowerCase())||
+      !line.slice(i).some(p=>p.origin==="gap")||!line.slice(i,i+3).some(p=>p.origin==="disturbed"||p.origin==="overlap"))continue;
+    // The opponent's capture can register before this contact.
+    const recent=history.filter(v=>v.at>=first.at-900);
+    if(recent.length<2||recent.some(v=>v.board===line[i+1]!.step.after.board))continue;
+    for(let depth=2+(end-i)%2;depth<=Math.min(limits.plies,end-i-2);depth+=2){
+      const result=solver.gap(a.before,frame,depth,Object.freeze({...limits,nodes}));
+      nodes-=result.visits;
+      if(result.limited)return;
+      const routes=result.routes.filter(route=>route[0]!.uci!==a.uci&&
+        route.some(m=>m.from===a.from&&m.to!==a.to&&sameRay(a,m.to))&&route.every(m=>{
+          const tag=m.after.board[m.to];
+          return frame[m.to]===tag||recent.some(v=>v.board[m.to]===tag);
+        }));
+      if(routes.length)return Object.freeze({from:i,routes:Object.freeze(routes)});
+    }
   }
 }

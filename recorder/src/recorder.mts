@@ -1901,10 +1901,12 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
         // both witnessed stops when a shorter route requires a
         // completely unseen turn on a different file or diagonal.
         if(state.stage==="ready"&&state.lines.some(l=>{
-          const [a,,b,reply,last]=l.plies.slice(from);
+          const [a,firstReply,b,reply,last]=l.plies.slice(from);
           return a&&b&&reply&&last?.origin==="seen"&&a.step.to===b.step.from&&b.step.to===last.step.from&&
             a.at<b.at&&b.at<reply.at&&reply.at<last.at&&"rbq".includes(a.step.before.board[a.step.from]!.toLowerCase())&&
-            routes.every(r=>r.length===3&&r[0]!.from===a.step.from&&!sameRay(r[0]!,a.step.to)&&r[2]!.to===last.step.to)&&
+            routes.every(r=>r.length===3&&r[0]!.from===a.step.from&&r[2]!.to===last.step.to&&
+              (!sameRay(r[0]!,a.step.to)||firstReply?.origin==="seen"&&firstReply.step.to===reply.step.from&&
+                firstReply.at<b.at&&r[1]!.from===firstReply.step.from&&!sameRay(r[1]!,firstReply.step.to)))&&
             [a,b].every(p=>recent.some(v=>v.at>=p.at&&v.at<reply.at&&v.board?.[p.step.from]==="."&&
               v.board[p.step.to]===p.step.after.board[p.step.to]));
         }))return result;
@@ -2068,7 +2070,11 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
       const last=fit?.anchor.lines[0]!.plies.at(-1)?.step;
       // A stationary knock can itself look like a legal turn. Do not
       // reinstall that guess after the live line has already revised it.
-      if(fit&&fit.anchor.common>=protectedCount&&(!last||frame[last.to]!==last.after.board[last.to]||
+      // An exchange can hide the preceding move. Only reopen that
+      // anchor if every continuation independently explains a capture
+      // of the first mover on the same square.
+      const exchangeFit=fit?.continuations.every(({route:[a,b]})=>a&&b?.capture&&a.to===b.to);
+      if(fit&&fit.anchor.common>=protectedCount&&(!last||exchangeFit||frame[last.to]!==last.after.board[last.to]||
         commonPrefix([state.lines[0]!,fit.anchor.lines[0]!])>=fit.anchor.common)){
         const options=fit.continuations.map(({source,route})=>extend(source,route,at,"gap"));
         if(options.every(l=>l.plies.length<=maximumPlies)){
@@ -2080,6 +2086,13 @@ function assemble(start:Position,policy?:SearchLimits,restore?:Readonly<{view:Vi
     if(result.kind!=="ok"||previous.board===frame||restore||policy||state.stage!=="ready"||
        previous.stage==="reconnect"||state.pendingCastle||
        state.reviewFrom!==null||state.possibleEnd.length||recovery||landing)return result;
+    const shorterFit=sensors.shorter(state,protectedCount,limits);
+    if(shorterFit&&state.lines.length+shorterFit.routes.length<=limits.branches){
+      const first=state.lines[0]!;
+      const start=line(first.plies.slice(0,shorterFit.from),first.penalty);
+      const extra=shorterFit.routes.map(r=>extend(start,r,at,"gap"));
+      return ok(seen(frozen([...extra,...state.lines]),at,"corrected"));
+    }
     const pairs:Line[]=[];
     for(const l of state.lines){
       const pair=directCapture(l.plies,at,protectedCount,solver);
