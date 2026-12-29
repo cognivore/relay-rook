@@ -225,3 +225,43 @@ test("Two independent outages reject each link’s late callback and replay the 
   assert.equal(brief.stale,1);
   assert.equal(brief.rejected,3);
 });
+
+test("A capture can report the king twice until the origin sensor releases",()=>{
+  for(const link of ["blackout","storm"] as const){
+    const run=simulate("bishop",25,10,50,3000,link,77331);
+    assert.ok(run.records.some(r=>r.reported.split("k").length===3));
+    assert.equal(run.match,true);
+    assert.equal(run.records.at(-1)?.moves,"1. e4 e5 2. Bc4 Nc6 3. Bxf7+ Kxf7");
+    assert.doesNotMatch(run.confirmedPgn,/Bd3/);
+  }
+});
+
+test("A delayed report can show a completed rewind with the next pawn already in hand",()=>{
+  for(const link of ["clean","echo","storm"] as const){
+    const run=simulate("undo",50,75,0,3000,link,1);
+    assert.equal(run.match,true,link);
+    assert.equal(run.records.at(-1)?.moves,"1. e4 c5 2. Nc3");
+    assert.doesNotMatch(run.confirmedPgn,/e5|Nf3|Nc6/);
+    assert.equal(take(replay(take(parseTrace(run.trace)))).pgn(),run.confirmedPgn);
+  }
+});
+
+test("Slow polling can merge two moves, the next lift and then a hidden exchange",()=>{
+  const run=simulate("bishop",250,150,100);
+  assert.equal(run.match,true);
+  assert.equal(run.records.at(-1)?.moves,"1. e4 e5 2. Bc4 Nc6 3. Bxf7+ Kxf7");
+  assert.doesNotMatch(run.confirmedPgn,/Na6|Bxa6|Bd3/);
+  assert.ok(run.records.every(r=>!r.moves.includes("Bxa6")));
+});
+
+test("A second missed pair does not decide whether the opening pawn used one turn or two",()=>{
+  const run=simulate("turn",250,150,100);
+  const last=run.records.at(-1)!;
+  assert.ok(last.options.includes("1. a4 a6 2. Nf3 Nc6"));
+  assert.ok(last.options.includes("1. a3 a6 2. a4 Nc6 3. Nf3"));
+  assert.equal(last.confirmed,0);
+  assert.doesNotMatch(run.confirmedPgn,/a4/);
+  const echo=simulate("turn",50,75,0,3000,"echo",18);
+  assert.equal(echo.fits,true);
+  assert.doesNotMatch(echo.confirmedPgn,/1\. a4/);
+});

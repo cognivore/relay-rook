@@ -1,4 +1,4 @@
-import {differences,invalid,ok,side,type Parsed,type Placement,type Position,type Step} from "./board.mts";
+import {cells,differences,invalid,ok,side,type Parsed,type Placement,type Position,type Step} from "./board.mts";
 import {contested,displacement,follow,type Shadow,type Alternatives} from "./shadow.mts";
 import {central,centre} from "./result.mts";
 import {continuationsAfterBreak} from "./recovery.mts";
@@ -81,13 +81,14 @@ export function recorder(start:Position,policy?:SearchLimits){
     const sources=frozen([...prefixes.values()]);
     return Object.freeze({sources,common:commonPrefix(sources),removed});
   }
+  const homePawn=(frame:Placement,i:number)=>i>=8&&i<16&&frame[i]==="p"||i>=48&&i<56&&frame[i]==="P";
   // Look back at most four full moves after a break. An increased piece
   // count or a restored home pawn rules out a literal forward line. If all
   // changes are reversible, a rewind can only be an additional possibility.
   function missedRewind(l:Line,frame:Placement,at:number){
     const now=end(l).board;
     const changed=differences(now,frame);
-    const home=changed.some(i=>i>=8&&i<16&&frame[i]==="p"||i>=48&&i<56&&frame[i]==="P");
+    const home=changed.some(i=>homePawn(frame,i));
     const gained=(c:"w"|"b")=>changed.reduce((n,i)=>n+Number(side(frame[i]!)===c)-Number(side(now[i]!)===c),0)>0;
     const forced=home||gained("w")||gained("b");
     const count=l.plies.length;
@@ -104,7 +105,7 @@ export function recorder(start:Position,policy?:SearchLimits){
       }
       const diff=differences(before.board,frame);
       const lifted=diff.length<=2&&diff.every(i=>frame[i]===".")&&solver.partial(before,frame).length;
-      if(!lifted&&!next.length){
+      if(!lifted&&!next.length&&!(home&&solver.overlap(before,frame).length)){
         const pair=solver.gap(before,frame,2,{...limits,nodes:budget});
         if(pair.limited)return "limit" as const;
         budget-=pair.visits;
@@ -139,7 +140,7 @@ export function recorder(start:Position,policy?:SearchLimits){
       if(next.stage==="ready"&&moves.plies.length>=landing.until)landing=null;
       else safe=Math.min(safe,commonPrefix([landing.prefix,moves]));
     }
-    state=Object.freeze({...next,confirmed:Math.min(next.confirmed,next.reviewFrom??Infinity,next.uncertainFrom??Infinity,safe)});
+    state=Object.freeze({...next,confirmed:Math.min(next.confirmed,next.common-next.restore,next.reviewFrom??Infinity,next.uncertainFrom??Infinity,safe)});
     return state;
   }
   function seen(lines:readonly Line[],at:number,origin:Origin){
@@ -390,7 +391,11 @@ export function recorder(start:Position,policy?:SearchLimits){
       if(!previous||!differences(previous,frame).every(i=>previous[i]?.toLowerCase()==="k"||frame[i]?.toLowerCase()==="k"))
         set({possibleEnd:frozen<Line>([])},false);
     }
-    const resumed=reconnecting&&returnTo===null&&active.length===1&&!corrected.length?
+    // A home pawn cannot have returned through forward play. A slow
+    // scan can miss the exact rewind if the next player has already
+    // lifted a piece from the restored position.
+    const homeRestored=differences(anchor.board,frame).some(i=>homePawn(frame,i));
+    const resumed=(reconnecting||homeRestored)&&returnTo===null&&active.length===1&&!corrected.length?
       missedRewind(active[0]!,frame,at):null;
     if(resumed==="limit")return hold("limit","Too many ways to resume after a rollback. Keep the original readings.");
     if(resumed?.kind==="return")returnTo=resumed.rewind;
@@ -400,7 +405,8 @@ export function recorder(start:Position,policy?:SearchLimits){
       const fresh=sources.flatMap(l=>solver.direct(end(l),frame)
         .filter(m=>active.length>1||state.possibleEnd.length||m.uci!==prior[common]?.step.uci)
         .map(m=>extend(l,[m],at,"restored")));
-      if(reconnecting&&!fresh.length&&!corrected.length&&!state.possibleEnd.length&&limits.plies>=2){
+      if(!fresh.length&&!corrected.length&&!state.possibleEnd.length&&limits.plies>=2&&
+          (reconnecting||homeRestored&&state.restore>0)){
         const pairs=inferred(sources,frame,at);
         if(!pairs)return hold("limit","The missing reply after a takeback has too many possible orders. Keep the trace.");
         for(const pair of pairs){
@@ -422,6 +428,8 @@ export function recorder(start:Position,policy?:SearchLimits){
           "Play resumed with "+fresh[0]!.plies.at(-1)!.step.san+" from a restored position. Kept "+removed+" abandoned plies in the trace.";
         return set({revisions:changed.revisions+1,note});
       }
+      if(homeRestored&&sources.some(l=>solver.overlap(end(l),frame).length))
+        return hold("moving","The players resumed before the next piece landed. Checking both moves.",[],Math.max(0,state.common-common));
       if(sources.some(l=>solver.partial(end(l),frame).length))
         return hold("moving","Play may resume from the restored position. Wait for the landing.",[],Math.max(0,state.common-common));
     }
@@ -493,7 +501,12 @@ export function recorder(start:Position,policy?:SearchLimits){
     }
     // A lift can coexist with several earlier histories. In each one an
     // unchanged displaced piece is still old evidence, even without a shadow.
-    if(previous&&state.stage==="disturbed"&&differences(previous,frame).every(i=>frame[i]==="."))
+    // Asymmetric delays can show the same king twice during a capture.
+    // The second report can contain only a removal, yet it establishes
+    // where the king really landed and can resolve an earlier exchange.
+    const kingCleared=previous!==null&&["K","k"].some(k=>previous.indexOf(k)!==previous.lastIndexOf(k)&&
+      frame.includes(k)&&frame.indexOf(k)===frame.lastIndexOf(k));
+    if(previous&&state.stage==="disturbed"&&!kingCleared&&differences(previous,frame).every(i=>frame[i]==="."))
       return hold("disturbed","Waiting for the landing while a piece is still displaced.");
     if(!vacant.some(i=>frame[i]!=="."))
       return hold("moving","Several pieces are lifted. Waiting for a landing.");
@@ -511,7 +524,9 @@ export function recorder(start:Position,policy?:SearchLimits){
     // Check the whole observation before accepting any single disturbed move.
     const changes=differences(anchor.board,frame);
     const arrivals=changes.filter(i=>frame[i]!==".");
-    const tryExactThrough=Math.min(limits.plies,reconnecting&&arrivals.length>=2?4:arrivals.length>=3?3:2);
+    const afterLift=pair&&previous&&state.stage==="disturbed"&&arrivals.length>=2&&
+      differences(anchor.board,previous).every(i=>previous[i]===".");
+    const tryExactThrough=Math.min(limits.plies,reconnecting&&arrivals.length>=2?4:afterLift||arrivals.length>=3?3:2);
     const likely=active.flatMap(l=>landed(end(l),frame,solver).map(s=>extend(l,[s],at,"disturbed")));
     function sameBoard(lines:readonly Line[]){
       return lines.length>0&&lines.length<=limits.branches&&lines.every(l=>end(l).board===end(lines[0]!).board);
@@ -551,6 +566,30 @@ export function recorder(start:Position,policy?:SearchLimits){
       }
       return visible(overlapping,"overlap");
     }
+    // At slow scan rates a quiet pair and the next lift can first
+    // appear together. Try restoring just that lifted piece before a
+    // longer search can manufacture a trip to a hidden capture square.
+    if(changes.length===5&&arrivals.length===2&&limits.plies>=2&&
+       arrivals.every(i=>anchor.board[i]===".")&&side(frame[arrivals[0]!]!)!==side(frame[arrivals[1]!]!)){
+      const candidates:Line[]=[];
+      for(const from of changes){
+        if(frame[from]!==".")continue;
+        const fixed=cells(frame.slice(0,from)+anchor.board[from]+frame.slice(from+1));
+        if(fixed.kind!=="ok")continue;
+        const pairs=inferred(active,fixed.value,at);
+        if(!pairs)return hold("limit","Several pairs fit the lifted piece. Keep the trace.");
+        candidates.push(...pairs);
+        // An apparent double push could be two separate pawn moves.
+        // That switches whose turn it is to lift the next piece.
+        if(side(anchor.board[from]!)!==anchor.turn&&limits.plies>=3&&pairs.some(l=>doubleAdvance(l.plies.at(-2)!.step))){
+          const triples=inferred(active,fixed.value,at,3);
+          if(!triples)return hold("limit","The pawn may have used two turns. Keep the trace.");
+          candidates.push(...triples.filter(l=>splitAdvance(l.plies.slice(-3).map(p=>p.step))));
+        }
+        if(candidates.length>limits.branches)return hold("limit","Several pairs fit the lifted piece. Keep the trace.");
+      }
+      if(sameBoard(candidates))return visible(candidates,"gap");
+    }
     let remaining=limits.nodes;
     const known=new Map<string,ReturnType<typeof solver.gap>>();
     const masked=masks(anchor,frame,previous);
@@ -570,9 +609,10 @@ export function recorder(start:Position,policy?:SearchLimits){
       // A gap on either side of an outage can conceal an extra pawn
       // turn. The two histories have opposite turns on the same board.
       // Preserve them until an actual continuation decides the order.
-      if(reconnecting&&found.length&&active.length===1&&!returnTo&&depth%2===0&&depth<splitDepth){
+      if((reconnecting||pair&&depth===2&&doubleAdvance(first.step))&&
+          found.length&&active.length===1&&!returnTo&&depth%2===0&&depth<splitDepth){
         const alternatives:Line[]=[];
-        if(found.some(l=>l.plies.slice(-depth).some(p=>p.step.before.turn===anchor.turn&&doubleAdvance(p.step)))){
+        if(reconnecting&&found.some(l=>l.plies.slice(-depth).some(p=>p.step.before.turn===anchor.turn&&doubleAdvance(p.step)))){
           const longer=solver.gap(anchor,frame,depth+1,{...limits,nodes:remaining,plies:splitDepth});
           if(longer.limited)return hold("limit","Several pawn orders fit the missing readings. Keep the original reports.");
           remaining-=longer.visits;
@@ -597,9 +637,9 @@ export function recorder(start:Position,policy?:SearchLimits){
           return hold("limit","Both a rollback and continued play fit. Keep the trace for review.");
         found.push(...resumed.lines);
       }
-      // Only revisit a longer exchange when fresh evidence after a
-      // radio break fails to fit a literal three-ply continuation.
-      const trade=reconnecting&&depth===3&&!found.length&&changes.length>=4&&arrivals.length>=2;
+      // A missed reply and the ensuing exchange can fill the interval
+      // after a break or after a pair of moves with the next piece up.
+      const trade=(reconnecting||afterLift)&&depth===3&&!found.length&&changes.length>=4&&arrivals.length>=2;
       if((depth===2||trade)&&remaining>0){
         const revisions:Line[]=[];
         let shortest=Infinity;
